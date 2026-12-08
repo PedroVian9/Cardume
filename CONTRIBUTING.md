@@ -5,6 +5,7 @@ Obrigado pelo interesse! Algumas combinações para a contribuição andar rápi
 ## Antes de começar
 
 - Leia o [CLAUDE.md](CLAUDE.md): ele tem o escopo, as decisões de arquitetura e o que fica de fora.
+- Siga os [padrões de desenvolvimento](docs/padroes.md): testes, CHANGELOG, documentação, commits e o checklist de pronto.
   Recursos fora do escopo (automações agendadas, conectores, servidor ou nuvem) não serão aceitos.
 - Para mudanças grandes, abra uma issue antes para combinar a abordagem.
 
@@ -25,7 +26,7 @@ npm test
 ```
 
 - Os testes rodam offline, com CLIs falsos em `test/fixtures`. Inclua testes para comportamento novo.
-- Acrescente uma linha em **Não publicado** no [CHANGELOG.md](CHANGELOG.md) quando a mudança for visível para quem usa.
+- Acrescente uma linha em **Próxima versão** no [CHANGELOG.md](CHANGELOG.md) quando a mudança for visível para quem usa.
 - Mantenha a interface do motor (`runTurn`, `EngineEvent`) estável.
 
 ## Código de terceiros
