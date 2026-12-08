@@ -6,7 +6,7 @@ import pkg from '../../package.json' with { type: 'json' };
 import { MESSAGE_BREAK } from '../shared/api.ts';
 import { codexApprovalRules, matchesApprovalCommand } from './approvals.ts';
 import { codexSubagents } from './codex.ts';
-import type { CommandSpec, EngineEvent, ParseState, RunOptions } from './types.ts';
+import type { CommandSpec, EngineEvent, ParseState, PlanStep, RunOptions } from './types.ts';
 
 type Send = (msg: object) => void;
 const startups = new Map<string, Promise<void>>();
@@ -164,6 +164,13 @@ export function codexTurn(opts: RunOptions) {
       }
       if (phase !== 'turn' || msg.params?.threadId !== state.sessionId) return [];
       if (msg.method === 'turn/started') turnId = msg.params.turn?.id;
+      if (msg.method === 'turn/plan/updated' && Array.isArray(msg.params.plan)) {
+        const estados: Record<string, PlanStep['estado']> = { pending: 'pendente', inProgress: 'andamento', completed: 'feita' };
+        const steps = (msg.params.plan as Array<{ step?: unknown; status?: unknown }>)
+          .filter((p) => typeof p.step === 'string' && p.step.trim())
+          .map((p) => ({ texto: String(p.step).trim(), estado: estados[String(p.status)] ?? 'pendente' }));
+        return [{ type: 'plan', steps }];
+      }
       const item = msg.params.item;
       if ((msg.method === 'item/started' || msg.method === 'item/completed') && item?.type === 'collabAgentToolCall') {
         return codexSubagents(item, state.sessionId);

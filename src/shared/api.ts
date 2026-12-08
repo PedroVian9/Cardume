@@ -11,7 +11,7 @@ import type { UsageInfo } from '../engine/usage.ts';
 
 export type { Agent, AgentInput, Config, Skill, SkillInput, Workflow, WorkflowStep, ConfigChanges } from '../core/config.ts';
 export type { AnswerField, AnswerValue, Condition, FieldType, Operator, Recebe, Rule } from '../core/workflow.ts';
-export type { Chat, ChatTarget, Message, MessageHit, Project, ToolUse } from '../core/db.ts';
+export type { Chat, ChatTarget, Message, MessageHit, Project, TaskItem, ToolUse } from '../core/db.ts';
 export type { FileChange } from '../core/changes.ts';
 export type { LoadResult, RepoStatus } from '../core/git.ts';
 export type { LiveState, PendingApproval, QueuedMessage, RunEvent } from '../core/runner.ts';

@@ -15,7 +15,7 @@ import { extractQuestion, QUESTION_INSTRUCTION } from './question.ts';
 import { confirmProposal, extractProposal, plannerInstructions, type Proposal } from './planner.ts';
 import { workflowProblems, type Agent, type Config, type Skill } from './config.ts';
 import { answersInstruction, describeCondition, evalCondition, extractAnswers, formatValue, RECEBE_PADRAO, type AnswerField, type Recebe, type Vars } from './workflow.ts';
-import type { Chat, Message, Pause, Store, ToolUse } from './db.ts';
+import type { Chat, Message, Pause, Store, TaskItem, ToolUse } from './db.ts';
 import type { FileChange, Snapshot } from './changes.ts';
 import { minPermission, type EngineEvent, type EngineName, type PermissionLevel, type RunOptions, type SubagentActivity } from '../engine/types.ts';
 
@@ -34,6 +34,8 @@ export type RunEvent =
   /** `indice`: posição na lista de ações do turno (uma ação já listada pode ser atualizada, ex.: ganha o detalhe). */
   | { tipo: 'ferramenta'; chatId: string; ferramenta: ToolUse; indice: number }
   | { tipo: 'subagente'; chatId: string; atividade: SubagentActivity; indice: number }
+  /** A lista de tarefas do agente mudou (vem inteira a cada atualização). */
+  | { tipo: 'tarefas'; chatId: string; tarefas: TaskItem[] }
   /** O que o Cardume está fazendo antes do CLI responder ("Escolhendo a conta…"). Texto vazio limpa. */
   | { tipo: 'status'; chatId: string; texto: string }
   /** Conta em que o turno roda (`dir` vazio = login padrão da máquina). Vale até o evento `fim` do chat. */
@@ -63,6 +65,7 @@ export interface LiveState {
   texto: string;
   ferramentas: ToolUse[];
   subagentes: SubagentActivity[];
+  tarefas?: TaskItem[];
   status?: string;
 }
 
@@ -162,6 +165,26 @@ export function stepTask(
   return secoes.join('\n\n');
 }
 
+/** Lista de tarefas do TodoWrite do Claude Code; undefined se a chamada não traz uma lista válida. */
+export function parseTodos(name: string, input: unknown): TaskItem[] | undefined {
+  if (name !== 'TodoWrite' || !input || typeof input !== 'object') return undefined;
+  const todos = (input as Record<string, unknown>).todos;
+  if (!Array.isArray(todos)) return undefined;
+  const estados: Record<string, TaskItem['estado']> = { pending: 'pendente', in_progress: 'andamento', completed: 'feita' };
+  const itens: TaskItem[] = [];
+  for (const t of todos) {
+    if (!t || typeof t !== 'object') continue;
+    const o = t as Record<string, unknown>;
+    if (typeof o.content !== 'string' || !o.content.trim()) continue;
+    itens.push({
+      texto: o.content.trim(),
+      estado: estados[String(o.status)] ?? 'pendente',
+      ...(typeof o.activeForm === 'string' && o.activeForm.trim() && { ativo: o.activeForm.trim() }),
+    });
+  }
+  return itens;
+}
+
 export function toolDetail(input: unknown): string | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const i = input as Record<string, unknown>;
@@ -207,7 +230,7 @@ export class Runner {
   /** Estado do turno em andamento (undefined se a conversa não está rodando um turno). */
   liveState(chatId: string): LiveState | undefined {
     const l = this.lives.get(chatId);
-    return l && { ...l, ferramentas: [...l.ferramentas], subagentes: [...l.subagentes] };
+    return l && { ...l, ferramentas: [...l.ferramentas], subagentes: [...l.subagentes], ...(l.tarefas && { tarefas: [...l.tarefas] }) };
   }
 
   private track(ev: RunEvent): void {
@@ -226,6 +249,7 @@ export class Runner {
     if (ev.tipo === 'texto') l.texto += ev.texto;
     else if (ev.tipo === 'ferramenta') l.ferramentas[ev.indice] = ev.ferramenta;
     else if (ev.tipo === 'subagente') l.subagentes[ev.indice] = ev.atividade;
+    else if (ev.tipo === 'tarefas') l.tarefas = ev.tarefas;
     else if (ev.tipo === 'status') l.status = ev.texto || undefined;
   }
 
@@ -636,6 +660,7 @@ export class Runner {
     let corrected = false;
     let primeira = true;
     const subagentes: SubagentActivity[] = [];
+    let tarefas: TaskItem[] | undefined;
     for (;;) {
       if (!primeira) {
         emit({ tipo: 'inicio', chatId: t.chatId, autor: t.autor, ...meta });
@@ -668,6 +693,14 @@ export class Runner {
               ferramentas.push(f);
             }
             emit({ tipo: 'ferramenta', chatId: t.chatId, ferramenta: f, indice: conhecida ?? ferramentas.length - 1 });
+            const lista = parseTodos(ev.name, ev.input);
+            if (lista) {
+              tarefas = lista;
+              emit({ tipo: 'tarefas', chatId: t.chatId, tarefas: lista });
+            }
+          } else if (ev.type === 'plan') {
+            tarefas = ev.steps.map((p) => ({ texto: p.texto, estado: p.estado }));
+            emit({ tipo: 'tarefas', chatId: t.chatId, tarefas });
           } else if (ev.type === 'approval') {
             ev.respond(t.permissao === 'comandos' && await this.waitForApproval(t.chatId, ev, t.signal));
           } else if (ev.type === 'subagent') {
@@ -692,7 +725,7 @@ export class Runner {
 
       if (t.signal.aborted) {
         const parcial = texto.trim() ? `${texto}\n\n_(interrompido)_` : '_(interrompido)_';
-        emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: parcial, ferramentas, interrompido: true, subagentes, ...meta, ...(await arquivosDoTurno()) }) });
+        emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: parcial, ferramentas, interrompido: true, subagentes, ...(tarefas && { tarefas }), ...meta, ...(await arquivosDoTurno()) }) });
         if (t.chave && sessionId) store.setSession(t.chatId, t.chave, { sessionId, motor: t.motor, conta });
         return undefined;
       }
@@ -705,7 +738,7 @@ export class Runner {
           prompt = fallbackPrompt();
           continue;
         }
-        emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'error', autor: t.autor, texto: erro, ferramentas, subagentes, ...meta, ...(await arquivosDoTurno()) }) });
+        emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'error', autor: t.autor, texto: erro, ferramentas, subagentes, ...(tarefas && { tarefas }), ...meta, ...(await arquivosDoTurno()) }) });
         return undefined;
       }
       if (t.chave && sessionId) store.setSession(t.chatId, t.chave, { sessionId, motor: t.motor, conta });
@@ -724,7 +757,7 @@ export class Runner {
             continue;
           }
           emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({
-            chatId: t.chatId, papel: 'error', autor: t.autor, texto: `Proposta inválida: ${(err as Error).message}`, ferramentas, subagentes, ...meta,
+            chatId: t.chatId, papel: 'error', autor: t.autor, texto: `Proposta inválida: ${(err as Error).message}`, ferramentas, subagentes, ...(tarefas && { tarefas }), ...meta,
             ...(await arquivosDoTurno()),
           }) });
           return;
@@ -737,13 +770,13 @@ export class Runner {
           esforco: t.esforco, instrucoes: t.instructions, permissao: t.permissao, workflow: t.estado,
         };
         emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({
-          chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: question.texto, ferramentas, subagentes, pergunta: question.pergunta, ...meta, ...(await arquivosDoTurno()),
+          chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: question.texto, ferramentas, subagentes, ...(tarefas && { tarefas }), pergunta: question.pergunta, ...meta, ...(await arquivosDoTurno()),
         }, pause) });
         return { texto: question.texto, respostas: {}, pergunta: question.pergunta };
       }
       const r = t.planner ? { texto, respostas: answers.respostas } : answers;
       const respostas = Object.keys(r.respostas).length ? r.respostas as Record<string, string | number | boolean> : undefined;
-      emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: r.texto, ferramentas, subagentes, respostas, proposta, ...meta, ...(await arquivosDoTurno()) }, t.pausa ? null : undefined) });
+      emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: r.texto, ferramentas, subagentes, ...(tarefas && { tarefas }), respostas, proposta, ...meta, ...(await arquivosDoTurno()) }, t.pausa ? null : undefined) });
       return r;
     }
   }

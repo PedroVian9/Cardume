@@ -55,6 +55,14 @@ export interface ToolUse {
   detail?: string;
 }
 
+/** Tarefa da lista que o agente monta para o turno (TodoWrite do Claude Code). */
+export interface TaskItem {
+  texto: string;
+  estado: 'pendente' | 'andamento' | 'feita';
+  /** Forma "fazendo": o que aparece enquanto a tarefa está em andamento. */
+  ativo?: string;
+}
+
 export interface Message {
   id: string;
   chatId: string;
@@ -74,6 +82,8 @@ export interface Message {
   permissao?: PermissionLevel;
   ferramentas?: ToolUse[];
   subagentes?: SubagentActivity[];
+  /** Última versão da lista de tarefas do agente neste turno. */
+  tarefas?: TaskItem[];
   /** Respostas estruturadas que o passo devolveu (campo → valor). */
   respostas?: Record<string, string | number | boolean>;
   pergunta?: Question;

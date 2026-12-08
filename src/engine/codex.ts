@@ -86,6 +86,15 @@ export const codexAdapter: EngineAdapter = {
     if ((type === 'item.started' || type === 'item.updated' || type === 'item.completed') && item?.type === 'collab_tool_call') {
       return codexSubagents(item, state.sessionId);
     }
+    if ((type === 'item.started' || type === 'item.updated' || type === 'item.completed') && item?.type === 'todo_list' && Array.isArray(item.items)) {
+      // O exec marca só feito/não feito: o primeiro não feito é o que está em andamento.
+      const lista = item.items as Array<{ text?: unknown; completed?: unknown }>;
+      const atual = lista.findIndex((i) => !i.completed);
+      const steps = lista.filter((i) => typeof i.text === 'string').map((i, n) => ({
+        texto: String(i.text), estado: i.completed ? 'feita' as const : n === atual ? 'andamento' as const : 'pendente' as const,
+      }));
+      return [{ type: 'plan', steps }];
+    }
     if (type === 'item.completed') {
       if (item?.type === 'agent_message' && typeof item.text === 'string') {
         const text = state.text ? `${MESSAGE_BREAK}${item.text}` : item.text;

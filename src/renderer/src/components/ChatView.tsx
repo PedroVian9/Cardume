@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FileText, FolderOpen, ImageIcon, GitBranch, Loader2, PanelRight, Paperclip, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
 import { splitMessages, type QueuedMessage } from '../../../shared/api';
 import { fileName, isImage, splitAttachments, withAttachments } from '../../../shared/attachments';
-import type { Chat, ChatTarget, Config, EngineName, FileChange, LiveState, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, ToolUse, Workflow } from '../../../shared/api';
+import type { Chat, ChatTarget, Config, EngineName, FileChange, LiveState, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, TaskItem, ToolUse, Workflow } from '../../../shared/api';
 import { hideStreamingBlock } from '../../../core/question';
 import { PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
 import { cn, dayLabel, errMsg } from '@/lib/utils';
@@ -99,6 +99,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
           ferramentas[ev.indice] = ev.ferramenta;
           return { ...l, ferramentas };
         });
+      } else if (ev.tipo === 'tarefas') {
+        setLive((l) => (l ? { ...l, tarefas: ev.tarefas } : l));
       } else if (ev.tipo === 'subagente') {
         setLive((l) => {
           if (!l) return l;
@@ -553,6 +555,7 @@ function MessageView({ m, motor, showAuthor, chatColor, projetoId }: { m: Messag
   return (
     <div className="fade-up my-1.5 flex flex-col items-start">
       {showAuthor && <Author {...m} motor={motor} />}
+      {!!m.tarefas?.length && <TasksCard tarefas={m.tarefas} />}
       {!!m.ferramentas?.length && <Tools tools={m.ferramentas} />}
       {m.papel === 'error' ? (
         <div className="selectable flex max-w-[min(100%,720px)] items-start gap-2 whitespace-pre-wrap rounded-bubble bg-danger/12 px-3 py-2 text-sm text-danger-text">
@@ -830,21 +833,76 @@ function LiveView({ live, showAuthor, planner, structured }: { live: Live; showA
   return (
     <div className="my-1.5 flex flex-col items-start">
       {showAuthor && <Author {...live} busy />}
+      {!!live.tarefas?.length && <TasksCard tarefas={live.tarefas} live />}
       {!!live.ferramentas.length && <Tools tools={live.ferramentas} live />}
       {texto
         ? splitMessages(texto).map((parte, i) => (
           <div key={i} className={cn('min-w-0 max-w-[min(100%,max(720px,70%),1200px)] rounded-bubble bg-surface px-3 py-2', i > 0 && 'mt-2')}><Markdown text={parte} /></div>
         ))
-        : <Working text={live.status ?? (live.ferramentas.length ? 'Trabalhando…' : 'Pensando…')} />}
+        : <Working {...activityOf(live)} />}
     </div>
   );
 }
 
-function Working({ text }: { text: string }) {
+const TOOL_VERB: Record<string, string> = {
+  Read: 'Lendo', Grep: 'Pesquisando', Glob: 'Procurando arquivos', Edit: 'Editando', MultiEdit: 'Editando', Write: 'Escrevendo',
+  NotebookEdit: 'Editando', Bash: 'Executando', PowerShell: 'Executando', WebFetch: 'Lendo a web', WebSearch: 'Pesquisando na web',
+  Task: 'Delegando', Agent: 'Delegando', TodoWrite: 'Planejando',
+};
+
+/** O que mostrar na linha de atividade: a tarefa em andamento, ou o verbo da última ação, ou o status. */
+function activityOf(live: Live): { text: string; detail?: string; resetKey: string } {
+  const last = live.ferramentas.at(-1);
+  const tarefa = live.tarefas?.find((t) => t.estado === 'andamento');
+  const text = live.status ?? (last ? (TOOL_VERB[last.name] ?? last.name) : 'Pensando…');
+  return { text, detail: last && !live.status ? last.detail : undefined, resetKey: `${live.ferramentas.length}:${live.status ?? ''}:${tarefa?.texto ?? ''}` };
+}
+
+function Working({ text, detail, resetKey }: { text: string; detail?: string; resetKey?: string }) {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    setSecs(0);
+    const id = setInterval(() => setSecs(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [resetKey]);
   return (
-    <div className="flex items-center gap-2 py-2 pl-1 text-sm text-text-muted">
-      <Loader2 className="size-3.5 animate-spin" />
-      <span className="pulse">{text}</span>
+    <div className="flex min-w-0 max-w-full items-center gap-2 py-2 pl-1 text-sm text-text-muted">
+      <Loader2 className="size-3.5 shrink-0 animate-spin" />
+      <span className="pulse shrink-0 text-text-secondary">{text}</span>
+      {detail && <span className="truncate font-mono text-xs" title={detail}>{detail}</span>}
+      {secs >= 2 && <span className="shrink-0 tabular-nums text-xs">{secs} s</span>}
+    </div>
+  );
+}
+
+/** Lista de tarefas do agente (TodoWrite): o que já foi feito, o que está em andamento e o que falta. */
+function TasksCard({ tarefas, live }: { tarefas: TaskItem[]; live?: boolean }) {
+  const done = tarefas.filter((t) => t.estado === 'feita').length;
+  const [open, setOpen] = useState(!!live);
+  const current = tarefas.find((t) => t.estado === 'andamento');
+  return (
+    <div className="mb-1.5 w-full max-w-[720px] pl-1">
+      <button onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-2 text-sm text-text-secondary hover:text-text">
+        <Check className="size-3.5 shrink-0 text-text-muted" />
+        <span className="shrink-0 font-semibold">{done} de {tarefas.length} {tarefas.length === 1 ? 'tarefa' : 'tarefas'}</span>
+        {!open && current && <span className="truncate text-xs text-text-muted">{current.ativo ?? current.texto}</span>}
+        <ChevronRight className={cn('size-3.5 shrink-0 text-text-muted transition-transform', open && 'rotate-90')} />
+      </button>
+      {open && (
+        <ul className="mt-1.5 space-y-1.5 rounded-lg border border-border bg-frame/60 px-3 py-2.5">
+          {tarefas.map((t, i) => (
+            <li key={i} className="flex min-w-0 items-start gap-2.5 text-sm leading-5">
+              {t.estado === 'feita' ? <Check className="mt-[3px] size-3.5 shrink-0 text-success" />
+                : t.estado === 'andamento' ? <Loader2 className={cn('mt-[3px] size-3.5 shrink-0 text-accent-text', live && 'animate-spin')} />
+                : <CircleDashed className="mt-[3px] size-3.5 shrink-0 text-text-muted" />}
+              <span className={cn('min-w-0 break-words', t.estado === 'feita' && 'text-text-muted line-through decoration-text-muted/50', t.estado === 'andamento' && 'text-text', t.estado === 'pendente' && 'text-text-secondary')}>
+                {t.estado === 'andamento' ? (t.ativo ?? t.texto) : t.texto}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
