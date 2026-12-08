@@ -1,46 +1,62 @@
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { Config } from '../../../shared/api';
 import { cn } from '@/lib/utils';
+import { Avatar } from './ui/avatar';
+import { agentTitle } from './ui/face';
+import { ENGINE_LABEL } from './EngineDot';
+
+type Trigger = '/' | '@';
+interface Item { nome: string; descricao?: string; tag?: string; agente?: boolean }
+
+const TITULO: Record<Trigger, string> = {
+  '/': 'Skills (valem só para este pedido)',
+  '@': 'Agentes (respondem só esta mensagem)',
+};
 
 /**
- * Menu de skills do campo de mensagem: abre ao digitar `/` no começo de uma palavra.
- * A skill escolhida entra no texto como `/nome` e vale só para aquele pedido.
+ * Menu do campo de mensagem: abre ao digitar `/` ou `@` no começo de uma palavra.
+ * `/nome` chama uma skill e `@nome` chama um agente, e os dois valem só para aquele pedido.
+ * `agentes: false` desliga o `@` (conversa de um agente só).
  */
-export function useSkillMenu(
+export function useComposerMenu(
   config: Config | null,
   draft: string,
   setDraft: (s: string) => void,
   input: RefObject<HTMLTextAreaElement | null>,
-  agentSkills?: string[],
+  opts: { agentSkills?: string[]; agentes?: boolean; agenteAtual?: string } = {},
 ): { onChange: (e: ChangeEvent<HTMLTextAreaElement>) => void; onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean; menu: ReactNode } {
-  const [slash, setSlash] = useState<{ q: string; start: number } | null>(null);
+  const [open, setOpen] = useState<{ trigger: Trigger; q: string; start: number } | null>(null);
   const [sel, setSel] = useState(0);
-  const q = slash?.q.toLowerCase() ?? '';
-  const items = slash && config
-    ? config.skills.filter((k) => k.nome.toLowerCase().includes(q))
-      .sort((a, b) => Number(b.nome.toLowerCase().startsWith(q)) - Number(a.nome.toLowerCase().startsWith(q)))
-      .slice(0, 8)
-    : [];
+  const q = open?.q.toLowerCase() ?? '';
+  const source: Item[] = !open || !config ? []
+    : open.trigger === '/'
+      ? config.skills.map((k) => ({ nome: k.nome, descricao: k.descricao, tag: opts.agentSkills?.includes(k.nome) ? 'do agente' : undefined }))
+      : config.agents.filter((a) => a.nome !== opts.agenteAtual)
+        .map((a) => ({ nome: a.nome, descricao: firstLine(a.instrucoes), tag: ENGINE_LABEL[a.motor], agente: true }));
+  const items = source.filter((k) => k.nome.toLowerCase().includes(q))
+    .sort((a, b) => Number(b.nome.toLowerCase().startsWith(q)) - Number(a.nome.toLowerCase().startsWith(q)))
+    .slice(0, 8);
 
   const pick = (nome: string) => {
     const el = input.current;
-    if (!slash || !el) return;
+    if (!open || !el) return;
     const caret = el.selectionStart;
-    const pos = slash.start + nome.length + 2;
-    setDraft(`${draft.slice(0, slash.start)}/${nome} ${draft.slice(caret)}`);
-    setSlash(null);
+    const pos = open.start + nome.length + 2;
+    setDraft(`${draft.slice(0, open.start)}${open.trigger}${nome} ${draft.slice(caret)}`);
+    setOpen(null);
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(pos, pos); });
   };
 
   const onChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     const caret = e.target.selectionStart;
-    const m = /(?:^|\s)\/([\w.:-]*)$/.exec(e.target.value.slice(0, caret));
-    setSlash(m ? { q: m[1]!, start: caret - m[1]!.length - 1 } : null);
+    const m = /(?:^|\s)([/@])([\w.:-]*)$/.exec(e.target.value.slice(0, caret));
+    const trigger = m?.[1] as Trigger | undefined;
+    setOpen(m && (trigger === '/' || opts.agentes !== false) ? { trigger: trigger!, q: m[2]!, start: caret - m[2]!.length - 1 } : null);
     setSel(0);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!slash || !items.length) return false;
+    if (!open || !items.length) return false;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
@@ -52,26 +68,32 @@ export function useSkillMenu(
       return true;
     }
     if (e.key === 'Escape') {
-      setSlash(null);
+      setOpen(null);
       return true;
     }
     return false;
   };
 
-  const menu = slash && items.length > 0 ? (
-    <ul role="listbox" aria-label="Skills" className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-[280px] overflow-auto rounded-card border border-border-strong bg-surface-raised p-1 shadow-2xl shadow-black/60">
-      <li className="px-2 py-1 text-xs text-text-dim">Skills (valem só para este pedido)</li>
+  const menu = open && items.length > 0 ? (
+    <ul role="listbox" aria-label={open.trigger === '@' ? 'Agentes' : 'Skills'} className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-[280px] overflow-auto rounded-card border border-border-strong bg-surface-raised p-1 shadow-2xl shadow-black/60">
+      <li className="px-2 py-1 text-xs text-text-dim">{TITULO[open.trigger]}</li>
       {items.map((k, i) => (
-        <li key={k.arquivo} role="option" aria-selected={i === sel}
+        <li key={k.nome} role="option" aria-selected={i === sel}
           onMouseDown={(e) => { e.preventDefault(); pick(k.nome); }} onMouseEnter={() => setSel(i)}
-          className={cn('flex cursor-pointer items-baseline gap-2 rounded-[10px] px-2 py-1.5 text-sm', i === sel && 'bg-surface-hover')}>
-          <span className="shrink-0 font-medium">/{k.nome}</span>
+          className={cn('flex cursor-pointer items-center gap-2 rounded-[10px] px-2 py-1.5 text-sm', i === sel && 'bg-surface-hover')}>
+          {k.agente && <Avatar name={k.nome} size={18} />}
+          <span className="shrink-0 font-medium">{open.trigger}{k.nome}</span>
+          {k.agente && agentTitle(k.nome) !== k.nome && <span className="shrink-0 text-xs text-text-secondary">{agentTitle(k.nome)}</span>}
           {k.descricao && <span className="min-w-0 flex-1 truncate text-xs text-text-muted">{k.descricao}</span>}
-          {agentSkills?.includes(k.nome) && <span className="shrink-0 text-xs text-text-dim">do agente</span>}
+          {k.tag && <span className="ml-auto shrink-0 text-xs text-text-dim">{k.tag}</span>}
         </li>
       ))}
     </ul>
   ) : null;
 
   return { onChange, onKeyDown, menu };
+}
+
+function firstLine(texto: string): string | undefined {
+  return texto.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || undefined;
 }

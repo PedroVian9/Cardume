@@ -1,5 +1,9 @@
 # Changelog
 
+## Próxima versão
+
+- Chamada de agente com `@nome` no chat: o agente mencionado responde só aquela mensagem, e a conversa continua com o mesmo agente ou workflow.
+
 ## 0.10.0
 
 - Criação do repositório da equipe do zero na tela inicial, já com as pastas de agentes, skills e workflows.

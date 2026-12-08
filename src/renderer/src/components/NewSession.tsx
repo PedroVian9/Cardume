@@ -9,7 +9,7 @@ import { agentTitle } from './ui/face';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { AccountPicker, ModelPicker, TargetMenu } from './Pickers';
-import { useSkillMenu } from './SkillMenu';
+import { useComposerMenu } from './SkillMenu';
 import { HeaderTab, ViewHeader } from './ViewHeader';
 import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './ComposerAttachments';
 
@@ -72,7 +72,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const agent = fixedAgent ?? (alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined);
   const workflow = alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined;
   const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : agent?.motor;
-  const skillMenu = useSkillMenu(config, draft, setDraft, input, agent?.skills);
+  const skillMenu = useComposerMenu(config, draft, setDraft, input, { agentSkills: agent?.skills, agentes: !fixedAgent, agenteAtual: alvo.tipo === 'agente' ? alvo.nome : undefined });
   const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {

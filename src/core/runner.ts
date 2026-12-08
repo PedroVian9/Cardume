@@ -128,6 +128,25 @@ export function mentionedSkills(texto: string, skills: Skill[], jaTem: string[])
   return skills.filter((s) => nomes.has(s.nome.toLowerCase()) && !jaTem.includes(s.nome));
 }
 
+/** Agente chamado no texto com `@nome`: o primeiro mencionado que existe no catálogo. */
+export function mentionedAgent<A extends Pick<Agent, 'nome'>>(texto: string, agents: A[]): A | undefined {
+  for (const m of texto.matchAll(/(?:^|\s)@([\w-]+)/g)) {
+    const nome = m[1]!.toLowerCase();
+    const agent = agents.find((a) => a.nome.toLowerCase() === nome);
+    if (agent) return agent;
+  }
+  return undefined;
+}
+
+/**
+ * Prompt do agente chamado com `@nome`. A sessão dele na conversa é separada, então ele recebe
+ * a última resposta de outro autor como contexto.
+ */
+export function mentionPrompt(texto: string, ultima: { autor?: string; texto: string } | undefined): string {
+  if (!ultima?.texto.trim()) return texto;
+  return [['## Pedido', texto].join('\n'), [`## Última resposta na conversa (${ultima.autor ?? 'outro agente'})`, ultima.texto].join('\n')].join('\n\n');
+}
+
 export function extraSkillsInstructions(texto: string, skills: Skill[], jaTem: string[]): string {
   const extra = mentionedSkills(texto, skills, jaTem);
   if (!extra.length) return '';
@@ -418,8 +437,11 @@ export class Runner {
           { desde: passo, vars, anterior, resposta: { pause, texto } });
       } else if (pause) {
         await this.resumeTurn(chat, cwd, ctrl.signal, pause, texto);
-      } else if (alvo.tipo === 'workflow') await this.runWorkflow(chat, cwd, alvo.nome, texto, ctrl.signal);
-      else await this.runChatTurn(chat, cwd, texto, ctrl.signal);
+      } else if (!(await this.runMention(chat, cwd, texto, ctrl.signal))) {
+        // Sem `@agente` no texto, responde quem foi escolhido para a conversa.
+        if (alvo.tipo === 'workflow') await this.runWorkflow(chat, cwd, alvo.nome, texto, ctrl.signal);
+        else await this.runChatTurn(chat, cwd, texto, ctrl.signal);
+      }
     } finally {
       this.running.delete(chatId);
       emit({ tipo: 'fim', chatId });
@@ -485,6 +507,30 @@ export class Runner {
       emit({ tipo: 'fim', chatId });
       this.drain(chatId, ctrl.signal.aborted);
     }
+  }
+
+  /**
+   * Roda o agente chamado com `@nome`, se houver. Devolve false quando a mensagem segue o caminho normal:
+   * sem menção, conversa de um agente só (repositório) ou menção ao próprio agente da conversa.
+   */
+  private async runMention(chat: Chat, cwd: string, texto: string, signal: AbortSignal): Promise<boolean> {
+    if (chat.repoAgente) return false;
+    const cfg = this.deps.config();
+    const agent = mentionedAgent(texto, cfg.agents);
+    if (!agent || (chat.alvo.tipo === 'agente' && chat.alvo.nome === agent.nome)) return false;
+    // A conta escolhida no chat é de um motor; só vale se o agente chamado usa o mesmo.
+    const motorDoChat = 'motor' in chat.alvo ? chat.alvo.motor
+      : chat.alvo.tipo === 'agente' ? cfg.agents.find((a) => a.nome === (chat.alvo as { nome: string }).nome)?.motor : undefined;
+    const msgs = this.deps.store.listMessages(chat.id);
+    const ultima = msgs.slice(0, -1).findLast((m) => m.papel === 'assistant' && m.autor !== agent.nome);
+    await this.turn({
+      chatId: chat.id, cwd, prompt: mentionPrompt(texto, ultima), signal,
+      conta: motorDoChat === agent.motor ? chat.conta : undefined,
+      motor: agent.motor, modelo: agent.modelo, esforco: agent.esforco,
+      instructions: [buildInstructions(agent, cfg.skills), extraSkillsInstructions(texto, cfg.skills, agent.skills), QUESTION_INSTRUCTION, FILES_INSTRUCTION].filter(Boolean).join('\n\n'),
+      autor: agent.nome, permissao: this.permission(), chave: `agente:${agent.nome}`, pedido: texto,
+    });
+    return true;
   }
 
   private async runChatTurn(chat: Chat, cwd: string, texto: string, signal: AbortSignal): Promise<void> {

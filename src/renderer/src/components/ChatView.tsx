@@ -12,7 +12,7 @@ import { agentTitle } from './ui/face';
 import { ChatLinks, Markdown, OpenLink } from './Markdown';
 import { ENGINE_LABEL } from './EngineDot';
 import { AccountPicker, ModelPicker, TargetMenu, targetKey } from './Pickers';
-import { useSkillMenu } from './SkillMenu';
+import { useComposerMenu } from './SkillMenu';
 import { HeaderTab, TabShape, ViewHeader } from './ViewHeader';
 import { ProjectChatPanel } from './ProjectChatPanel';
 import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './ComposerAttachments';
@@ -146,7 +146,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   const motorOf = (autor?: string): EngineName | undefined =>
     config?.agents.find((a) => a.nome === autor)?.motor ?? (autor === 'claude' || autor === 'codex' ? autor : undefined);
 
-  const skillMenu = useSkillMenu(config, draft, setDraft, input, agent?.skills);
+  const skillMenu = useComposerMenu(config, draft, setDraft, input, { agentSkills: agent?.skills, agentes: !standalone, agenteAtual: alvo.tipo === 'agente' ? alvo.nome : undefined });
 
   const update = async (patch: Partial<Pick<Chat, 'alvo' | 'modelo' | 'esforco' | 'conta'>>) => {
     try {
