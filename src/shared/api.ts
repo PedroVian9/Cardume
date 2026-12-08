@@ -82,7 +82,7 @@ export interface OrcaApi {
   deleteProject(id: string): Promise<void>;
   chats(projetoId: string): Promise<Chat[]>;
   createChat(projetoId: string, alvo: ChatTarget, modelo?: string): Promise<Chat>;
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco'>>): Promise<Chat>;
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>): Promise<Chat>;
   deleteChat(id: string): Promise<void>;
   messages(chatId: string): Promise<Message[]>;
   send(chatId: string, texto: string): Promise<void>;

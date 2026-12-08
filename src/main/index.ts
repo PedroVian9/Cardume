@@ -185,6 +185,8 @@ const handlers: Record<string, Handler> = {
   projects: () => store.listProjects(),
   addProject: (pasta: string, nome?: string) => {
     if (!existsSync(pasta)) throw new Error('A pasta não existe.');
+    const existente = store.findProjectByFolder(pasta);
+    if (existente) return existente;
     return store.addProject(nome?.trim() || basename(pasta), pasta);
   },
   renameProject: (id: string, nome: string) => store.renameProject(id, nome),

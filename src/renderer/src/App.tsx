@@ -5,13 +5,14 @@ import { ChatView } from './components/ChatView';
 import { AgentForm } from './components/AgentForm';
 import { WorkflowEditor } from './components/WorkflowEditor';
 import { RepoSetup } from './components/RepoSetup';
+import { NewSession } from './components/NewSession';
 import { AccountsDialog } from './components/AccountsDialog';
 import { LoadResultDialog, PushDialog } from './components/RepoDialogs';
 import { EmptyState, PillButton } from './components/EmptyState';
 import { errMsg } from './lib/utils';
 import { loadModels } from './lib/models';
 import { setAgentLooks } from './components/ui/face';
-import { Bot, FolderPlus, Plus, SquarePen, Workflow as WorkflowIcon } from 'lucide-react';
+import { Bot, Plus, Workflow as WorkflowIcon } from 'lucide-react';
 
 const CHECK_EVERY_MS = 5 * 60_000;
 
@@ -33,13 +34,27 @@ export function App() {
   // Rosto na lista: terminou sem você ver (avisando) ou a última resposta foi erro (falhou).
   const [unread, setUnread] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Set<string>>(new Set());
-  const [sel, setSel] = useState<Selection>({ tab: 'projetos' });
+  const [sel, setSel] = useState<Selection>({ tab: 'projetos', novo: true });
   const selChatRef = useRef(sel.chatId);
   selChatRef.current = sel.chatId;
   useEffect(() => {
     const id = sel.chatId;
     if (id) setUnread((s) => without(s, id));
   }, [sel.chatId]);
+
+  // Ctrl+N (Cmd+N no Mac): nova sessão na pasta da sessão aberta.
+  const selRef = useRef(sel);
+  selRef.current = sel;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setSel({ tab: 'projetos', projectId: selRef.current.tab === 'projetos' ? selRef.current.projectId : undefined, novo: true });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const reloadConfig = useCallback(async () => {
     try {
@@ -166,7 +181,7 @@ export function App() {
 
   let content;
   if (sel.tab === 'projetos') {
-    if (project && chat) {
+    if (project && chat && !sel.novo) {
       content = (
         <ChatView
           key={chat.id}
@@ -175,28 +190,22 @@ export function App() {
           config={config}
           running={running.has(chat.id)}
           onChatChange={() => void reloadChats(project.id)}
-          onNewChat={async () => {
-            const c = await window.orca.createChat(project.id, chat.alvo, chat.modelo);
-            await reloadChats(project.id);
-            setSel({ tab: 'projetos', projectId: project.id, chatId: c.id });
-          }}
+          onNewChat={() => setSel({ tab: 'projetos', projectId: project.id, novo: true })}
         />
-      );
-    } else if (project) {
-      content = (
-        <EmptyState icon={<FolderPlus />} title={project.nome} text={project.pasta}>
-          <PillButton onClick={async () => {
-            const c = await window.orca.createChat(project.id, defaultTarget(config));
-            await reloadChats(project.id);
-            setSel({ tab: 'projetos', projectId: project.id, chatId: c.id });
-          }}><SquarePen /> Nova conversa</PillButton>
-        </EmptyState>
       );
     } else {
       content = (
-        <EmptyState icon={<FolderPlus />} title="Nenhum projeto aberto" text="Um projeto é uma pasta do seu computador. Os agentes trabalham dentro dela.">
-          <PillButton onClick={addProject}><Plus /> Adicionar projeto</PillButton>
-        </EmptyState>
+        <NewSession
+          projects={projects}
+          chats={chats}
+          config={config}
+          projectId={sel.projectId}
+          onProjectAdded={reloadProjects}
+          onCreated={async (c) => {
+            await reloadProjects();
+            setSel({ tab: 'projetos', projectId: c.projetoId, chatId: c.id });
+          }}
+        />
       );
     }
   } else if (sel.tab === 'agentes') {
@@ -265,22 +274,22 @@ export function App() {
         onPush={() => setPushOpen(true)}
         onAccounts={() => setAccountsOpen(true)}
         onAddProject={addProject}
-        onNewChat={async (projetoId) => {
-          const c = await window.orca.createChat(projetoId, defaultTarget(config));
-          await reloadChats(projetoId);
-          setSel({ tab: 'projetos', projectId: projetoId, chatId: c.id });
+        onNewSession={(projetoId) => setSel({ tab: 'projetos', projectId: projetoId, novo: true })}
+        onUpdateChat={async (c, patch) => {
+          await window.orca.updateChat(c.id, patch);
+          await reloadChats(c.projetoId);
         }}
         onDeleteChat={async (c) => {
           if (!confirm(`Apagar a conversa "${c.titulo}"? As mensagens somem deste computador.`)) return;
           await window.orca.deleteChat(c.id);
           await reloadChats(c.projetoId);
-          if (sel.chatId === c.id) setSel({ tab: 'projetos', projectId: c.projetoId });
+          if (sel.chatId === c.id) setSel({ tab: 'projetos', projectId: c.projetoId, novo: true });
         }}
         onRemoveProject={async (p) => {
           if (!confirm(`Tirar o projeto "${p.nome}" do Orca? A pasta continua no disco; as conversas dele somem.`)) return;
           await window.orca.deleteProject(p.id);
           await reloadProjects();
-          setSel({ tab: 'projetos' });
+          setSel({ tab: 'projetos', novo: true });
         }}
         onChangeRepo={async () => {
           if (!confirm('Trocar o repositório de configuração? A pasta atual continua no disco.')) return;
@@ -303,11 +312,6 @@ export function App() {
       />
     </div>
   );
-}
-
-function defaultTarget(config: Config | null) {
-  const first = config?.agents[0];
-  return first ? ({ tipo: 'agente', nome: first.nome } as const) : ({ tipo: 'direto', motor: 'claude' } as const);
 }
 
 function without(s: Set<string>, id: string): Set<string> {

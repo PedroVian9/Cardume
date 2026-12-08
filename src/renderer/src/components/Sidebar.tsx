@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import {
-  ArrowDownToLine, Bot, Folder, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
-  Search, SquarePen, Trash2, Upload, Workflow as WorkflowIcon, X,
+  ArrowDownToLine, Bot, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
+  Search, Upload, Workflow as WorkflowIcon, X,
 } from 'lucide-react';
 import type { Chat, Config, ConfigRepo, Project, RepoStatus } from '../../../shared/api';
-import { cn, timeLabel } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
 import type { FaceState } from './ui/face';
 import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { UsageRings } from './UsageRings';
+import { GroupMenu, SessionList, useGroupBy } from './Sessions';
 
 export type Tab = 'projetos' | 'agentes' | 'workflows';
 
@@ -17,6 +18,8 @@ export interface Selection {
   tab: Tab;
   projectId?: string;
   chatId?: string;
+  /** Tela de nova sessão (com a pasta já escolhida, se veio de uma). */
+  novo?: boolean;
   /** Arquivo do agente selecionado, ou 'novo'. */
   agentFile?: string;
   workflowFile?: string;
@@ -42,7 +45,8 @@ interface Props {
   onPush: () => void;
   onAccounts: () => void;
   onAddProject: () => void;
-  onNewChat: (projetoId: string) => void;
+  onNewSession: (projetoId?: string) => void;
+  onUpdateChat: (c: Chat, patch: { titulo?: string; fixado?: boolean }) => void;
   onDeleteChat: (c: Chat) => void;
   onRemoveProject: (p: Project) => void;
   onChangeRepo: () => void;
@@ -73,7 +77,7 @@ function Rail(p: Props) {
   const { sel, onSelect } = p;
   const switchTab = (tab: Tab) => {
     if (tab === sel.tab) return;
-    onSelect(tab === 'projetos' ? { tab, projectId: sel.projectId, chatId: sel.chatId } : { tab });
+    onSelect(tab === 'projetos' ? { tab, projectId: sel.projectId, chatId: sel.chatId, novo: sel.novo } : { tab });
   };
   const items: { id: Tab; icon: ReactNode; count?: number }[] = [
     { id: 'projetos', icon: <Folders /> },
@@ -116,12 +120,12 @@ function RailButton({ children, title, active, onClick }: { children: ReactNode;
 function ListPanel(p: Props) {
   const { sel, onSelect } = p;
   const [query, setQuery] = useState('');
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [groupBy, setGroupBy] = useGroupBy();
   const q = query.trim().toLowerCase();
   const match = (...xs: (string | undefined)[]) => !q || xs.some((x) => x?.toLowerCase().includes(q));
 
   const onPlus = () => {
-    if (sel.tab === 'projetos') p.onAddProject();
+    if (sel.tab === 'projetos') p.onNewSession(sel.projectId);
     else if (sel.tab === 'agentes') onSelect({ tab: 'agentes', agentFile: 'novo' });
     else onSelect({ tab: 'workflows', workflowFile: 'novo' });
   };
@@ -136,8 +140,8 @@ function ListPanel(p: Props) {
       </div>
 
       {/* Busca + novo */}
-      <div className="flex h-[53px] shrink-0 items-center gap-1.5 px-2">
-        <div className="flex h-8 flex-1 items-center gap-2 rounded-full bg-surface pl-3 pr-1.5 focus-within:ring-1 focus-within:ring-border-strong">
+      <div className="flex h-[53px] shrink-0 items-center gap-1 px-2">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full bg-surface pl-3 pr-1.5 focus-within:ring-1 focus-within:ring-border-strong">
           <Search className="size-4 shrink-0 text-text-muted" />
           <input
             value={query}
@@ -150,9 +154,10 @@ function ListPanel(p: Props) {
             <button onClick={() => setQuery('')} className="flex size-5 items-center justify-center rounded-full text-text-muted hover:text-text"><X className="size-3.5" /></button>
           )}
         </div>
+        {sel.tab === 'projetos' && <GroupMenu value={groupBy} onChange={setGroupBy} />}
         <button
           onClick={onPlus}
-          title={sel.tab === 'projetos' ? 'Adicionar projeto (pasta)' : sel.tab === 'agentes' ? 'Novo agente' : 'Novo workflow'}
+          title={sel.tab === 'projetos' ? 'Nova sessão (Ctrl+N)' : sel.tab === 'agentes' ? 'Novo agente' : 'Novo workflow'}
           className="flex size-8 shrink-0 items-center justify-center rounded-full bg-light text-light-fg transition-colors hover:bg-white"
         >
           <Plus className="size-[18px]" strokeWidth={2.2} />
@@ -162,69 +167,22 @@ function ListPanel(p: Props) {
       {/* Lista */}
       <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 pt-2">
         {sel.tab === 'projetos' && (
-          <>
-            {!p.projects.length && (
-              <Empty>
-                Adicione a pasta de um projeto para conversar com os agentes.
-                <button onClick={p.onAddProject} className="mt-2 block text-accent-text hover:underline">Adicionar projeto</button>
-              </Empty>
-            )}
-            {p.projects.map((proj) => {
-              const list = (p.chats[proj.id] ?? []).filter((c) => match(c.titulo, proj.nome));
-              if (q && !list.length && !match(proj.nome)) return null;
-              const closed = collapsed.has(proj.id) && !q;
-              const toggle = () => setCollapsed((s) => { const n = new Set(s); if (n.has(proj.id)) n.delete(proj.id); else n.add(proj.id); return n; });
-              return (
-                <section key={proj.id} className="mb-1">
-                  <div className="group flex h-8 items-center gap-0.5 rounded-md pr-[7px]">
-                    <button onClick={toggle} title={proj.pasta} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-[7px] text-left">
-                      <span className="truncate text-xs font-semibold text-text">{proj.nome}</span>
-                    </button>
-                    <MenuRoot>
-                      <MenuTrigger asChild>
-                        <button title="Opções da pasta" className="flex size-6 items-center justify-center rounded-md text-text-muted opacity-0 hover:bg-surface-hover hover:text-text group-hover:opacity-100 data-[state=open]:opacity-100">
-                          <MoreHorizontal className="size-4" />
-                        </button>
-                      </MenuTrigger>
-                      <MenuContent align="end">
-                        <MenuItem icon={<FolderOpen />} onSelect={() => void window.orca.openPath(proj.pasta)}>Abrir pasta</MenuItem>
-                        <MenuSeparator />
-                        <MenuItem icon={<Trash2 />} danger onSelect={() => p.onRemoveProject(proj)}>Tirar do Orca</MenuItem>
-                      </MenuContent>
-                    </MenuRoot>
-                    <button title="Nova conversa" onClick={() => p.onNewChat(proj.id)}
-                      className="flex size-6 items-center justify-center rounded-md text-text-muted opacity-0 hover:bg-surface-hover hover:text-text group-hover:opacity-100">
-                      <SquarePen className="size-[15px]" />
-                    </button>
-                    <button onClick={toggle} title={closed ? 'Abrir pasta' : 'Fechar pasta'} className="ml-0.5 flex size-4 items-center justify-center text-text-muted hover:text-text">
-                      {closed ? <Folder className="size-4" /> : <FolderOpen className="size-4" />}
-                    </button>
-                  </div>
-                  {!closed && list.map((c) => (
-                    <ListRow
-                      key={c.id}
-                      active={sel.chatId === c.id}
-                      // Agente e workflow mostram o estado no rosto; o modo direto, no selo.
-                      busy={c.alvo.tipo === 'direto' && p.running.has(c.id)}
-                      onClick={() => onSelect({ tab: 'projetos', projectId: proj.id, chatId: c.id })}
-                      avatar={<TargetAvatar alvo={c.alvo} config={p.config}
-                        state={p.running.has(c.id) ? 'working' : p.failed.has(c.id) ? 'failed' : p.unread.has(c.id) ? 'notify' : 'idle'} />}
-                      title={c.titulo}
-                      tag={c.alvo.tipo === 'direto' ? ENGINE_LABEL[c.alvo.motor] : c.alvo.nome}
-                      time={timeLabel(c.atualizadoEm)}
-                      preview={c.previa?.replace(/\s+/g, ' ').trim() || 'Sem mensagens'}
-                      menu={<MenuItem icon={<Trash2 />} danger onSelect={() => p.onDeleteChat(c)}>Apagar conversa</MenuItem>}
-                    />
-                  ))}
-                  {!closed && !list.length && !q && (
-                    <button onClick={() => p.onNewChat(proj.id)} className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[13px] font-medium text-text-dim hover:bg-white/[0.03] hover:text-text">
-                      <SquarePen className="size-4" /> Nova conversa
-                    </button>
-                  )}
-                </section>
-              );
-            })}
-          </>
+          <SessionList
+            projects={p.projects}
+            chats={p.chats}
+            config={p.config}
+            query={query}
+            groupBy={groupBy}
+            activeChatId={sel.novo ? undefined : sel.chatId}
+            running={p.running}
+            unread={p.unread}
+            failed={p.failed}
+            onOpen={(c) => onSelect({ tab: 'projetos', projectId: c.projetoId, chatId: c.id })}
+            onNewSession={p.onNewSession}
+            onUpdate={p.onUpdateChat}
+            onDelete={p.onDeleteChat}
+            onRemoveProject={p.onRemoveProject}
+          />
         )}
 
         {sel.tab === 'agentes' && (
@@ -262,20 +220,12 @@ function ListPanel(p: Props) {
             ))}
           </>
         )}
-        {q && <p className="px-2 pt-3 text-xs text-text-dim">Filtrando por “{query}”</p>}
+        {q && sel.tab !== 'projetos' && <p className="px-2 pt-3 text-xs text-text-dim">Filtrando por “{query}”</p>}
       </div>
 
       <RepoFooter {...p} />
     </aside>
   );
-}
-
-/** Rosto de quem responde na conversa: o agente, os agentes do workflow ou o motor. */
-function TargetAvatar({ alvo, config, state }: { alvo: Chat['alvo']; config: Config | null; state: FaceState }) {
-  if (alvo.tipo === 'agente') return <Avatar name={alvo.nome} size={46} state={state} />;
-  if (alvo.tipo === 'direto') return <Avatar name={alvo.motor} size={46} kind="engine" />;
-  const wf = config?.workflows.find((w) => w.nome === alvo.nome);
-  return <StepsAvatar names={wf?.passos.map((x) => x.agente) ?? [alvo.nome]} state={state} />;
 }
 
 function ListRow({ active, onClick, avatar, busy, title, tag, time, preview, menu }: {

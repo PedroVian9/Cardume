@@ -32,6 +32,8 @@ export interface Chat {
   atualizadoEm: number;
   /** Começo da última mensagem, para a lista. */
   previa?: string;
+  /** Fixada no topo da lista. */
+  fixado?: boolean;
 }
 
 /** info: aviso do Orca na conversa (ex.: passo de workflow pulado). */
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS chats (
   alvo TEXT NOT NULL,
   modelo TEXT,
   esforco TEXT,
+  fixado INTEGER NOT NULL DEFAULT 0,
   criado_em INTEGER NOT NULL,
   atualizado_em INTEGER NOT NULL
 );
@@ -119,6 +122,7 @@ export class Store {
     // Bancos criados antes da coluna de esforço.
     const cols = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name));
     if (!cols.includes('esforco')) this.db.exec('ALTER TABLE chats ADD COLUMN esforco TEXT');
+    if (!cols.includes('fixado')) this.db.exec('ALTER TABLE chats ADD COLUMN fixado INTEGER NOT NULL DEFAULT 0');
     const r = this.db.prepare('SELECT MAX(seq) AS s FROM messages').get() as Row | undefined;
     this.seq = Number(r?.s ?? 0);
   }
@@ -152,6 +156,12 @@ export class Store {
   getProject(id: string): Project | undefined {
     const r = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined;
     return r && toProject(r);
+  }
+
+  /** Projeto da pasta (a mesma pasta não vira dois projetos). */
+  findProjectByFolder(pasta: string): Project | undefined {
+    const norm = (x: string) => x.replace(/[\\/]+$/, '').toLowerCase();
+    return this.listProjects().find((p) => norm(p.pasta) === norm(pasta));
   }
 
   addProject(nome: string, pasta: string): Project {
@@ -188,12 +198,13 @@ export class Store {
     return c;
   }
 
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco'>>): Chat {
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>): Chat {
     const c = this.getChat(id);
     if (!c) throw new Error('Chat não encontrado.');
     const next = { ...c, ...patch };
-    this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, esforco = ? WHERE id = ?')
-      .run(next.titulo, JSON.stringify(next.alvo), next.modelo || null, next.esforco || null, id);
+    this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, esforco = ?, fixado = ? WHERE id = ?')
+      .run(next.titulo.trim() || c.titulo, JSON.stringify(next.alvo), next.modelo || null, next.esforco || null, next.fixado ? 1 : 0, id);
+    next.titulo = next.titulo.trim() || c.titulo;
     return { ...next, modelo: next.modelo || undefined, esforco: next.esforco || undefined };
   }
 
@@ -253,6 +264,7 @@ function toChat(r: Row): Chat {
     esforco: r.esforco ? String(r.esforco) : undefined,
     criadoEm: Number(r.criado_em),
     atualizadoEm: Number(r.atualizado_em),
+    ...(Number(r.fixado) ? { fixado: true } : {}),
     ...(r.previa ? { previa: String(r.previa).replace(/\s+/g, ' ').trim() } : {}),
   };
 }
