@@ -22,18 +22,19 @@ export function MenuContent({ children, align = 'start', className, side }: { ch
   );
 }
 
-export function MenuItem({ children, icon, onSelect, checked, hint, danger }: {
-  children: ReactNode; icon?: ReactNode; onSelect: () => void; checked?: boolean; hint?: ReactNode; danger?: boolean;
+export function MenuItem({ children, icon, onSelect, checked, hint, danger, large }: {
+  children: ReactNode; icon?: ReactNode; onSelect: () => void; checked?: boolean; hint?: ReactNode; danger?: boolean; large?: boolean;
 }) {
   return (
     <M.Item
       onSelect={onSelect}
       className={cn(
-        'flex h-8 cursor-pointer items-center gap-2 rounded-[10px] px-2 text-sm outline-none data-[highlighted]:bg-surface-hover [&_svg]:size-4',
+        'flex cursor-pointer items-center rounded-[10px] px-2 outline-none data-[highlighted]:bg-surface-hover [&_svg]:size-4',
+        large ? 'h-10 gap-2.5 text-[15px]' : 'h-8 gap-2 text-sm',
         danger ? 'text-danger-text' : 'text-text',
       )}
     >
-      {icon && <span className="flex size-5 shrink-0 items-center justify-center text-text-muted">{icon}</span>}
+      {icon && <span className={cn('flex shrink-0 items-center justify-center text-text-muted', large ? 'size-7' : 'size-5')}>{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {hint && <span className="shrink-0 text-xs text-text-muted">{hint}</span>}
       {checked && <Check className="shrink-0 text-text" />}

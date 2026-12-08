@@ -459,9 +459,18 @@ const handlers: Record<string, Handler> = {
   },
   usage: async (atualizar?: boolean) => {
     const data = await loadAccounts();
-    const dir = (m: EngineName) => { try { return resolveAccountDir(data, m); } catch { return undefined; } };
-    const [claude, codex] = await Promise.all((['claude', 'codex'] as EngineName[]).map((m) => usageFor(m, dir(m), !!atualizar)));
-    return { claude: claude!, codex: codex! };
+    // Uma leitura por conta cadastrada; sem contas, o login padrão da máquina.
+    const reads = (m: EngineName): Promise<UsageInfo[]> => {
+      const nomes = Object.keys(data[m]?.accounts ?? {});
+      if (!nomes.length) return Promise.all([usageFor(m, undefined, !!atualizar)]);
+      return Promise.all(nomes.map(async (nome) => {
+        let dir: string | undefined;
+        try { dir = resolveAccountDir(data, m, nome); } catch { /* conta sem pasta: lê o padrão */ }
+        return { ...(await usageFor(m, dir, !!atualizar)), conta: nome };
+      }));
+    };
+    const [claude, codex] = await Promise.all([reads('claude'), reads('codex')]);
+    return { claude, codex };
   },
   permissionCeiling: () => permissionCeiling(),
   approvalCommands,

@@ -158,7 +158,7 @@ export interface CardumeApi {
   /** Catálogo de modelos de cada motor (versão e esforços), da conta padrão. `atualizar` ignora o cache. */
   models(atualizar?: boolean): Promise<Record<EngineName, ModelInfo[]>>;
   /** Limites de uso da conta padrão de cada motor (5 horas, semanal...). Guardado por 2 minutos; `atualizar` ignora. */
-  usage(atualizar?: boolean): Promise<Record<EngineName, UsageInfo>>;
+  usage(atualizar?: boolean): Promise<Record<EngineName, UsageInfo[]>>;
 
   // Anexos e links do chat
   /** Abre o seletor de arquivos e copia os escolhidos para a pasta de anexos da conversa. */

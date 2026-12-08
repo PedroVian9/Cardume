@@ -23,10 +23,10 @@ export function TargetMenu({ config, value, onChange, children, align = 'start',
   return (
     <MenuRoot>
       <MenuTrigger asChild>{children}</MenuTrigger>
-      <MenuContent align={align} side={side} className="w-[260px]">
+      <MenuContent align={align} side={side} className="w-[340px]">
         {!!config?.agents.length && <MenuLabel>Agentes</MenuLabel>}
         {config?.agents.map((a) => (
-          <MenuItem key={a.nome} icon={<Avatar name={a.nome} size={22} />} hint={ENGINE_LABEL[a.motor]} checked={cur === `agente:${a.nome}`}
+          <MenuItem key={a.nome} large icon={<Avatar name={a.nome} size={28} />} hint={ENGINE_LABEL[a.motor]} checked={cur === `agente:${a.nome}`}
             onSelect={() => onChange({ tipo: 'agente', nome: a.nome })}>{a.titulo ?? a.nome}</MenuItem>
         ))}
         {!!config?.workflows.length && <><MenuSeparator /><MenuLabel>Workflows</MenuLabel></>}

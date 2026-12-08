@@ -31,6 +31,8 @@ export interface UsageInfo {
   /** A leitura falhou (vale tentar depois). Diferente de a conta não ter limites. */
   falhou?: boolean;
   lidoEm: number;
+  /** Nome da conta lida (preenchido pelo app quando o motor tem contas cadastradas). */
+  conta?: string;
 }
 
 const WEEK = 10_080;

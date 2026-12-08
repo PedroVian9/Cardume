@@ -12,7 +12,7 @@ import { EngineIcon, ENGINE_LABEL } from './EngineDot';
 const ENGINES: EngineName[] = ['claude', 'codex'];
 const REFRESH_MS = 5 * 60_000;
 
-let cache: Partial<Record<EngineName, UsageInfo>> = {};
+let cache: Partial<Record<EngineName, UsageInfo[]>> = {};
 const listeners = new Set<() => void>();
 let loading: Promise<void> | null = null;
 
@@ -50,16 +50,19 @@ export function UsageRings({ onOpen }: { onOpen: () => void }) {
   const usage = useUsage();
   return (
     <T.Provider delayDuration={120} skipDelayDuration={300}>
-      {ENGINES.map((m) => usage[m] && <UsageRing key={m} info={usage[m]!} onOpen={onOpen} />)}
+      {ENGINES.flatMap((m) => (usage[m] ?? []).map((info, i) => (
+        <UsageRing key={`${m}:${info.conta ?? i}`} info={info} multi={(usage[m]?.length ?? 0) > 1} onOpen={onOpen} />
+      )))}
     </T.Provider>
   );
 }
 
-function UsageRing({ info, onOpen }: { info: UsageInfo; onOpen: () => void }) {
+function UsageRing({ info, multi, onOpen }: { info: UsageInfo; multi: boolean; onOpen: () => void }) {
   const [outer, inner] = [info.janelas[0], info.janelas[1]];
+  const quem = `${ENGINE_LABEL[info.motor]}${multi && info.conta ? ` (${info.conta})` : ''}`;
   const label = info.janelas.length
-    ? `Uso de ${ENGINE_LABEL[info.motor]}: ${info.janelas.map((w) => `${w.nome} ${Math.round(remaining(w)!)}% restante`).join(', ')}. Abrir contas`
-    : `Uso de ${ENGINE_LABEL[info.motor]}: ${info.erro ?? 'sem dados'}`;
+    ? `Uso de ${quem}: ${info.janelas.map((w) => `${w.nome} ${Math.round(remaining(w)!)}% restante`).join(', ')}. Abrir contas`
+    : `Uso de ${quem}: ${info.erro ?? 'sem dados'}`;
   return (
     <T.Root>
       <T.Trigger asChild>
@@ -80,7 +83,7 @@ function UsageRing({ info, onOpen }: { info: UsageInfo; onOpen: () => void }) {
       <T.Portal>
         <T.Content side="right" align="end" sideOffset={8} collisionPadding={8}
           className="pop z-50 w-[340px] rounded-md bg-[rgb(20_20_20/0.65)] p-2 shadow-[0_0_0_1px_rgb(255_255_255/0.11),0_8px_24px_rgb(0_0_0/0.35)] backdrop-blur-xl">
-          <UsageCard info={info} />
+          <UsageCard info={info} multi={multi} />
         </T.Content>
       </T.Portal>
     </T.Root>
@@ -98,7 +101,7 @@ function Ring({ r, left }: { r: number; left?: number }) {
   );
 }
 
-function UsageCard({ info }: { info: UsageInfo }) {
+function UsageCard({ info, multi }: { info: UsageInfo; multi: boolean }) {
   return (
     <>
       <header className="mb-2 flex h-[18px] items-center gap-2 pl-1">
@@ -113,6 +116,7 @@ function UsageCard({ info }: { info: UsageInfo }) {
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex h-4 items-center gap-1.5 text-xs">
             <strong className="font-semibold">{ENGINE_LABEL[info.motor]}</strong>
+            {multi && info.conta && <span className="text-text-muted">{info.conta}</span>}
             {info.plano && <span className="text-text-muted">{info.plano}</span>}
           </span>
           {info.janelas.length ? info.janelas.map((w) => <WindowRow key={w.nome} w={w} />) : (
