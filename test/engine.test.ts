@@ -1,0 +1,123 @@
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runTurn, runToEnd, resolveAccountDir } from '../src/engine/index.ts';
+import type { EngineEvent, RunOptions } from '../src/engine/index.ts';
+
+const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
+const fakeBin = join(fixtures, 'fake-cli.mjs');
+const workDir = mkdtempSync(join(tmpdir(), 'orca-test-'));
+const recordFile = join(workDir, 'record.json');
+
+function useFake(output: string, extra: Record<string, string> = {}) {
+  for (const k of ['FAKE_OUTPUT', 'FAKE_STDERR', 'FAKE_EXIT']) delete process.env[k];
+  process.env.FAKE_RECORD = recordFile;
+  process.env.FAKE_OUTPUT = join(fixtures, output);
+  Object.assign(process.env, extra);
+}
+
+function recorded() {
+  return JSON.parse(readFileSync(recordFile, 'utf8'));
+}
+
+async function collect(opts: RunOptions): Promise<EngineEvent[]> {
+  const events: EngineEvent[] = [];
+  for await (const ev of runTurn(opts)) events.push(ev);
+  return events;
+}
+
+beforeEach(() => { delete process.env.CLAUDE_CONFIG_DIR; delete process.env.CODEX_HOME; });
+
+test('claude: streaming de texto, ferramenta e resultado final', async () => {
+  useFake('claude-turn.jsonl');
+  const events = await collect({ engine: 'claude', prompt: 'oi', cwd: workDir, bin: fakeBin });
+
+  assert.deepEqual(events.map((e) => e.type), ['session', 'text', 'text', 'tool', 'done']);
+  assert.equal(events.filter((e) => e.type === 'text').map((e: any) => e.text).join(''), 'Olá, Pedro.');
+  const done = events.at(-1) as any;
+  assert.equal(done.sessionId, 'sess-claude-1');
+  assert.equal(done.text, 'Olá, Pedro.');
+  assert.deepEqual(done.usage, { inputTokens: 120, outputTokens: 8 });
+});
+
+test('claude: monta o comando com sessão, modelo, instruções e conta', async () => {
+  useFake('claude-turn.jsonl');
+  await runToEnd({
+    engine: 'claude', prompt: 'continua', cwd: workDir, bin: fakeBin,
+    sessionId: 'sess-claude-1', model: 'opus', instructions: 'Você é o agente backend.',
+    accountDir: '/contas/claude-2',
+  });
+  const r = recorded();
+  assert.equal(r.cwd, workDir);
+  assert.equal(r.claudeConfigDir, '/contas/claude-2');
+  const a: string[] = r.args;
+  assert.equal(a[a.indexOf('-p') + 1], 'continua');
+  assert.equal(a[a.indexOf('--resume') + 1], 'sess-claude-1');
+  assert.equal(a[a.indexOf('--model') + 1], 'opus');
+  assert.equal(a[a.indexOf('--append-system-prompt') + 1], 'Você é o agente backend.');
+  assert.equal(a[a.indexOf('--output-format') + 1], 'stream-json');
+});
+
+test('claude: resultado com erro vira evento de erro', async () => {
+  useFake('claude-error.jsonl');
+  const events = await collect({ engine: 'claude', prompt: 'oi', cwd: workDir, bin: fakeBin });
+  assert.deepEqual(events.at(-1), { type: 'error', message: 'Limite de uso atingido' });
+  await assert.rejects(runToEnd({ engine: 'claude', prompt: 'oi', cwd: workDir, bin: fakeBin }), /Limite de uso/);
+});
+
+test('codex: sessão, comando, mensagem e resultado', async () => {
+  useFake('codex-turn.jsonl');
+  const events = await collect({ engine: 'codex', prompt: 'roda os testes', cwd: workDir, bin: fakeBin });
+  assert.deepEqual(events.map((e) => e.type), ['session', 'tool', 'text', 'done']);
+  const done = events.at(-1) as any;
+  assert.equal(done.sessionId, 'thread-codex-1');
+  assert.equal(done.text, 'Testes passaram.');
+  assert.deepEqual(done.usage, { inputTokens: 300, outputTokens: 12 });
+});
+
+test('codex: instruções só no primeiro turno, retomada usa exec resume', async () => {
+  useFake('codex-turn.jsonl');
+  await runToEnd({
+    engine: 'codex', prompt: 'roda os testes', cwd: workDir, bin: fakeBin,
+    instructions: 'Você é o agente QA.', model: 'gpt-5', accountDir: '/contas/codex',
+  });
+  let r = recorded();
+  assert.deepEqual(r.args.slice(0, 1), ['exec']);
+  assert.ok(r.args.at(-1).startsWith('Você é o agente QA.'));
+  assert.ok(r.args.at(-1).endsWith('roda os testes'));
+  assert.equal(r.args[r.args.indexOf('-m') + 1], 'gpt-5');
+  assert.equal(r.codexHome, '/contas/codex');
+
+  await runToEnd({
+    engine: 'codex', prompt: 'e agora?', cwd: workDir, bin: fakeBin,
+    sessionId: 'thread-codex-1', instructions: 'Você é o agente QA.',
+  });
+  r = recorded();
+  assert.deepEqual(r.args.slice(0, 3), ['exec', 'resume', 'thread-codex-1']);
+  assert.equal(r.args.at(-1), 'e agora?');
+});
+
+test('processo que morre sem resultado devolve o stderr como erro', async () => {
+  useFake('codex-turn.jsonl', { FAKE_OUTPUT: join(fixtures, 'empty.jsonl'), FAKE_STDERR: 'not logged in', FAKE_EXIT: '1' });
+  const events = await collect({ engine: 'codex', prompt: 'oi', cwd: workDir, bin: fakeBin });
+  assert.deepEqual(events, [{ type: 'error', message: 'codex: not logged in' }]);
+});
+
+test('executável inexistente explica o que fazer', async () => {
+  const events = await collect({ engine: 'claude', prompt: 'oi', cwd: workDir, bin: '/nao/existe/claude' });
+  assert.equal(events.length, 1);
+  assert.match((events[0] as any).message, /Não encontrei o executável/);
+});
+
+test('contas: padrão, conta escolhida, sem config e conta inexistente', () => {
+  const data = {
+    claude: { default: 'conta-1', accounts: { 'conta-1': '/c1', 'conta-2': '~/.claude-2' } },
+  };
+  assert.equal(resolveAccountDir(data, 'claude'), '/c1');
+  assert.ok(resolveAccountDir(data, 'claude', 'conta-2')!.replace(/\\/g, '/').endsWith('/.claude-2'));
+  assert.equal(resolveAccountDir(data, 'codex'), undefined);
+  assert.throws(() => resolveAccountDir(data, 'claude', 'conta-9'), /não configurada/);
+});

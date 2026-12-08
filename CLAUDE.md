@@ -1,0 +1,136 @@
+# Orca
+
+App desktop local para um time de devs trabalhar com agentes de IA versionados no Git.
+Cada dev roda o Orca na própria máquina, usando as próprias contas do Claude Code e do Codex.
+Os agentes, as skills e os workflows ficam num repositório compartilhado: um `git pull` e todo mundo está com a mesma versão.
+
+## Escopo
+
+Dentro:
+- Projetos ligados a pastas do computador, com chats separados por projeto (como o Claude).
+- Aba de Agentes: criar e editar agentes (instruções, skills, motor e modelo).
+- Aba de Workflows: sequências simples de agentes.
+- Botão "Carregar": atualiza agentes, skills e workflows a partir do repositório de configuração.
+
+Fora (não implementar):
+- Automações, rotinas, gatilhos agendados.
+- Conectores de e-mail, Slack e afins.
+- Servidor próprio ou sincronização em nuvem. Tudo é local; o compartilhamento é pelo Git.
+
+## Projetos de referência
+
+O Orca não é um fork de nenhum deles: é um projeto próprio que vai adaptando e trazendo só o que precisa.
+Antes de implementar algo, olhe como estes projetos resolveram:
+
+### Tucano — base do backend
+- Repositório: https://github.com/eduwxyz/tucano
+- Licença: Apache-2.0. Pode copiar e adaptar código, inclusive para uso comercial.
+- Ao copiar um arquivo ou trecho: manter o cabeçalho de licença original, anotar que foi modificado,
+  e registrar a origem no arquivo NOTICE na raiz do Orca.
+- O que reaproveitar:
+  - Execução do Claude Code e do Codex (iniciar o CLI, ler o streaming, sessão por agente e conversa,
+    processo aberto entre respostas).
+  - Suporte a várias contas de Claude Code e Codex.
+  - Export/import do time em arquivo Markdown (PR #136) como referência para o botão "Carregar".
+- O que NÃO trazer: canais, rotinas, conectores MCP, aprovações, memória, computador em Docker, browser.
+
+### OpenBot — referência de interface
+- Repositório: https://github.com/nightly-labs/openbot
+- Licença: PolyForm Noncommercial 1.0.0. NÃO copiar código, componentes nem arquivos de estilo dele:
+  o Orca é usado no trabalho, o que conta como uso comercial.
+- O que reaproveitar: o visual e a experiência, recriados do zero. Layout, hierarquia, espaçamentos,
+  tipografia e a ideia de tema por tokens de cor (o README dele lista os tokens).
+- As bibliotecas que ele usa por baixo são livres e podem ser usadas: Kobalte (MIT) e Lucide (ISC).
+
+## Stack
+
+- Electron + TypeScript.
+- Front: React + Tailwind + shadcn/ui + ícones Lucide.
+- Dados locais: SQLite.
+
+## Backend de agentes
+
+- Os agentes rodam pelos CLIs oficiais já instalados e logados na máquina: `claude` (Claude Code) e `codex`.
+- A camada de execução cuida de: iniciar o CLI, ler a saída em streaming, manter sessão por conversa, suporte a várias contas.
+- Base: a camada de execução do Tucano (ver "Projetos de referência"). O `src/engine` atual é uma versão
+  mínima e testada; ao trazer código do Tucano, manter a mesma interface (`runTurn`, `EngineEvent`) e os testes passando.
+- Código de terceiros só entra se a licença permitir uso comercial, mantendo os avisos de licença exigidos.
+- NUNCA extrair ou reutilizar o token OAuth da assinatura do Claude para chamar a API diretamente. A assinatura só pode ser usada através do Claude Code oficial.
+- Contas múltiplas: cada conta é um diretório de configuração separado do CLI (ex.: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+  O caso de uso base é 2 contas do Claude + 1 do Codex por dev. O Orca cadastra a conta, chama o login
+  oficial (`claude auth login`, `codex login`) e checa o status, sem nunca ler os tokens (`src/engine/login.ts`).
+  Na interface: uma tela de Contas com adicionar, logar, status e conta padrão de cada motor.
+
+## Interface
+
+- Visual moderno e limpo, estilo ferramenta de dev. Referência principal: a interface do OpenBot,
+  recriada do zero (ver "Projetos de referência").
+- Layout em duas colunas:
+  - Esquerda: abas Projetos / Agentes / Workflows no topo, lista do item selecionado abaixo, botão "Carregar" fixo no rodapé com indicador de atualização disponível.
+  - Direita: conteúdo. Projetos → chat com seletor de agente ou workflow. Agentes → formulário. Workflows → lista de passos reordenável.
+- Tema escuro por padrão, cores definidas como tokens (canvas, sidebar, surface, text, textMuted, border, accent, success, warning, danger).
+
+## Repositório de configuração (versionado)
+
+O repositório do Orca contém só o código da ferramenta. Agentes, skills e workflows NUNCA são commitados aqui.
+Cada equipe tem o próprio repositório de configuração, no GitHub da equipe. Na primeira vez, o Orca pede a URL
+desse repositório, clona numa pasta local e guarda o caminho nos dados locais. Equipes diferentes podem usar
+repositórios diferentes.
+
+Estrutura esperada no repositório da equipe:
+
+```
+<repo-da-equipe>/
+  agents/       backend.md, frontend.md, qa.md
+  skills/       <nome>/SKILL.md
+  workflows/    corrigir-tarefa.yaml, novo-projeto.yaml
+```
+
+Agente (frontmatter + instruções em markdown):
+
+```markdown
+---
+nome: backend
+motor: claude        # claude | codex
+modelo: opus
+skills: [backend, testes]
+---
+Instruções do agente...
+```
+
+Workflow:
+
+```yaml
+nome: corrigir-tarefa
+passos:
+  - agente: backend
+  - agente: qa
+    modelo: sonnet   # override opcional
+```
+
+Regras:
+- Nada de contas, tokens ou dados pessoais no repositório de configuração.
+- "Carregar" = `git pull` no repositório de configuração + recarregar a lista + mostrar o que mudou.
+
+## Dados locais (não versionados)
+
+- URL e caminho local do repositório de configuração da equipe.
+- Mapeamento motor → conta, por máquina (ex.: `claude → conta-1`).
+- Projetos: nome + caminho da pasta.
+- Chats: mensagens no SQLite + ID da sessão do CLI, para continuar a conversa depois.
+
+## Regras de execução
+
+- Prioridade de modelo:
+  1. Rodando workflow: override do passo, senão o modelo do agente.
+  2. Agente chamado direto no chat: modelo selecionado no chat; o agente entra só com instruções e skills.
+- Workflow é sequencial: cada passo recebe o pedido original + a saída do passo anterior. Sem ramificações nem condições.
+- Os agentes rodam na pasta do projeto do chat.
+
+## Ordem de construção
+
+1. Motor do chat sem interface: rodar `claude` e `codex` numa pasta, ler o streaming, retomar sessão, alternar conta.
+2. Repositório de configuração + leitura de agentes, skills e workflows + botão "Carregar".
+3. Interface: layout de duas colunas, projetos e chats.
+4. Aba de Agentes (formulário que grava o arquivo).
+5. Aba de Workflows e execução sequencial.

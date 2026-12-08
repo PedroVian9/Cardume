@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+*.db
+*.db-wal
+*.db-shm
+.env*
+# Agentes, skills e workflows ficam no repositório de cada equipe, nunca aqui.
+orca-config/

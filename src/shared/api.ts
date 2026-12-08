@@ -1,0 +1,90 @@
+// Contrato entre a interface (renderer) e o processo principal.
+// Só tipos: o renderer nunca importa código do Node.
+
+import type { AgentInput, Config, WorkflowStep } from '../core/config.ts';
+import type { Chat, ChatTarget, Message, Project } from '../core/db.ts';
+import type { LoadResult, RepoStatus } from '../core/git.ts';
+import type { RunEvent } from '../core/runner.ts';
+import type { EngineName } from '../engine/types.ts';
+import type { ModelInfo } from '../engine/models.ts';
+
+export type { Agent, AgentInput, Config, Skill, Workflow, WorkflowStep, ConfigChanges } from '../core/config.ts';
+export type { Chat, ChatTarget, Message, Project, ToolUse } from '../core/db.ts';
+export type { LoadResult, RepoStatus } from '../core/git.ts';
+export type { RunEvent } from '../core/runner.ts';
+export type { EngineName } from '../engine/types.ts';
+export type { ModelInfo } from '../engine/models.ts';
+
+export interface ConfigRepo {
+  url?: string;
+  pasta: string;
+}
+
+export interface AccountInfo {
+  motor: EngineName;
+  nome: string;
+  pasta: string;
+  padrao: boolean;
+}
+
+export interface AccountStatusInfo {
+  loggedIn: boolean;
+  detail: string;
+}
+
+export interface EnginesInfo {
+  claude: boolean;
+  codex: boolean;
+}
+
+export interface OrcaApi {
+  // Repositório de configuração
+  repo(): Promise<ConfigRepo | null>;
+  defaultRepoDir(url: string): Promise<string>;
+  cloneRepo(url: string, pasta: string): Promise<ConfigRepo>;
+  useRepo(pasta: string): Promise<ConfigRepo>;
+  forgetRepo(): Promise<void>;
+  config(): Promise<Config>;
+  repoStatus(fetch: boolean): Promise<RepoStatus>;
+  loadUpdates(): Promise<LoadResult>;
+  pushChanges(mensagem: string): Promise<void>;
+  saveAgent(a: AgentInput, antigo?: string): Promise<string>;
+  saveWorkflow(w: { nome: string; passos: WorkflowStep[] }, antigo?: string): Promise<string>;
+  deleteConfigFile(arquivo: string): Promise<void>;
+
+  // Projetos e chats
+  projects(): Promise<Project[]>;
+  addProject(pasta: string, nome?: string): Promise<Project>;
+  renameProject(id: string, nome: string): Promise<void>;
+  deleteProject(id: string): Promise<void>;
+  chats(projetoId: string): Promise<Chat[]>;
+  createChat(projetoId: string, alvo: ChatTarget, modelo?: string): Promise<Chat>;
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco'>>): Promise<Chat>;
+  deleteChat(id: string): Promise<void>;
+  messages(chatId: string): Promise<Message[]>;
+  send(chatId: string, texto: string): Promise<void>;
+  cancel(chatId: string): Promise<void>;
+  running(): Promise<string[]>;
+  onRunEvent(fn: (ev: RunEvent) => void): () => void;
+
+  // Contas
+  accounts(): Promise<AccountInfo[]>;
+  accountStatus(motor: EngineName, nome: string): Promise<AccountStatusInfo>;
+  addAccount(motor: EngineName, nome: string, pasta?: string): Promise<void>;
+  removeAccount(motor: EngineName, nome: string): Promise<void>;
+  setDefaultAccount(motor: EngineName, nome: string): Promise<void>;
+  loginAccount(motor: EngineName, nome: string): Promise<void>;
+  engines(): Promise<EnginesInfo>;
+  /** Catálogo de modelos de cada motor (versão e esforços), da conta padrão. `atualizar` ignora o cache. */
+  models(atualizar?: boolean): Promise<Record<EngineName, ModelInfo[]>>;
+
+  // Sistema
+  pickFolder(titulo?: string): Promise<string | null>;
+  openPath(pasta: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    orca: OrcaApi;
+  }
+}
