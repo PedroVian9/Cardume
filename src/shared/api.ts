@@ -9,6 +9,7 @@ import type { EngineName } from '../engine/types.ts';
 import type { ModelInfo } from '../engine/models.ts';
 
 export type { Agent, AgentInput, Config, Skill, Workflow, WorkflowStep, ConfigChanges } from '../core/config.ts';
+export type { AnswerField, AnswerValue, FieldType } from '../core/workflow.ts';
 export type { Chat, ChatTarget, Message, Project, ToolUse } from '../core/db.ts';
 export type { LoadResult, RepoStatus } from '../core/git.ts';
 export type { RunEvent } from '../core/runner.ts';
@@ -25,11 +26,31 @@ export interface AccountInfo {
   nome: string;
   pasta: string;
   padrao: boolean;
+  /** Login padrão da máquina (sem conta cadastrada no Orca). */
+  maquina?: boolean;
+}
+
+export interface LoginProgressEvent {
+  motor: EngineName;
+  nome: string;
+  url?: string;
+  code?: string;
+  needsCode?: boolean;
+  output: string;
+}
+
+export interface CliVersionInfo {
+  instalado: boolean;
+  versao?: string;
+  ultima?: string;
+  desatualizado?: boolean;
 }
 
 export interface AccountStatusInfo {
   loggedIn: boolean;
   detail: string;
+  email?: string;
+  plano?: string;
 }
 
 export interface EnginesInfo {
@@ -49,7 +70,7 @@ export interface OrcaApi {
   loadUpdates(): Promise<LoadResult>;
   pushChanges(mensagem: string): Promise<void>;
   saveAgent(a: AgentInput, antigo?: string): Promise<string>;
-  saveWorkflow(w: { nome: string; passos: WorkflowStep[] }, antigo?: string): Promise<string>;
+  saveWorkflow(w: { nome: string; descricao?: string; passos: WorkflowStep[] }, antigo?: string): Promise<string>;
   deleteConfigFile(arquivo: string): Promise<void>;
 
   // Projetos e chats
@@ -73,7 +94,14 @@ export interface OrcaApi {
   addAccount(motor: EngineName, nome: string, pasta?: string): Promise<void>;
   removeAccount(motor: EngineName, nome: string): Promise<void>;
   setDefaultAccount(motor: EngineName, nome: string): Promise<void>;
-  loginAccount(motor: EngineName, nome: string): Promise<void>;
+  /** Login oficial em segundo plano; o progresso chega por onLoginProgress. Termina quando o CLI termina. */
+  loginAccount(motor: EngineName, nome: string, opcoes?: { dispositivo?: boolean }): Promise<void>;
+  loginSubmit(motor: EngineName, nome: string, codigo: string): Promise<void>;
+  loginCancel(motor: EngineName, nome: string): Promise<void>;
+  logoutAccount(motor: EngineName, nome: string): Promise<void>;
+  onLoginProgress(fn: (ev: LoginProgressEvent) => void): () => void;
+  cliVersions(): Promise<Record<EngineName, CliVersionInfo>>;
+  updateCli(motor: EngineName): Promise<CliVersionInfo>;
   engines(): Promise<EnginesInfo>;
   /** Catálogo de modelos de cada motor (versão e esforços), da conta padrão. `atualizar` ignora o cache. */
   models(atualizar?: boolean): Promise<Record<EngineName, ModelInfo[]>>;

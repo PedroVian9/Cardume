@@ -1,33 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
-import { examples, type AvatarDefinition } from 'open-bot-avatar';
-import { mountAvatar, type MountedAvatar } from 'open-bot-avatar/dom';
+import { PlushBot, PLUSH_SHAPES, type PlushShapeId, type PlushState } from '@norbert_bodziony/bloub/plush';
+import { render } from '@solidjs/web';
+import { createSignal } from 'solid-js';
 import { cn } from '@/lib/utils';
 
-// Rostos dos agentes: open-bot-avatar (MIT, Dominik Scholz). Cada agente tem uma forma e uma cor;
-// sem nada no arquivo do agente, as duas saem do nome, então o mesmo agente tem sempre a mesma cara.
+// Rostos dos agentes: as pelúcias da biblioteca bloub (MIT, Jérémy Perret), a mesma família de
+// avatares que o OpenBot usa. A bloub é escrita em Solid; aqui ela é montada dentro de um <span>
+// e o React só repassa as props. Cada agente tem uma forma e uma cor; sem nada no arquivo do
+// agente, as duas saem do nome, então o mesmo agente tem sempre a mesma cara.
 
-const own = (id: string, name: string, path: string, eyes: AvatarDefinition['eyes']): AvatarDefinition =>
-  ({ version: 1, id, name, body: { path }, eyes });
+export const ROSTO_NOME: Record<PlushShapeId, string> = {
+  losange: 'Losango', squircle: 'Squircle', carre: 'Quadrado', cercle: 'Círculo', galet: 'Seixo', nuage: 'Nuvem',
+  goutte: 'Gota', fantome: 'Fantasma', capsule: 'Cápsula', hexagone: 'Hexágono', pentagone: 'Pentágono',
+  triangle: 'Triângulo', meduse: 'Água-viva', poulpe: 'Polvo',
+};
 
-const OWN: AvatarDefinition[] = [
-  own('bolha', 'Bolha', 'M50 12C78 12 88 22 88 50C88 78 78 88 50 88C22 88 12 78 12 50C12 22 22 12 50 12Z', { x: 50, y: 46, spacing: 16, scale: 1.15 }),
-  own('fantasma', 'Fantasma', 'M50 12C70 12 84 26 84 46V82C84 87 79 89 76 86L69 79L62 86C60 88 58 88 56 86L50 80L44 86C42 88 40 88 38 86L31 79L24 86C21 89 16 87 16 82V46C16 26 30 12 50 12Z', { x: 50, y: 44, spacing: 15, scale: 1.1 }),
-  own('gota', 'Gota', 'M50 10C60 26 84 42 84 60C84 78 70 90 50 90C30 90 16 78 16 60C16 42 40 26 50 10Z', { x: 50, y: 60, spacing: 14, scale: 1.05 }),
-  own('pedra', 'Pedra', 'M54 11C74 13 90 27 89 50C88 73 72 90 49 89C26 88 10 72 11 49C12 27 31 9 54 11Z', { x: 50, y: 47, spacing: 16, scale: 1.15 }),
-];
-
-/** Formas disponíveis, na ordem do seletor. */
-export const ROSTOS: AvatarDefinition[] = [
-  ...OWN,
-  ...examples.filter((e) => ['chat', 'mug', 'lightbulb', 'sprout', 'controller', 'watering-can'].includes(e.id)),
+/** Formas na ordem do seletor (as mais "OpenBot" primeiro). */
+export const ROSTOS: PlushShapeId[] = [
+  ...(['losange', 'squircle', 'nuage', 'carre', 'cercle', 'galet', 'goutte', 'fantome'] as PlushShapeId[]),
+  ...PLUSH_SHAPES.filter((s) => !['losange', 'squircle', 'nuage', 'carre', 'cercle', 'galet', 'goutte', 'fantome'].includes(s)),
 ];
 
 /** Cores do corpo, na ordem do seletor. */
-export const CORES = ['#ff7a1a', '#3b8cff', '#3ecf8e', '#8b7cf6', '#f472b6', '#fbbf24', '#2dd4bf', '#fb6f6f', '#e5e5e5'];
+export const CORES = ['#ff8a1f', '#3ddc84', '#9b6cff', '#3b9bff', '#ff5fa2', '#ffc83d', '#2dd4bf', '#ff5a5a', '#e9e9e9'];
 
 function hash(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return Math.abs(h);
 }
 
@@ -38,20 +37,32 @@ export function setAgentLooks(agents: { nome: string; rosto?: string; cor?: stri
   for (const a of agents) looks.set(a.nome, { rosto: a.rosto, cor: a.cor });
 }
 
-export function faceOf(name: string, rosto?: string): AvatarDefinition {
-  const id = rosto ?? looks.get(name)?.rosto;
-  return ROSTOS.find((r) => r.id === id) ?? ROSTOS[hash(name) % ROSTOS.length]!;
+export function faceOf(name: string, rosto?: string): PlushShapeId {
+  const id = (rosto ?? looks.get(name)?.rosto) as PlushShapeId | undefined;
+  if (id && PLUSH_SHAPES.includes(id)) return id;
+  // Sem escolha: as formas mais bonitas primeiro, como no OpenBot.
+  const base = ROSTOS.slice(0, 8);
+  return base[hash(name) % base.length]!;
 }
 
 export function colorOf(name: string, cor?: string): string {
-  return cor ?? looks.get(name)?.cor ?? CORES[hash(name + '·') % (CORES.length - 1)]!;
+  return cor ?? looks.get(name)?.cor ?? CORES[hash(name + '·cor') % (CORES.length - 1)]!;
 }
 
-export type FaceState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
+export type FaceState = 'idle' | 'working';
+
+interface FaceProps {
+  shape: PlushShapeId;
+  color: string;
+  state: PlushState;
+  paused: boolean;
+  follow: boolean;
+  size: number;
+}
 
 /**
  * Rosto de um agente. Parado por padrão (listas); anima ao passar o mouse,
- * ou sempre com `live` (agente trabalhando, formulário do agente).
+ * ou sempre com `live` (formulário do agente, tela inicial do chat). Trabalhando, pensa.
  */
 export function AgentFace({ name, size = 40, rosto, cor, state = 'idle', live, follow, className }: {
   name: string;
@@ -65,30 +76,41 @@ export function AgentFace({ name, size = 40, rosto, cor, state = 'idle', live, f
   className?: string;
 }) {
   const host = useRef<HTMLSpanElement>(null);
-  const avatar = useRef<MountedAvatar | null>(null);
+  const setter = useRef<((p: FaceProps) => void) | null>(null);
   const [hover, setHover] = useState(false);
-  const animate = !!live || hover || state !== 'idle';
-  const opts = {
-    definition: faceOf(name, rosto),
+  const props: FaceProps = {
+    shape: faceOf(name, rosto),
     color: colorOf(name, cor),
-    eyeColor: '#151515',
-    state,
-    still: !animate,
-    followPointer: !!follow && animate,
-    label: '',
+    state: state === 'working' ? 'thinking' : 'idle',
+    paused: !(live || hover || state === 'working'),
+    follow: !!follow,
+    size,
   };
 
   useEffect(() => {
-    avatar.current = mountAvatar(host.current!, opts);
+    const [get, set] = createSignal<FaceProps>(props);
+    setter.current = set;
+    const dispose = render(() => PlushBot({
+      get shape() { return get().shape; },
+      get color() { return get().color; },
+      get state() { return get().state; },
+      get paused() { return get().paused; },
+      get follow() { return get().follow; },
+      get size() { return get().size; },
+      // Avatar pequeno lê melhor o olhar com olhos maiores.
+      get eyeScale() { return get().size <= 48 ? 1.25 : 1; },
+      ariaLabel: '',
+    }), host.current!);
     return () => {
-      avatar.current?.destroy();
-      avatar.current = null;
+      setter.current = null;
+      dispose();
     };
-    // Monta uma vez; as mudanças vão pelo update abaixo.
+    // Monta uma vez; as mudanças vão pelo sinal abaixo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
   useEffect(() => {
-    avatar.current?.update(opts);
+    setter.current?.(props);
   });
 
   return (
@@ -96,7 +118,7 @@ export function AgentFace({ name, size = 40, rosto, cor, state = 'idle', live, f
       ref={host}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      className={cn('inline-block shrink-0', className)}
+      className={cn('inline-flex shrink-0 items-center justify-center [&>*]:size-full', className)}
       style={{ width: size, height: size }}
     />
   );

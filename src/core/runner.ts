@@ -1,14 +1,17 @@
 // Execução das conversas: agente direto, modo direto (só o motor) e workflow sequencial.
 //
 // Regras (CLAUDE.md, "Regras de execução"):
-// - Workflow: modelo = override do passo, senão o do agente. Cada passo recebe o pedido
-//   original + a saída do passo anterior. Sem ramificações.
+// - Workflow: modelo = override do passo, senão o do agente. Sequencial: cada passo recebe o
+//   pedido original + a saída do passo anterior (ou a própria tarefa, com {{variáveis}}). Um
+//   passo pode pedir respostas estruturadas e rodar só se uma condição sobre elas for verdadeira;
+//   passo com condição falsa é pulado. Sem desvios nem laços.
 // - Agente direto no chat: modelo selecionado no chat; o agente entra com instruções e skills.
 // - Esforço segue a mesma prioridade (passo/chat, senão o do agente).
 // - Os agentes rodam na pasta do projeto do chat.
 
 import { existsSync } from 'node:fs';
 import type { Agent, Config, Skill } from './config.ts';
+import { answersInstruction, evalCondition, extractAnswers, formatValue, renderTemplate, type AnswerField, type Vars } from './workflow.ts';
 import type { Chat, Message, Store, ToolUse } from './db.ts';
 import type { EngineEvent, EngineName, RunOptions } from '../engine/types.ts';
 
@@ -47,6 +50,24 @@ export function buildInstructions(agent: Pick<Agent, 'nome' | 'instrucoes' | 'sk
     }
   }
   return parts.filter(Boolean).join('\n\n');
+}
+
+/** Prompt de um passo de workflow: a tarefa do passo (com variáveis) ou o padrão, mais o pedido de respostas. */
+export function stepTask(
+  passo: { tarefa?: string; respostas?: AnswerField[] },
+  original: string,
+  anterior: { agente: string; saida: string } | undefined,
+  vars: Vars,
+): string {
+  const base = passo.tarefa?.trim() ? renderTemplate(passo.tarefa, { ...vars, pedido: original, anterior: anterior?.saida }) : stepPrompt(original, anterior);
+  if (!passo.respostas?.length) return base;
+  const ctx = Object.entries(vars).filter(([k, v]) => !['pedido', 'anterior'].includes(k) && v !== undefined);
+  return [
+    base,
+    ...(ctx.length && !passo.tarefa?.trim() ? ['', '## Respostas dos passos anteriores', ...ctx.map(([k, v]) => `- ${k}: ${formatValue(v)}`)] : []),
+    '',
+    answersInstruction(passo.respostas),
+  ].join('\n');
 }
 
 /** Prompt de um passo de workflow. */
@@ -158,12 +179,27 @@ export class Runner {
     if (faltando.length) return this.fail(chat.id, `O workflow "${nome}" usa agentes que não existem: ${[...new Set(faltando)].join(', ')}.`);
 
     let anterior: { agente: string; saida: string } | undefined;
+    // Variáveis do workflow: o pedido, a saída anterior e as respostas de cada passo (a mais nova vale).
+    const vars: Vars = { pedido: original };
     for (const [i, passo] of wf.passos.entries()) {
       if (signal.aborted) return;
       const agent = cfg.agents.find((a) => a.nome === passo.agente)!;
+      if (passo.se) {
+        const c = evalCondition(passo.se, vars);
+        if (!c.ok) {
+          const falta = c.faltando.length ? ` (sem resposta para ${c.faltando.join(', ')})` : '';
+          this.deps.emit({ tipo: 'mensagem', chatId: chat.id, mensagem: this.deps.store.addMessage({
+            chatId: chat.id, papel: 'info', autor: agent.nome,
+            texto: `Passo ${i + 1} pulado: \`se ${passo.se}\` deu falso${falta}.`,
+            passo: i + 1, totalPassos: wf.passos.length, workflow: wf.nome,
+          }) });
+          continue;
+        }
+      }
       const saida = await this.turn({
         chatId: chat.id, cwd, signal,
-        prompt: stepPrompt(original, anterior),
+        prompt: stepTask(passo, original, anterior, vars),
+        respostas: passo.respostas,
         motor: agent.motor,
         modelo: passo.modelo || agent.modelo,
         esforco: passo.esforco || agent.esforco,
@@ -174,7 +210,9 @@ export class Runner {
         workflow: wf.nome,
       });
       if (saida === undefined) return; // erro ou cancelado: o workflow para aqui
-      anterior = { agente: agent.nome, saida };
+      anterior = { agente: agent.nome, saida: saida.texto };
+      vars.anterior = saida.texto;
+      Object.assign(vars, saida.respostas);
     }
   }
 
@@ -185,7 +223,9 @@ export class Runner {
     /** Chave da sessão a manter (conversa); sem chave, o turno começa do zero (passo de workflow). */
     chave?: string;
     passo?: number; totalPassos?: number; workflow?: string;
-  }): Promise<string | undefined> {
+    /** Campos que o agente devolve num bloco JSON no fim (passo de workflow). */
+    respostas?: AnswerField[];
+  }): Promise<{ texto: string; respostas: Vars } | undefined> {
     const { store, emit } = this.deps;
     const meta = { passo: t.passo, totalPassos: t.totalPassos, workflow: t.workflow, modelo: t.modelo, esforco: t.esforco };
     let conta: string;
@@ -245,8 +285,10 @@ export class Runner {
         return undefined;
       }
       if (t.chave && sessionId) store.setSession(t.chatId, t.chave, { sessionId, motor: t.motor, conta });
-      emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto, ferramentas, ...meta }) });
-      return texto;
+      const r = extractAnswers(texto, t.respostas ?? []);
+      const respostas = Object.keys(r.respostas).length ? r.respostas as Record<string, string | number | boolean> : undefined;
+      emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: r.texto, ferramentas, respostas, ...meta }) });
+      return r;
     }
     return undefined;
   }

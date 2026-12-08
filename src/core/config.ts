@@ -2,11 +2,12 @@
 //
 //   <repo>/agents/<nome>.md          frontmatter (nome, motor, modelo, skills) + instruções
 //   <repo>/skills/<nome>/SKILL.md    frontmatter opcional (name/description) + conteúdo
-//   <repo>/workflows/<nome>.yaml     nome + passos [{ agente, modelo? }]
+//   <repo>/workflows/<nome>.yaml     nome, descricao? + passos [{ agente, se?, modelo?, esforco?, tarefa?, respostas? }]
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { conditionFields, fieldsToYaml, parseFields, type AnswerField } from './workflow.ts';
 import type { EngineName } from '../engine/types.ts';
 
 export interface Agent {
@@ -37,10 +38,17 @@ export interface WorkflowStep {
   agente: string;
   modelo?: string;
   esforco?: string;
+  /** Tarefa do passo, com {{pedido}}, {{anterior}} e os campos de respostas anteriores. Vazio: pedido + saída anterior. */
+  tarefa?: string;
+  /** Campos que o agente devolve no fim (bloco JSON), para os passos seguintes usarem. */
+  respostas?: AnswerField[];
+  /** Condição sobre as respostas anteriores: falsa, o passo é pulado. */
+  se?: string;
 }
 
 export interface Workflow {
   nome: string;
+  descricao?: string;
   passos: WorkflowStep[];
   arquivo: string;
 }
@@ -137,16 +145,37 @@ export function parseWorkflow(text: string, arquivo: string): Workflow {
     if (typeof p === 'string') return { agente: p };
     const agente = str((p as Record<string, unknown>)?.agente);
     if (!agente) throw new Error(`passo ${i + 1} sem "agente"`);
-    return cleanStep({ agente, modelo: str((p as Record<string, unknown>).modelo), esforco: str((p as Record<string, unknown>).esforco) });
+    const r = p as Record<string, unknown>;
+    const se = str(r.se);
+    if (se) {
+      try { conditionFields(se); } catch (err) { throw new Error(`passo ${i + 1}: condição inválida, ${(err as Error).message}`); }
+    }
+    return cleanStep({
+      agente, modelo: str(r.modelo), esforco: str(r.esforco),
+      tarefa: typeof r.tarefa === 'string' ? r.tarefa : undefined,
+      respostas: r.respostas === undefined ? undefined : parseFields(r.respostas),
+      se,
+    });
   });
-  return { nome: str(data.nome) ?? fallback, passos, arquivo };
+  return { nome: str(data.nome) ?? fallback, descricao: str(data.descricao), passos, arquivo };
 }
 
-export function serializeWorkflow(w: Pick<Workflow, 'nome' | 'passos'>): string {
-  return stringifyYaml({
-    nome: w.nome,
-    passos: w.passos.map(cleanStep),
+export function serializeWorkflow(w: Pick<Workflow, 'nome' | 'passos'> & { descricao?: string }): string {
+  const out: Record<string, unknown> = { nome: w.nome };
+  if (w.descricao?.trim()) out.descricao = w.descricao.trim();
+  out.passos = w.passos.map((p) => {
+    const c = cleanStep(p);
+    // Passo simples continua uma linha só no YAML; os campos ficam numa ordem fixa e legível.
+    const o: Record<string, unknown> = { agente: c.agente };
+    if (c.se) o.se = c.se;
+    if (c.modelo) o.modelo = c.modelo;
+    if (c.esforco) o.esforco = c.esforco;
+    // Termina em quebra de linha para o YAML usar o bloco "|" (texto legível no Git).
+    if (c.tarefa) o.tarefa = `${c.tarefa}\n`;
+    if (c.respostas?.length) o.respostas = fieldsToYaml(c.respostas);
+    return o;
   });
+  return stringifyYaml(out, { lineWidth: 0 });
 }
 
 /** Passo sem campos vazios: só o que foi escolhido vai para o YAML. */
@@ -154,6 +183,9 @@ export function cleanStep(p: WorkflowStep): WorkflowStep {
   const out: WorkflowStep = { agente: p.agente };
   if (p.modelo?.trim()) out.modelo = p.modelo.trim();
   if (p.esforco?.trim()) out.esforco = p.esforco.trim();
+  if (p.tarefa?.trim()) out.tarefa = p.tarefa.trim();
+  if (p.respostas?.length) out.respostas = p.respostas.map((f) => ({ nome: f.nome, tipo: f.tipo }));
+  if (p.se?.trim()) out.se = p.se.trim();
   return out;
 }
 
@@ -247,10 +279,15 @@ export function saveAgent(root: string, a: AgentInput, antigo?: string): string 
   return arquivo;
 }
 
-export function saveWorkflow(root: string, w: { nome: string; passos: WorkflowStep[] }, antigo?: string): string {
+export function saveWorkflow(root: string, w: { nome: string; descricao?: string; passos: WorkflowStep[] }, antigo?: string): string {
   checkName(w.nome);
   if (!w.passos.length) throw new Error('O workflow precisa de pelo menos um passo.');
-  for (const p of w.passos) if (!p.agente) throw new Error('Todo passo precisa de um agente.');
+  for (const [i, p] of w.passos.entries()) {
+    if (!p.agente) throw new Error('Todo passo precisa de um agente.');
+    if (p.se?.trim()) {
+      try { conditionFields(p.se); } catch (err) { throw new Error(`Passo ${i + 1}: condição inválida, ${(err as Error).message}.`); }
+    }
+  }
   const arquivo = `workflows/${w.nome}.yaml`;
   if (arquivo !== antigo && existsSync(join(root, arquivo))) throw new Error(`Já existe um workflow "${w.nome}".`);
   mkdirSync(join(root, 'workflows'), { recursive: true });
@@ -285,7 +322,7 @@ export function diffConfig(a: Config, b: Config): ConfigChanges {
   return {
     agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.skills, x.instrucoes])),
     skills: diffBy(a.skills, b.skills, (x) => JSON.stringify([x.descricao, x.conteudo])),
-    workflows: diffBy(a.workflows, b.workflows, (x) => JSON.stringify(x.passos)),
+    workflows: diffBy(a.workflows, b.workflows, (x) => JSON.stringify([x.descricao, x.passos])),
   };
 }
 

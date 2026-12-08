@@ -53,7 +53,7 @@ test('login e status rodam o CLI oficial com a pasta da conta', async () => {
 
   await loginAccount('claude', '/contas/c2', fakeBin);
   let r = JSON.parse(readFileSync(record, 'utf8'));
-  assert.deepEqual(r.args, ['auth', 'login']);
+  assert.deepEqual(r.args, ['auth', 'login', '--claudeai']);
   assert.equal(r.claudeConfigDir, '/contas/c2');
 
   await loginAccount('codex', '/contas/cx', fakeBin);
@@ -63,7 +63,8 @@ test('login e status rodam o CLI oficial com a pasta da conta', async () => {
 
   process.env.FAKE_OUTPUT = join(fixtures, 'claude-status.json');
   const st = await accountStatus('claude', '/contas/c2', fakeBin);
-  assert.deepEqual(st, { loggedIn: true, detail: 'pedro@empresa.com' });
+  assert.equal(st.loggedIn, true);
+  assert.equal(st.email, 'pedro@empresa.com');
 
   process.env.FAKE_EXIT = '1';
   delete process.env.FAKE_OUTPUT;

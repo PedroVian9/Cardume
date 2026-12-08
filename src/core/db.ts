@@ -34,7 +34,8 @@ export interface Chat {
   previa?: string;
 }
 
-export type MessageRole = 'user' | 'assistant' | 'error';
+/** info: aviso do Orca na conversa (ex.: passo de workflow pulado). */
+export type MessageRole = 'user' | 'assistant' | 'error' | 'info';
 
 export interface ToolUse {
   name: string;
@@ -55,6 +56,8 @@ export interface Message {
   modelo?: string;
   esforco?: string;
   ferramentas?: ToolUse[];
+  /** Respostas estruturadas que o passo devolveu (campo → valor). */
+  respostas?: Record<string, string | number | boolean>;
   criadoEm: number;
 }
 

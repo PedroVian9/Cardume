@@ -235,7 +235,7 @@ function ListPanel(p: Props) {
                 avatar={<StepsAvatar names={w.passos.map((x) => x.agente)} />}
                 title={w.nome}
                 tag={`${w.passos.length} ${w.passos.length === 1 ? 'passo' : 'passos'}`}
-                preview={w.passos.map((x) => x.agente).join(' → ') || 'Sem passos'}
+                preview={w.descricao || w.passos.map((x) => x.agente).join(' → ') || 'Sem passos'}
               />
             ))}
           </>

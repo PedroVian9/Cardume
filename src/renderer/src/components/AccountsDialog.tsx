@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, LogIn, MoreHorizontal, Plus, RefreshCw, Star, Trash2, XCircle } from 'lucide-react';
-import type { AccountInfo, AccountStatusInfo, EngineName, EnginesInfo } from '../../../shared/api';
+import {
+  ArrowUpCircle, CheckCircle2, Copy, ExternalLink, Globe, KeyRound, Loader2, LogIn, LogOut, MoreHorizontal, Plus, RefreshCw, Star, Trash2, X,
+} from 'lucide-react';
+import type { AccountInfo, AccountStatusInfo, CliVersionInfo, EngineName, LoginProgressEvent } from '../../../shared/api';
 import { cn, errMsg } from '@/lib/utils';
+import { loadModels } from '@/lib/models';
 import { Dialog } from './ui/dialog';
 import { Input } from './ui/input';
 import { Group, Section } from './ui/settings';
@@ -10,12 +13,24 @@ import { EngineIcon, ENGINE_LABEL } from './EngineDot';
 
 type StatusMap = Record<string, AccountStatusInfo | 'checking'>;
 const k = (a: { motor: string; nome: string }) => `${a.motor}/${a.nome}`;
+const accountName = (a: AccountInfo) => (a.maquina ? 'Login desta máquina' : a.nome);
 
-/** Contas: adicionar, logar, status e conta padrão de cada motor. */
+interface LoginState {
+  progress?: LoginProgressEvent;
+  dispositivo: boolean;
+}
+
+/**
+ * Contas: adicionar, logar, status e conta padrão de cada motor. O login roda o CLI oficial em
+ * segundo plano (como o OpenBot): o navegador abre sozinho e aqui aparece o endereço, o código do
+ * dispositivo e, se o CLI pedir, um campo para colar o código. O Orca nunca vê os tokens.
+ */
 export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [status, setStatus] = useState<StatusMap>({});
-  const [engines, setEngines] = useState<EnginesInfo>();
+  const [versions, setVersions] = useState<Partial<Record<EngineName, CliVersionInfo>>>({});
+  const [updating, setUpdating] = useState<EngineName>();
+  const [logins, setLogins] = useState<Record<string, LoginState>>({});
   const [error, setError] = useState<string>();
 
   const check = useCallback(async (a: AccountInfo) => {
@@ -38,16 +53,12 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     if (!open) return;
     setError(undefined);
     void reload();
-    void window.orca.engines().then(setEngines);
+    void window.orca.cliVersions().then(setVersions).catch(() => {});
   }, [open, reload]);
 
-  // Ao voltar para a janela depois do login no terminal, confere de novo.
-  useEffect(() => {
-    if (!open) return;
-    const h = () => accounts.forEach((a) => void check(a));
-    window.addEventListener('focus', h);
-    return () => window.removeEventListener('focus', h);
-  }, [open, accounts, check]);
+  useEffect(() => window.orca.onLoginProgress((ev) => {
+    setLogins((l) => (l[k(ev)] ? { ...l, [k(ev)]: { ...l[k(ev)]!, progress: ev } } : l));
+  }), []);
 
   const act = async (fn: () => Promise<unknown>) => {
     setError(undefined);
@@ -59,21 +70,60 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     }
   };
 
+  const login = async (a: AccountInfo, dispositivo = false) => {
+    setError(undefined);
+    setLogins((l) => ({ ...l, [k(a)]: { dispositivo } }));
+    try {
+      await window.orca.loginAccount(a.motor, a.nome, { dispositivo });
+      void loadModels(true);
+    } catch (err) {
+      const msg = errMsg(err);
+      if (!/cancelado/i.test(msg)) setError(msg);
+    } finally {
+      setLogins((l) => {
+        const { [k(a)]: _, ...rest } = l;
+        return rest;
+      });
+      void check(a);
+    }
+  };
+
+  const update = async (motor: EngineName) => {
+    setError(undefined);
+    setUpdating(motor);
+    try {
+      const v = await window.orca.updateCli(motor);
+      setVersions((s) => ({ ...s, [motor]: v }));
+      void loadModels(true);
+      void reload();
+    } catch (err) {
+      setError(`Não deu para atualizar o ${ENGINE_LABEL[motor]}: ${errMsg(err)}`);
+    } finally {
+      setUpdating(undefined);
+    }
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Contas" className="w-[min(580px,calc(100vw-32px))]"
+    <Dialog open={open} onOpenChange={onOpenChange} title="Contas" className="w-[min(620px,calc(100vw-32px))]"
       description="Cada conta é uma pasta de login separada do CLI. O Orca só chama o login oficial e nunca lê os tokens. Fica só nesta máquina.">
-      {error && <p className="mb-3 rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">{error}</p>}
+      {error && <p className="selectable mb-3 whitespace-pre-wrap rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">{error}</p>}
       <div className="flex flex-col gap-6">
         {(['claude', 'codex'] as EngineName[]).map((motor) => (
           <EngineSection
             key={motor}
             motor={motor}
-            installed={engines?.[motor]}
+            version={versions[motor]}
+            updating={updating === motor}
+            onUpdate={() => update(motor)}
             accounts={accounts.filter((a) => a.motor === motor)}
             status={status}
+            logins={logins}
             onCheck={check}
             onAdd={(nome, pasta) => act(() => window.orca.addAccount(motor, nome, pasta))}
-            onLogin={(a) => act(() => window.orca.loginAccount(a.motor, a.nome))}
+            onLogin={login}
+            onSubmitCode={(a, code) => void window.orca.loginSubmit(a.motor, a.nome, code)}
+            onCancelLogin={(a) => void window.orca.loginCancel(a.motor, a.nome)}
+            onLogout={(a) => confirm(`Sair da conta "${accountName(a)}" do ${ENGINE_LABEL[motor]}?`) && act(() => window.orca.logoutAccount(a.motor, a.nome))}
             onDefault={(a) => act(() => window.orca.setDefaultAccount(a.motor, a.nome))}
             onRemove={(a) => confirm(`Tirar a conta "${a.nome}" do Orca? A pasta de login continua no disco.`) && act(() => window.orca.removeAccount(a.motor, a.nome))}
           />
@@ -83,14 +133,20 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   );
 }
 
-function EngineSection({ motor, installed, accounts, status, onCheck, onAdd, onLogin, onDefault, onRemove }: {
+function EngineSection({ motor, version, updating, onUpdate, accounts, status, logins, onCheck, onAdd, onLogin, onSubmitCode, onCancelLogin, onLogout, onDefault, onRemove }: {
   motor: EngineName;
-  installed?: boolean;
+  version?: CliVersionInfo;
+  updating: boolean;
+  onUpdate: () => void;
   accounts: AccountInfo[];
   status: StatusMap;
+  logins: Record<string, LoginState>;
   onCheck: (a: AccountInfo) => void;
   onAdd: (nome: string, pasta?: string) => Promise<void>;
-  onLogin: (a: AccountInfo) => void;
+  onLogin: (a: AccountInfo, dispositivo?: boolean) => void;
+  onSubmitCode: (a: AccountInfo, code: string) => void;
+  onCancelLogin: (a: AccountInfo) => void;
+  onLogout: (a: AccountInfo) => void;
   onDefault: (a: AccountInfo) => void;
   onRemove: (a: AccountInfo) => void;
 }) {
@@ -98,59 +154,86 @@ function EngineSection({ motor, installed, accounts, status, onCheck, onAdd, onL
   const [nome, setNome] = useState('');
   const [pasta, setPasta] = useState('');
   const home = motor === 'claude' ? '~/.claude' : '~/.codex';
+  const registered = accounts.some((a) => !a.maquina);
 
   return (
     <Section
       title={ENGINE_LABEL[motor]}
       action={
-        <button onClick={() => setAdding(!adding)} className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
-          <Plus className="size-3.5" /> Conta
-        </button>
+        <div className="flex items-center gap-1">
+          {version?.versao && (
+            <span className="font-mono text-[11px] text-text-dim" title={version.ultima ? `Última versão: ${version.ultima}` : undefined}>v{version.versao}</span>
+          )}
+          <button onClick={() => setAdding(!adding)} className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+            <Plus className="size-3.5" /> Conta
+          </button>
+        </div>
       }
     >
-      {installed === false && <p className="rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">O CLI “{motor}” não foi encontrado no PATH.</p>}
+      {version && !version.instalado && (
+        <p className="rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">
+          O CLI “{motor}” não foi encontrado no PATH. Instale com <code className="font-mono text-xs">npm i -g {motor === 'claude' ? '@anthropic-ai/claude-code' : '@openai/codex'}</code>.
+        </p>
+      )}
+      {version?.desatualizado && (
+        <div className="flex items-center gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm">
+          <ArrowUpCircle className="size-4 shrink-0 text-warning" />
+          <span className="flex-1">
+            Versão {version.versao} instalada; a mais nova é {version.ultima}.
+            {motor === 'codex' && <span className="text-text-muted"> Versões antigas não listam os modelos atuais da conta.</span>}
+          </span>
+          <button onClick={onUpdate} disabled={updating} className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-light px-3 text-xs font-semibold text-light-fg hover:bg-white disabled:opacity-60">
+            {updating ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+            {updating ? 'Atualizando…' : 'Atualizar'}
+          </button>
+        </div>
+      )}
       <Group>
-        {!accounts.length && !adding && (
-          <div className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-text-muted">
-            <EngineIcon motor={motor} />
-            Sem contas cadastradas: usa o login padrão do <code className="font-mono text-xs">{motor}</code> desta máquina.
-          </div>
-        )}
         {accounts.map((a) => {
           const st = status[k(a)];
+          const lg = logins[k(a)];
           return (
-            <div key={a.nome} className="flex min-h-12 items-center gap-2.5 border-b border-border px-3 py-1.5 last:border-b-0">
-              <EngineIcon motor={motor} className="size-4" />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-sm font-medium">
-                  {a.nome}
-                  {a.padrao && <Star className="size-3 fill-warning text-warning" />}
+            <div key={k(a)} className="border-b border-border last:border-b-0">
+              <div className="flex min-h-12 items-center gap-2.5 px-3 py-1.5">
+                <EngineIcon motor={motor} className="size-4" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-sm font-medium">
+                    {accountName(a)}
+                    {a.padrao && registered && <Star className="size-3 fill-warning text-warning" />}
+                  </div>
+                  <div className="selectable truncate font-mono text-[11px] text-text-dim" title={a.pasta}>{a.pasta}</div>
                 </div>
-                <div className="selectable truncate font-mono text-[11px] text-text-dim" title={a.pasta}>{a.pasta}</div>
+                <span className="flex max-w-[220px] shrink-0 items-center gap-1.5 text-xs">
+                  {lg ? (
+                    <><Loader2 className="size-3.5 animate-spin text-text-muted" /><span className="text-text-muted">entrando…</span></>
+                  ) : st === 'checking' || st === undefined ? (
+                    <><Loader2 className="size-3.5 animate-spin text-text-muted" /><span className="text-text-muted">verificando</span></>
+                  ) : st.loggedIn ? (
+                    <><CheckCircle2 className="size-3.5 shrink-0 text-success" /><span className="truncate text-success" title={st.detail}>{st.detail}</span></>
+                  ) : (
+                    <LoginButtons motor={motor} onLogin={(d) => onLogin(a, d)} />
+                  )}
+                </span>
+                <MenuRoot>
+                  <MenuTrigger asChild>
+                    <button className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text"><MoreHorizontal className="size-4" /></button>
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {!a.padrao && !a.maquina && <MenuItem icon={<Star />} onSelect={() => onDefault(a)}>Usar como padrão</MenuItem>}
+                    <MenuItem icon={<Globe />} onSelect={() => onLogin(a)}>Entrar pelo navegador</MenuItem>
+                    {motor === 'codex' && <MenuItem icon={<KeyRound />} onSelect={() => onLogin(a, true)}>Entrar com código do dispositivo</MenuItem>}
+                    <MenuItem icon={<RefreshCw />} onSelect={() => onCheck(a)}>Verificar status</MenuItem>
+                    {st !== 'checking' && st?.loggedIn && <MenuItem icon={<LogOut />} onSelect={() => onLogout(a)}>Sair</MenuItem>}
+                    {!a.maquina && (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem icon={<Trash2 />} danger onSelect={() => onRemove(a)}>Tirar do Orca</MenuItem>
+                      </>
+                    )}
+                  </MenuContent>
+                </MenuRoot>
               </div>
-              <span className="flex max-w-[170px] shrink-0 items-center gap-1.5 text-xs">
-                {st === 'checking' || st === undefined ? (
-                  <><Loader2 className="size-3.5 animate-spin text-text-muted" /><span className="text-text-muted">verificando</span></>
-                ) : st.loggedIn ? (
-                  <><CheckCircle2 className="size-3.5 shrink-0 text-success" /><span className="truncate text-success" title={st.detail}>{st.detail}</span></>
-                ) : (
-                  <button onClick={() => onLogin(a)} className="flex items-center gap-1.5 rounded-full bg-light px-2.5 py-1 font-semibold text-light-fg hover:bg-white">
-                    <LogIn className="size-3.5" /> Fazer login
-                  </button>
-                )}
-              </span>
-              <MenuRoot>
-                <MenuTrigger asChild>
-                  <button className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text"><MoreHorizontal className="size-4" /></button>
-                </MenuTrigger>
-                <MenuContent align="end">
-                  {!a.padrao && <MenuItem icon={<Star />} onSelect={() => onDefault(a)}>Usar como padrão</MenuItem>}
-                  <MenuItem icon={<LogIn />} onSelect={() => onLogin(a)}>Fazer login de novo</MenuItem>
-                  <MenuItem icon={<RefreshCw />} onSelect={() => onCheck(a)}>Verificar status</MenuItem>
-                  <MenuSeparator />
-                  <MenuItem icon={<Trash2 />} danger onSelect={() => onRemove(a)}>Tirar do Orca</MenuItem>
-                </MenuContent>
-              </MenuRoot>
+              {lg && <LoginPanel motor={motor} state={lg} onSubmit={(c) => onSubmitCode(a, c)} onCancel={() => onCancelLogin(a)} />}
             </div>
           );
         })}
@@ -176,7 +259,62 @@ function EngineSection({ motor, installed, accounts, status, onCheck, onAdd, onL
           </form>
         )}
       </Group>
-      {accounts.length > 1 && <p className="px-1 text-xs text-text-dim">A estrela marca a conta padrão. Trocar de conta começa uma sessão nova nas conversas.</p>}
+      {accounts.filter((a) => !a.maquina).length > 1 && <p className="px-1 text-xs text-text-dim">A estrela marca a conta padrão. Trocar de conta começa uma sessão nova nas conversas.</p>}
     </Section>
+  );
+}
+
+function LoginButtons({ motor, onLogin }: { motor: EngineName; onLogin: (dispositivo?: boolean) => void }) {
+  return (
+    <span className="flex items-center gap-1">
+      <button onClick={() => onLogin(false)} className="flex items-center gap-1.5 rounded-full bg-light px-2.5 py-1 font-semibold text-light-fg hover:bg-white">
+        <LogIn className="size-3.5" /> Entrar
+      </button>
+      {motor === 'codex' && (
+        <button onClick={() => onLogin(true)} title="Entrar com código do dispositivo" className="flex items-center gap-1 rounded-full px-2 py-1 text-text-muted hover:bg-surface-hover hover:text-text">
+          <KeyRound className="size-3.5" /> Código
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Progresso do login: o que o CLI mandou abrir, o código do dispositivo e, se pedido, o campo de código. */
+function LoginPanel({ motor, state, onSubmit, onCancel }: { motor: EngineName; state: LoginState; onSubmit: (code: string) => void; onCancel: () => void }) {
+  const [code, setCode] = useState('');
+  const p = state.progress;
+  return (
+    <div className="mx-3 mb-3 flex flex-col gap-2.5 rounded-lg border border-border bg-canvas p-3 text-sm">
+      <div className="flex items-start gap-2">
+        <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-accent" />
+        <div className="flex-1">
+          {state.dispositivo
+            ? <>Abra o endereço abaixo e digite o código para conectar o {ENGINE_LABEL[motor]}.</>
+            : <>O navegador foi aberto para você entrar no {ENGINE_LABEL[motor]}. Termine o login lá e volte aqui.</>}
+        </div>
+        <button onClick={onCancel} title="Cancelar login" className="flex size-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text"><X className="size-3.5" /></button>
+      </div>
+      {p?.code && (
+        <div className="flex items-center gap-2">
+          <span className="selectable rounded-md bg-surface px-3 py-1.5 font-mono text-lg font-semibold tracking-[0.2em]">{p.code}</span>
+          <button onClick={() => void navigator.clipboard.writeText(p.code!)} className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+            <Copy className="size-3.5" /> Copiar
+          </button>
+        </div>
+      )}
+      {p?.url && (
+        <a href={p.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1.5 text-xs text-accent hover:underline">
+          <ExternalLink className="size-3.5 shrink-0" />
+          <span className="truncate">{p.url}</span>
+        </a>
+      )}
+      {p?.needsCode && (
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (code.trim()) { onSubmit(code); setCode(''); } }}>
+          <Input autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="Cole aqui o código que apareceu no navegador" className="h-8 flex-1 font-mono text-xs" />
+          <button type="submit" disabled={!code.trim()} className="h-8 rounded-full bg-light px-3 text-xs font-semibold text-light-fg hover:bg-white disabled:opacity-35">Enviar</button>
+        </form>
+      )}
+      {!p?.url && !p?.code && <p className="text-xs text-text-dim">Esperando o {motor}…</p>}
+    </div>
   );
 }

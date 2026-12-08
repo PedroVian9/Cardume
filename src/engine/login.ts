@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { loadAccounts, saveAccounts, accountsPath } from './accounts.ts';
 import type { AccountsFile } from './accounts.ts';
 import type { EngineName } from './types.ts';
-import { spawnable } from './platform.ts';
+import { killTree, spawnable } from './platform.ts';
+import { codexAccount } from './codex-app-server.ts';
 
 const ENV_VAR: Record<EngineName, string> = {
   claude: 'CLAUDE_CONFIG_DIR',
@@ -62,24 +63,123 @@ export async function setDefaultAccount(engine: EngineName, name: string, path =
   return data;
 }
 
+export interface LoginProgress {
+  /** Endereço que o CLI mandou abrir no navegador. */
+  url?: string;
+  /** Código de uso único (login por código do Codex). */
+  code?: string;
+  /** O CLI está esperando um código colado. */
+  needsCode?: boolean;
+  /** Últimas linhas que o CLI escreveu. */
+  output: string;
+}
+
+export interface LoginRun {
+  done: Promise<void>;
+  /** Manda um código colado pelo usuário para o CLI. */
+  submit(code: string): void;
+  cancel(): void;
+}
+
+const URL_RE = /https:\/\/[^\s"'<>]+/;
+const DEVICE_CODE_RE = /\b([A-Z0-9]{4}-[A-Z0-9]{4,6})\b/;
+const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+function lastLines(text: string, n: number): string {
+  return text.replace(ANSI_RE, '').trim().split('\n').slice(-n).join('\n');
+}
+
 /**
- * Abre o login oficial do CLI para a conta (abre o navegador).
- * Roda com o terminal do usuário, porque o CLI pode pedir para colar um código.
+ * Login oficial do CLI, rodando em segundo plano (sem terminal), como o OpenBot faz:
+ * Claude Code com `claude auth login --claudeai`, Codex com `codex login` (navegador) ou
+ * `codex login --device-auth` (código). O CLI abre o navegador e espera; o Orca só repassa
+ * o endereço, o código e, se o CLI pedir, o código colado. Tokens nunca passam por aqui.
  */
-export function loginAccount(engine: EngineName, dir: string, bin?: string): Promise<void> {
-  const args = engine === 'claude' ? ['auth', 'login'] : ['login'];
-  return runCli(engine, dir, args, bin, 'inherit').then(({ code }) => {
-    if (code !== 0) throw new Error(`O login do ${engine} terminou com código ${code}.`);
+export function startLogin(
+  engine: EngineName,
+  dir: string | undefined,
+  opts: { device?: boolean; bin?: string; onProgress?: (p: LoginProgress) => void; timeoutMs?: number } = {},
+): LoginRun {
+  const args = engine === 'claude' ? ['auth', 'login', '--claudeai'] : opts.device ? ['login', '--device-auth'] : ['login'];
+  const progress: LoginProgress = { output: '' };
+  let child: ReturnType<typeof spawn> | undefined;
+  let cancelled = false;
+
+  const done = new Promise<void>((resolve, reject) => {
+    let target;
+    try {
+      target = spawnable(opts.bin ?? engine, args);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const env: NodeJS.ProcessEnv = { ...process.env, ...target.env };
+    if (dir) env[ENV_VAR[engine]] = expandHome(dir);
+    child = spawn(target.file, target.args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      cancelled = true;
+      if (child?.pid) killTree(child.pid);
+    }, opts.timeoutMs ?? 10 * 60_000);
+
+    const onData = (chunk: string) => {
+      progress.output = (progress.output + chunk).slice(-3000);
+      const clean = progress.output.replace(ANSI_RE, '');
+      const url = clean.match(URL_RE)?.[0];
+      if (url) progress.url = url;
+      const code = engine === 'codex' && opts.device ? clean.match(DEVICE_CODE_RE)?.[1] : undefined;
+      if (code) progress.code = code;
+      if (/paste|cole|code here|enter.*code/i.test(clean)) progress.needsCode = true;
+      opts.onProgress?.({ ...progress, output: lastLines(clean, 6) });
+    };
+    child.stdout?.setEncoding('utf8').on('data', onData);
+    child.stderr?.setEncoding('utf8').on('data', onData);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') reject(new Error(`Não encontrei o executável "${opts.bin ?? engine}". Instale o CLI primeiro.`));
+      else reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (cancelled) reject(new Error('Login cancelado.'));
+      else if (code === 0) resolve();
+      else {
+        const tail = lastLines(progress.output, 3);
+        reject(new Error(`O login do ${engine} terminou com código ${code}.${tail ? `\n${tail}` : ''}`));
+      }
+    });
   });
+
+  return {
+    done,
+    submit: (code) => { child?.stdin?.write(code.trim() + '\n'); },
+    cancel: () => {
+      cancelled = true;
+      if (child?.pid) killTree(child.pid);
+    },
+  };
 }
 
 export interface AccountStatus {
   loggedIn: boolean;
   detail: string;
+  email?: string;
+  plano?: string;
 }
 
-/** Verifica se a conta está logada, sem gastar cota. */
-export async function accountStatus(engine: EngineName, dir: string, bin?: string): Promise<AccountStatus> {
+/** Verifica se a conta está logada, sem gastar cota. Sem pasta: o login padrão da máquina. */
+export async function accountStatus(engine: EngineName, dir: string | undefined, bin?: string): Promise<AccountStatus> {
+  if (engine === 'codex') {
+    // O app-server diz quem está logado (e o plano), sem ler o auth.json.
+    try {
+      const acc = await codexAccount(dir ? expandHome(dir) : undefined, bin);
+      if (!acc) return { loggedIn: false, detail: 'não logado' };
+      const plano = acc.planType ? acc.planType.charAt(0).toUpperCase() + acc.planType.slice(1) : undefined;
+      const who = acc.email ?? (acc.type === 'apiKey' ? 'chave de API' : 'logado');
+      return { loggedIn: true, detail: plano ? `${who} · ${plano}` : who, email: acc.email, plano };
+    } catch {
+      /* CLI antigo sem app-server: cai no login status */
+    }
+  }
   const args = engine === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'];
   const { code, stdout, stderr } = await runCli(engine, dir, args, bin, 'pipe');
   const out = (stdout || stderr).trim();
@@ -88,8 +188,10 @@ export async function accountStatus(engine: EngineName, dir: string, bin?: strin
     try {
       const json = JSON.parse(stdout);
       const loggedIn = code === 0 && json.loggedIn !== false;
-      const who = json.email ?? json.account?.email ?? json.subscriptionType ?? '';
-      return { loggedIn, detail: loggedIn ? String(who || 'logado') : 'não logado' };
+      const email = json.email ?? json.account?.email;
+      const plano = json.subscriptionType ? String(json.subscriptionType).charAt(0).toUpperCase() + String(json.subscriptionType).slice(1) : undefined;
+      const who = email ?? 'logado';
+      return { loggedIn, detail: loggedIn ? (plano ? `${who} · ${plano}` : String(who)) : 'não logado', email, plano };
     } catch {
       return { loggedIn: false, detail: out || `código ${code}` };
     }
@@ -99,7 +201,7 @@ export async function accountStatus(engine: EngineName, dir: string, bin?: strin
 
 function runCli(
   engine: EngineName,
-  dir: string,
+  dir: string | undefined,
   args: string[],
   bin: string | undefined,
   stdio: 'inherit' | 'pipe',
@@ -113,7 +215,7 @@ function runCli(
       return;
     }
     const child = spawn(target.file, target.args, {
-      env: { ...process.env, ...target.env, [ENV_VAR[engine]]: expandHome(dir) },
+      env: { ...process.env, ...target.env, ...(dir ? { [ENV_VAR[engine]]: expandHome(dir) } : {}) },
       windowsHide: true,
       stdio: stdio === 'inherit' ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     });
@@ -132,4 +234,9 @@ function runCli(
 
 function expandHome(dir: string): string {
   return dir.startsWith('~') ? join(homedir(), dir.slice(1)) : dir;
+}
+
+/** Login sem acompanhar o progresso (scripts e testes). */
+export function loginAccount(engine: EngineName, dir: string | undefined, bin?: string): Promise<void> {
+  return startLogin(engine, dir, { bin }).done;
 }

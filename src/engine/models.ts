@@ -3,12 +3,14 @@
 // Claude Code: o próprio CLI lista os modelos da conta na resposta ao pedido "initialize"
 // do modo stream-json (o mesmo que o SDK oficial usa em supportedModels()). Nada de token:
 // é o `claude` oficial respondendo, com a pasta de configuração da conta.
-// Codex: o CLI guarda o catálogo da conta em <CODEX_HOME>/models_cache.json.
+// Codex: o `codex app-server` oficial responde model/list com os modelos da conta (como o app
+// do Codex e o OpenBot fazem). Se o app-server falhar, vale o cache <CODEX_HOME>/models_cache.json.
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { codexModelList, type CodexModelRaw } from './codex-app-server.ts';
 import { killTree, spawnable } from './platform.ts';
 import type { EngineName } from './types.ts';
 
@@ -126,7 +128,7 @@ export function claudeModels(opts: { accountDir?: string; bin?: string; timeoutM
   });
 }
 
-interface CodexModelRaw {
+interface CodexCacheRaw {
   slug?: unknown;
   display_name?: unknown;
   description?: unknown;
@@ -138,7 +140,7 @@ interface CodexModelRaw {
 
 /** Converte o models_cache.json do Codex. */
 export function parseCodexModels(data: unknown): ModelInfo[] {
-  const models = (data as { models?: CodexModelRaw[] })?.models;
+  const models = (data as { models?: CodexCacheRaw[] })?.models;
   if (!Array.isArray(models)) return [];
   return models
     .filter((m) => typeof m.slug === 'string' && m.visibility !== 'hide')
@@ -157,13 +159,39 @@ export function parseCodexModels(data: unknown): ModelInfo[] {
     });
 }
 
-export function codexModels(accountDir?: string): ModelInfo[] {
+/** Converte a resposta do model/list do app-server. O modelo padrão também vira a linha "Padrão". */
+export function parseCodexAppModels(raw: CodexModelRaw[]): ModelInfo[] {
+  const out: ModelInfo[] = [];
+  for (const m of raw) {
+    const id = m.model ?? m.id;
+    if (!id) continue;
+    const esforcos = (m.supportedReasoningEfforts ?? [])
+      .map((e) => e?.reasoningEffort)
+      .filter((x): x is string => typeof x === 'string')
+      .sort(byEffort);
+    const info: ModelInfo = { id, nome: m.displayName || id, descricao: m.description || undefined, esforcos, esforcoPadrao: m.defaultReasoningEffort };
+    if (m.isDefault) out.unshift({ ...info, id: 'default', nome: 'Padrão', versao: info.nome, padrao: true });
+    out.push(info);
+  }
+  // A linha "Padrão" sempre primeiro.
+  return out.sort((a, b) => Number(!!b.padrao) - Number(!!a.padrao));
+}
+
+export function codexCachedModels(accountDir?: string): ModelInfo[] {
   const home = accountDir || process.env.CODEX_HOME || join(homedir(), '.codex');
   try {
     return parseCodexModels(JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8')));
   } catch {
     return [];
   }
+}
+
+export async function codexModels(accountDir?: string, bin?: string): Promise<ModelInfo[]> {
+  try {
+    const list = parseCodexAppModels(await codexModelList(accountDir, bin));
+    if (list.length) return list;
+  } catch { /* CLI antigo ou sem login: tenta o cache */ }
+  return codexCachedModels(accountDir);
 }
 
 export async function listModels(engine: EngineName, accountDir?: string): Promise<ModelInfo[]> {

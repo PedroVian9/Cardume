@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Brain, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Agent, Config, EngineName } from '../../../shared/api';
 import { cn, errMsg } from '@/lib/utils';
-import { AgentFace, colorOf, CORES, faceOf, ROSTOS } from './ui/face';
+import { AgentFace, colorOf, CORES, faceOf, ROSTO_NOME, ROSTOS } from './ui/face';
 import { Field, Input, Textarea } from './ui/input';
 import { Group, Row, Section, Switch } from './ui/settings';
 import { ModelPicker } from './Pickers';
@@ -146,16 +146,16 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
 function FacePicker({ nome, rosto, cor, onRosto, onCor }: {
   nome: string; rosto?: string; cor?: string; onRosto: (r: string | undefined) => void; onCor: (c: string | undefined) => void;
 }) {
-  const atual = faceOf(nome, rosto).id;
+  const atual = faceOf(nome, rosto);
   const corAtual = colorOf(nome, cor);
   return (
     <div className="flex flex-col items-center gap-3 pb-1 pt-1">
       <AgentFace name={nome} rosto={rosto} cor={cor} size={120} live follow />
       <div className="flex flex-wrap justify-center gap-1">
         {ROSTOS.map((r) => (
-          <button key={r.id} title={r.name} onClick={() => onRosto(r.id)}
-            className={cn('flex size-11 items-center justify-center rounded-[12px] transition-colors', atual === r.id ? 'bg-surface-hover ring-1 ring-text-dim' : 'hover:bg-surface')}>
-            <AgentFace name={nome} rosto={r.id} cor={cor} size={32} />
+          <button key={r} title={ROSTO_NOME[r]} onClick={() => onRosto(r)}
+            className={cn('flex size-12 items-center justify-center rounded-[12px] transition-colors', atual === r ? 'bg-surface-hover ring-1 ring-text-dim' : 'hover:bg-surface')}>
+            <AgentFace name={nome} rosto={r} cor={cor} size={36} />
           </button>
         ))}
       </div>

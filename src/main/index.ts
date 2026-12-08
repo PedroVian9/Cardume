@@ -10,10 +10,11 @@ import { Store } from '../core/db.ts';
 import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
 import {
-  accountStatus, addAccount, listModels, loadAccounts, removeAccount, resolveAccountDir, runTurn, setDefaultAccount,
+  accountStatus, addAccount, listModels, loadAccounts, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
-import { findOnPath, isWin } from '../engine/platform.ts';
-import type { AccountInfo, ConfigRepo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
+import type { LoginRun } from '../engine/login.ts';
+import { findOnPath, isWin, killTree, spawnable } from '../engine/platform.ts';
+import type { AccountInfo, CliVersionInfo, ConfigRepo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
 
 // Um app aberto pelo Finder/menu não herda o PATH do terminal: acrescenta onde os CLIs costumam ficar.
 function widenPath(): void {
@@ -64,18 +65,73 @@ function modelsFor(motor: EngineName, dir: string | undefined, atualizar: boolea
   return p;
 }
 
-function openLoginTerminal(motor: EngineName, pasta: string): void {
-  const envVar = motor === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
-  const cmd = motor === 'claude' ? 'claude auth login' : 'codex login';
-  const env = { ...process.env, [envVar]: pasta };
-  if (isWin) {
-    spawn('cmd.exe', ['/c', 'start', 'Orca - login', 'cmd', '/k', cmd], { env, detached: true, windowsHide: false }).unref();
-  } else if (process.platform === 'darwin') {
-    const line = `export ${envVar}=${JSON.stringify(pasta)}; ${cmd}`;
-    spawn('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(line)}`, '-e', 'tell application "Terminal" to activate'], { detached: true }).unref();
-  } else {
-    spawn('x-terminal-emulator', ['-e', 'sh', '-c', `${cmd}; exec sh`], { env, detached: true }).unref();
+// Contas: nome vazio é o login padrão da máquina (~/.claude, ~/.codex), sem pasta própria.
+const MACHINE_HOME: Record<EngineName, string> = { claude: join(homedir(), '.claude'), codex: join(homedir(), '.codex') };
+
+async function accountDir(motor: EngineName, nome: string): Promise<string | undefined> {
+  if (!nome) return undefined;
+  return resolveAccountDir(await loadAccounts(), motor, nome);
+}
+
+// Logins em andamento (um por conta), para colar código e cancelar.
+const logins = new Map<string, LoginRun>();
+
+function sendToUi(canal: string, payload: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send(canal, payload);
+}
+
+/** Roda um comando curto e devolve a saída (versão do CLI, npm view...). */
+function capture(bin: string, args: string[], timeoutMs = 20_000): Promise<{ code: number | null; out: string }> {
+  return new Promise((resolve) => {
+    let target;
+    try { target = spawnable(bin, args); } catch { resolve({ code: -1, out: '' }); return; }
+    const child = spawn(target.file, target.args, { env: { ...process.env, ...target.env }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const timer = setTimeout(() => { if (child.pid) killTree(child.pid); }, timeoutMs);
+    child.stdout.setEncoding('utf8').on('data', (c: string) => { out += c; });
+    child.stderr.setEncoding('utf8').on('data', (c: string) => { out += c; });
+    child.on('error', () => { clearTimeout(timer); resolve({ code: -1, out }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out }); });
+  });
+}
+
+const NPM_PACKAGE: Record<EngineName, string> = { claude: '@anthropic-ai/claude-code', codex: '@openai/codex' };
+const semver = (s: string) => s.match(/\d+\.\d+\.\d+/)?.[0];
+const newer = (a: string, b: string) => {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  return false;
+};
+
+/** Última versão publicada no npm (registro público, só o nome do pacote vai na URL). */
+async function latestVersion(pkg: string): Promise<string | undefined> {
+  try {
+    const r = await fetch(`https://registry.npmjs.org/${pkg.replace('/', '%2F')}/latest`, { signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) return undefined;
+    return semver(String(((await r.json()) as { version?: unknown }).version ?? ''));
+  } catch {
+    return undefined;
   }
+}
+
+/** O npm no Windows é um .cmd que o spawnable não abre: roda o npm-cli.js com o Node do Electron. */
+function npmBin(): string {
+  const npm = findOnPath('npm');
+  if (isWin && npm) {
+    const cli = join(npm, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (existsSync(cli)) return cli;
+  }
+  return 'npm';
+}
+
+async function cliVersion(motor: EngineName): Promise<CliVersionInfo> {
+  if (!findOnPath(motor)) return { instalado: false };
+  const [atual, ultima] = await Promise.all([
+    capture(motor, ['--version']).then((r) => semver(r.out)),
+    latestVersion(NPM_PACKAGE[motor]),
+  ]);
+  return { instalado: true, versao: atual, ultima, desatualizado: !!(atual && ultima && newer(ultima, atual)) };
 }
 
 type Handler = (...args: any[]) => unknown;
@@ -153,11 +209,13 @@ const handlers: Record<string, Handler> = {
       for (const nome of Object.keys(entry?.accounts ?? {})) {
         out.push({ motor, nome, pasta: resolveAccountDir(data, motor, nome)!, padrao: entry?.default === nome });
       }
+      // Sem contas cadastradas, vale o login padrão da máquina: aparece como uma linha própria.
+      if (!Object.keys(entry?.accounts ?? {}).length) out.push({ motor, nome: '', pasta: MACHINE_HOME[motor], padrao: true, maquina: true });
     }
     return out;
   },
   accountStatus: async (motor: EngineName, nome: string) => {
-    const dir = resolveAccountDir(await loadAccounts(), motor, nome)!;
+    const dir = await accountDir(motor, nome);
     return accountStatus(motor, dir).catch((err) => ({ loggedIn: false, detail: (err as Error).message }));
   },
   addAccount: async (motor: EngineName, nome: string, pasta?: string) => {
@@ -165,10 +223,53 @@ const handlers: Record<string, Handler> = {
   },
   removeAccount: (motor: EngineName, nome: string) => removeAccount(motor, nome),
   setDefaultAccount: (motor: EngineName, nome: string) => setDefaultAccount(motor, nome),
-  loginAccount: async (motor: EngineName, nome: string) => {
-    const dir = resolveAccountDir(await loadAccounts(), motor, nome)!;
-    mkdirSync(dir, { recursive: true });
-    openLoginTerminal(motor, dir);
+  // Login como o OpenBot: o CLI oficial roda em segundo plano, abre o navegador e o Orca
+  // só mostra o progresso (endereço, código do dispositivo, pedido de código colado).
+  loginAccount: async (motor: EngineName, nome: string, opcoes?: { dispositivo?: boolean }) => {
+    const dir = await accountDir(motor, nome);
+    if (dir) mkdirSync(dir, { recursive: true });
+    const key = `${motor}/${nome}`;
+    logins.get(key)?.cancel();
+    const run = startLogin(motor, dir, {
+      device: !!opcoes?.dispositivo,
+      onProgress: (p) => sendToUi('login-progress', { motor, nome, ...p }),
+    });
+    logins.set(key, run);
+    try {
+      await run.done;
+      // Conta nova logada: o catálogo de modelos pode ter mudado.
+      for (const k of [...modelCache.keys()]) if (k.startsWith(`modelos:${motor}:`)) modelCache.delete(k);
+    } finally {
+      if (logins.get(key) === run) logins.delete(key);
+    }
+  },
+  loginSubmit: async (motor: EngineName, nome: string, codigo: string) => {
+    logins.get(`${motor}/${nome}`)?.submit(codigo);
+  },
+  loginCancel: async (motor: EngineName, nome: string) => {
+    logins.get(`${motor}/${nome}`)?.cancel();
+  },
+  logoutAccount: async (motor: EngineName, nome: string) => {
+    const dir = await accountDir(motor, nome);
+    const target = spawnable(motor, motor === 'claude' ? ['auth', 'logout'] : ['logout']);
+    await new Promise<void>((resolve) => {
+      const env: NodeJS.ProcessEnv = { ...process.env, ...target.env };
+      if (dir) env[motor === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
+      spawn(target.file, target.args, { env, windowsHide: true, stdio: 'ignore' }).on('close', () => resolve()).on('error', () => resolve());
+    });
+  },
+  cliVersions: async () => {
+    const [claude, codex] = await Promise.all([cliVersion('claude'), cliVersion('codex')]);
+    return { claude, codex };
+  },
+  // Atualiza o CLI oficial (pedido explícito do usuário, pelo botão "Atualizar").
+  updateCli: async (motor: EngineName) => {
+    const r = motor === 'claude'
+      ? await capture('claude', ['update'], 5 * 60_000)
+      : await capture(npmBin(), ['install', '-g', `${NPM_PACKAGE.codex}@latest`], 5 * 60_000);
+    if (r.code !== 0) throw new Error(r.out.trim().split('\n').slice(-3).join('\n') || `Falhou (código ${r.code}).`);
+    modelCache.clear();
+    return cliVersion(motor);
   },
   models: async (atualizar?: boolean) => {
     const data = await loadAccounts();

@@ -160,6 +160,11 @@ export function App() {
           config={config}
           running={running.has(chat.id)}
           onChatChange={() => void reloadChats(project.id)}
+          onNewChat={async () => {
+            const c = await window.orca.createChat(project.id, chat.alvo, chat.modelo);
+            await reloadChats(project.id);
+            setSel({ tab: 'projetos', projectId: project.id, chatId: c.id });
+          }}
         />
       );
     } else if (project) {

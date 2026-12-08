@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { OrcaApi, RunEvent } from '../shared/api.ts';
+import type { LoginProgressEvent, OrcaApi, RunEvent } from '../shared/api.ts';
 
 const call = (canal: string) => (...args: unknown[]) => ipcRenderer.invoke(canal, ...args);
 
@@ -8,7 +8,8 @@ const METODOS = [
   'saveAgent', 'saveWorkflow', 'deleteConfigFile',
   'projects', 'addProject', 'renameProject', 'deleteProject',
   'chats', 'createChat', 'updateChat', 'deleteChat', 'messages', 'send', 'cancel', 'running',
-  'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'engines', 'models',
+  'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
+  'cliVersions', 'updateCli', 'engines', 'models',
   'pickFolder', 'openPath',
 ] as const;
 
@@ -17,6 +18,12 @@ api.onRunEvent = (fn) => {
   const h = (_: unknown, ev: RunEvent) => fn(ev);
   ipcRenderer.on('run-event', h);
   return () => ipcRenderer.removeListener('run-event', h);
+};
+
+api.onLoginProgress = (fn) => {
+  const h = (_: unknown, ev: LoginProgressEvent) => fn(ev);
+  ipcRenderer.on('login-progress', h);
+  return () => ipcRenderer.removeListener('login-progress', h);
 };
 
 contextBridge.exposeInMainWorld('orca', api);

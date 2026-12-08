@@ -3,7 +3,7 @@ import { AlertCircle, Check, Loader2 } from 'lucide-react';
 import { HeaderTab, ViewHeader } from './ViewHeader';
 
 /** Moldura das telas de edição (agente, workflow): cabeçalho com salvar e uma coluna de ajustes. */
-export function FormShell({ icon, title, sub, extra, error, children, dirty, saving, saved, canSave, onSave }: {
+export function FormShell({ icon, title, sub, extra, error, children, dirty, saving, saved, canSave, onSave, wide }: {
   icon?: ReactNode;
   title: string;
   sub?: string;
@@ -15,6 +15,8 @@ export function FormShell({ icon, title, sub, extra, error, children, dirty, sav
   saved: boolean;
   canSave: boolean;
   onSave: () => void;
+  /** Coluna mais larga (editor de workflow). */
+  wide?: boolean;
 }) {
   const ok = dirty && canSave && !saving;
   useEffect(() => {
@@ -47,7 +49,7 @@ export function FormShell({ icon, title, sub, extra, error, children, dirty, sav
         </div>
       </ViewHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[560px] flex-col gap-6 px-6 pb-16 pt-4">
+        <div className={`mx-auto flex ${wide ? 'max-w-[760px]' : 'max-w-[560px]'} flex-col gap-6 px-6 pb-16 pt-4`}>
           {error && (
             <div className="flex items-start gap-2 rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">
               <AlertCircle className="mt-px size-4 shrink-0" />

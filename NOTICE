@@ -6,3 +6,14 @@ Cada arquivo copiado ou adaptado mantém o aviso de licença original e indica q
 Tucano
 https://github.com/eduwxyz/tucano
 Licensed under the Apache License, Version 2.0.
+
+Lobe Icons (@lobehub/icons-static-svg)
+https://github.com/lobehub/lobe-icons
+Licensed under the MIT License. Copyright (c) 2023 LobeHub.
+Os desenhos das marcas do Claude e do Codex em src/renderer/src/components/EngineDot.tsx vêm deste pacote.
+As marcas pertencem à Anthropic e à OpenAI.
+
+bloub (@norbert_bodziony/bloub)
+https://github.com/NorbertBodziony/bloub
+Licensed under the MIT License. Copyright (c) 2026 Jérémy Perret.
+Usada como dependência para os rostos dos agentes (pelúcias).

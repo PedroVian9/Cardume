@@ -105,9 +105,10 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
         <button
           title={`${ENGINE_LABEL[motor]} · ${label}${effEffort ? ` · esforço ${effortLabel(effEffort).toLowerCase()}` : ''}`}
           className={cn(
-            'flex min-w-0 items-center gap-1.5 rounded-full text-xs font-[470] transition-colors disabled:opacity-50',
+            'flex min-w-0 items-center gap-1.5 text-xs font-[470] transition-colors disabled:opacity-50',
+            variant === 'pill' ? 'rounded-md' : 'rounded-full',
             variant === 'pill'
-              ? 'h-7 px-2.5 text-text-secondary hover:bg-surface-hover data-[state=open]:bg-surface-hover'
+              ? 'h-7 pl-2 pr-[9px] text-text-secondary hover:bg-surface-hover data-[state=open]:bg-surface-hover'
               : 'h-8 border border-border-strong bg-black/10 px-3 text-text hover:bg-surface-hover data-[state=open]:bg-surface-hover',
             className,
           )}
@@ -116,7 +117,9 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
           <span className="truncate">{label}</span>
           {!value.modelo && fallback?.modelo && <span className="shrink-0 text-text-dim">· {fallbackFrom}</span>}
           {effEffort && (
-            <span className="shrink-0 rounded-full bg-white/[0.07] px-1.5 text-[11px] leading-[18px] text-text-muted">{effortLabel(effEffort)}</span>
+            variant === 'pill'
+              ? <span className="shrink-0 font-normal text-text-muted">{effortLabel(effEffort)}</span>
+              : <span className="shrink-0 rounded-full bg-white/[0.07] px-1.5 text-[11px] leading-[18px] text-text-muted">{effortLabel(effEffort)}</span>
           )}
           <ChevronDown className="size-3.5 shrink-0 text-text-muted" />
         </button>

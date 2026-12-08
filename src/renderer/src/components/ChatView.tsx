@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowUp, ChevronDown, ChevronRight, FolderOpen, Loader2, Plus, Square, Terminal } from 'lucide-react';
+import { AlertCircle, ArrowUp, Check, ChevronRight, Copy, FolderOpen, GitBranch, Loader2, Plus, Square, Terminal } from 'lucide-react';
 import type { Chat, ChatTarget, Config, EngineName, Message, Project, ToolUse } from '../../../shared/api';
 import { cn, dayLabel, errMsg } from '@/lib/utils';
 import { effortLabel } from '@/lib/models';
@@ -7,7 +7,7 @@ import { Avatar, colorOf, Tag } from './ui/avatar';
 import { Markdown } from './Markdown';
 import { ENGINE_LABEL } from './EngineDot';
 import { ModelPicker, TargetMenu } from './Pickers';
-import { HeaderTab, ViewHeader } from './ViewHeader';
+import { ViewHeader } from './ViewHeader';
 
 interface Live {
   autor: string;
@@ -22,12 +22,13 @@ interface Live {
 
 const GAP_MS = 45 * 60_000;
 
-export function ChatView({ project, chat, config, running, onChatChange }: {
+export function ChatView({ project, chat, config, running, onChatChange, onNewChat }: {
   project: Project;
   chat: Chat;
   config: Config | null;
   running: boolean;
   onChatChange: () => void;
+  onNewChat?: () => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [live, setLive] = useState<Live | null>(null);
@@ -110,25 +111,38 @@ export function ChatView({ project, chat, config, running, onChatChange }: {
       : <Avatar name={t.tipo === 'direto' ? t.motor : t.nome} size={size} kind={t.tipo === 'workflow' ? 'workflow' : t.tipo === 'direto' ? 'engine' : 'agent'} live={live} follow={live} />;
 
   // A bolha do usuário segue a cor do agente (a "cor do chat").
+  // Quem normalmente responde nesta conversa (sem rótulo de autor nas bolhas dele).
+  const soloAuthor = alvo.tipo === 'agente' ? alvo.nome : alvo.tipo === 'direto' ? alvo.motor : undefined;
+  const tabSub = alvo.tipo === 'agente'
+    ? (agent ? (agent.instrucoes.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').slice(0, 28) || ENGINE_LABEL[agent.motor]) : 'não existe')
+    : alvo.tipo === 'workflow' ? `${workflow?.passos.length ?? 0} passos` : 'direto';
+
   const chatColor = alvo.tipo === 'agente' ? colorOf(alvo.nome) : alvo.tipo === 'workflow' ? colorOf(workflow?.passos[0]?.agente ?? alvo.nome) : '#f0f0f0';
 
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader>
-        <TargetMenu config={config} value={alvo} onChange={changeTarget}>
-          <button disabled={running} className="flex min-w-0 items-center rounded-md hover:bg-surface-hover disabled:opacity-60 data-[state=open]:bg-surface-hover">
-            <HeaderTab
-              icon={avatarFor(alvo, 22)}
-              title={alvoNome}
-              sub={alvo.tipo === 'agente' ? (agent ? ENGINE_LABEL[agent.motor] : 'não existe') : alvo.tipo === 'workflow' ? 'workflow' : 'sem agente'}
-              trailing={<ChevronDown className="size-3.5 shrink-0 text-text-muted" />}
-            />
+      <ViewHeader className="bg-frame">
+        {/* Aba da conversa: encaixa no painel de baixo, como uma aba de navegador. */}
+        <div className="relative mt-1.5 flex h-8 min-w-0 shrink items-center self-end rounded-t-md border border-b-0 border-border bg-canvas px-1">
+          <TargetMenu config={config} value={alvo} onChange={changeTarget}>
+            <button disabled={running} title="Quem responde"
+              className="no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-md pl-1.5 pr-2 hover:bg-surface-hover disabled:opacity-60 data-[state=open]:bg-surface-hover">
+              {avatarFor(alvo, 18)}
+              <span className="truncate text-xs text-text">{alvoNome}</span>
+              <span className="truncate text-xs text-text-muted">{tabSub}</span>
+            </button>
+          </TargetMenu>
+        </div>
+        {onNewChat && (
+          <button title="Nova conversa" onClick={onNewChat} disabled={running}
+            className="no-drag ml-0.5 flex size-7 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-50">
+            <Plus className="size-4" />
           </button>
-        </TargetMenu>
-        <span className="mx-1 min-w-0 truncate text-xs text-text-dim">{current.titulo !== 'Nova conversa' ? current.titulo : ''}</span>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {alvo.tipo !== 'workflow' && motor && (
             <ModelPicker
+              variant="pill"
               motor={motor}
               value={{ modelo: current.modelo, esforco: current.esforco }}
               fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
@@ -145,7 +159,7 @@ export function ChatView({ project, chat, config, running, onChatChange }: {
             </span>
           )}
           <button title={`Os agentes rodam em ${project.pasta}`} onClick={() => void window.orca.openPath(project.pasta)}
-            className="flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+            className="no-drag flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
             <FolderOpen className="size-4 shrink-0" />
             <span className="truncate">{project.nome}</span>
           </button>
@@ -154,21 +168,23 @@ export function ChatView({ project, chat, config, running, onChatChange }: {
 
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-2"
+        className="min-h-0 flex-1 overflow-y-auto bg-canvas px-3 pb-6"
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        <div className="mx-auto flex max-w-[860px] flex-col">
+        <div className="flex flex-col">
           {!messages.length && !live && (
             <Intro avatar={avatarFor(alvo, 88, true)} nome={alvoNome} alvo={alvo}
-              desc={agent?.instrucoes} skills={agent?.skills} passos={workflow?.passos.map((p) => p.agente)} />
+              desc={agent?.instrucoes ?? workflow?.descricao} skills={agent?.skills} passos={workflow?.passos.map((p) => p.agente)} />
           )}
           {messages.map((m, i) => {
             const prev = messages[i - 1];
             const showDate = !prev || m.criadoEm - prev.criadoEm > GAP_MS;
-            const showAuthor = m.papel !== 'user' && (!!m.passo || prev?.papel === 'user' || prev?.autor !== m.autor || showDate);
+            // Como no OpenBot: na conversa com um agente só, a bolha fala sozinha. O nome aparece em
+            // workflows (cada passo é um agente) ou quando quem responde muda no meio da conversa.
+            const showAuthor = m.papel !== 'user' && (!!m.passo || (prev?.papel !== 'user' && prev?.autor !== m.autor) || m.autor !== soloAuthor);
             return (
               <Fragment key={m.id}>
                 {showDate && <DateSep ts={m.criadoEm} />}
@@ -176,19 +192,19 @@ export function ChatView({ project, chat, config, running, onChatChange }: {
               </Fragment>
             );
           })}
-          {live && <LiveView live={live} />}
+          {live && <LiveView live={live} showAuthor={!!live.passo || live.autor !== soloAuthor} />}
           {running && !live && <Working text="Preparando…" />}
         </div>
       </div>
 
-      <div className="shrink-0 px-1.5 pb-1.5">
-        <div className="mx-auto max-w-[884px]">
+      <div className="shrink-0 bg-canvas px-1.5 pb-1.5">
+        <div>
           {error && <Notice tone="danger">{error}</Notice>}
           {missing && <Notice tone="warning">“{alvoNome}” não existe mais no repositório da equipe. Escolha outro no botão +.</Notice>}
-          <div className="flex items-end gap-2 rounded-[24px] border border-border-strong bg-surface-raised px-2.5 py-2 transition-colors focus-within:border-text-dim">
+          <div className="flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-white/[0.09]">
             <TargetMenu config={config} value={alvo} onChange={changeTarget} side="top">
               <button disabled={running} title="Quem responde"
-                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-hover text-text-muted hover:text-text disabled:opacity-50">
+                className="flex size-7 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-50">
                 <Plus className="size-4" />
               </button>
             </TargetMenu>
@@ -209,7 +225,7 @@ export function ChatView({ project, chat, config, running, onChatChange }: {
                 }
               }}
               placeholder={alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
-              className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
+              className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-dim"
             />
             {running ? (
               <button title="Parar" onClick={() => void window.orca.cancel(chat.id)}
@@ -230,7 +246,7 @@ export function ChatView({ project, chat, config, running, onChatChange }: {
 }
 
 function DateSep({ ts }: { ts: number }) {
-  return <div className="py-3 text-center text-xs text-text-muted">{dayLabel(ts)}</div>;
+  return <div className="pb-1 pt-4 text-center text-xs text-text-muted">{dayLabel(ts)}</div>;
 }
 
 function Notice({ tone, children }: { tone: 'danger' | 'warning'; children: ReactNode }) {
@@ -251,7 +267,7 @@ function Intro({ avatar, nome, alvo, desc, skills, passos }: {
       <h2 className="mt-4 text-xl font-semibold">{nome}</h2>
       <p className="mt-1.5 line-clamp-3 text-sm text-text-muted">
         {alvo.tipo === 'agente' && (desc?.split('\n').find((l) => l.trim()) || 'Agente sem instruções.')}
-        {alvo.tipo === 'workflow' && 'Cada passo recebe o seu pedido e a saída do passo anterior.'}
+        {alvo.tipo === 'workflow' && (desc || 'Os passos rodam em fila. Cada um recebe o seu pedido e o que os anteriores responderam.')}
         {alvo.tipo === 'direto' && 'Sem instruções de agente: só o CLI, na pasta do projeto.'}
       </p>
       {!!skills?.length && <div className="mt-3 flex flex-wrap justify-center gap-1">{skills.map((s) => <Tag key={s}>{s}</Tag>)}</div>}
@@ -287,10 +303,19 @@ function Author({ autor, motor, passo, totalPassos, workflow, modelo, esforco, b
 }
 
 function MessageView({ m, motor, showAuthor, chatColor }: { m: Message; motor?: EngineName; showAuthor: boolean; chatColor: string }) {
+  if (m.papel === 'info') {
+    return (
+      <div className="fade-up my-2 flex items-center gap-2 pl-1 text-xs text-text-muted">
+        <GitBranch className="size-3.5 shrink-0 text-warning" />
+        {m.autor && <Avatar name={m.autor} size={18} />}
+        <span className="selectable min-w-0"><InlineCode text={m.texto} /></span>
+      </div>
+    );
+  }
   if (m.papel === 'user') {
     return (
       <div className="fade-up my-1.5 flex justify-end">
-        <div className="selectable max-w-[min(92%,max(420px,60%))] whitespace-pre-wrap rounded-bubble px-3 py-2 text-md leading-[22px]"
+        <div className="selectable max-w-[min(80%,720px)] whitespace-pre-wrap rounded-bubble px-3 py-2 text-md leading-5"
           style={{ background: chatColor, color: '#141414' }}>
           {m.texto}
         </div>
@@ -307,21 +332,62 @@ function MessageView({ m, motor, showAuthor, chatColor }: { m: Message; motor?: 
           <span className="min-w-0 break-words">{m.texto}</span>
         </div>
       ) : (
-        <div className="max-w-[min(100%,max(720px,70%))] rounded-bubble bg-surface px-3 py-2">
-          {m.texto ? <Markdown text={m.texto} /> : <span className="text-sm italic text-text-muted">(sem texto)</span>}
+        <div className="group/msg relative max-w-[min(100%,max(720px,70%),1200px)]">
+          <div className="rounded-bubble bg-surface px-3 py-2" title={[m.modelo, m.esforco && effortLabel(m.esforco)].filter(Boolean).join(' · ') || undefined}>
+            {m.texto ? <Markdown text={m.texto} /> : <span className="text-sm italic text-text-muted">(sem texto)</span>}
+          </div>
+          {!!m.texto && <CopyButton text={m.texto} />}
         </div>
       )}
+      {m.respostas && <Answers values={m.respostas} />}
     </div>
   );
 }
 
-function LiveView({ live }: { live: Live }) {
+/** Respostas estruturadas de um passo de workflow, como fichas abaixo da bolha. */
+function Answers({ values }: { values: Record<string, string | number | boolean> }) {
+  return (
+    <div className="mt-1.5 flex max-w-[720px] flex-wrap gap-1 pl-1">
+      {Object.entries(values).map(([k, v]) => (
+        <span key={k} className="flex max-w-[320px] items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px]">
+          <span className="font-mono text-text-muted">{k}</span>
+          <span className={cn('truncate', v === true ? 'text-success' : v === false ? 'text-text-dim' : 'text-text-secondary')} title={String(v)}>
+            {v === true ? 'sim' : v === false ? 'não' : String(v)}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Texto com `código` em fonte mono (avisos do Orca). */
+function InlineCode({ text }: { text: string }) {
+  return <>{text.split(/(`[^`]+`)/).map((part, i) => (part.startsWith('`') && part.endsWith('`') && part.length > 1
+    ? <code key={i} className="rounded bg-white/[0.06] px-1 font-mono text-[11px] text-text-secondary">{part.slice(1, -1)}</code>
+    : <Fragment key={i}>{part}</Fragment>))}</>;
+}
+
+/** Copiar a resposta: aparece no canto da bolha ao passar o mouse, no lugar das reações do OpenBot. */
+function CopyButton({ text }: { text: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <button
+      title="Copiar"
+      onClick={() => { void navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1200); }}
+      className="absolute -bottom-2.5 right-3 flex size-6 items-center justify-center rounded-full bg-surface p-0.5 text-text-muted opacity-0 ring-2 ring-canvas transition-opacity hover:text-text group-hover/msg:opacity-100"
+    >
+      {ok ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+    </button>
+  );
+}
+
+function LiveView({ live, showAuthor }: { live: Live; showAuthor: boolean }) {
   return (
     <div className="my-1.5 flex flex-col items-start">
-      <Author {...live} busy />
+      {showAuthor && <Author {...live} busy />}
       {!!live.ferramentas.length && <Tools tools={live.ferramentas} live />}
       {live.texto
-        ? <div className="max-w-[min(100%,max(720px,70%))] rounded-bubble bg-surface px-3 py-2"><Markdown text={live.texto} /></div>
+        ? <div className="max-w-[min(100%,max(720px,70%),1200px)] rounded-bubble bg-surface px-3 py-2"><Markdown text={live.texto} /></div>
         : <Working text={live.ferramentas.length ? 'Trabalhando…' : 'Pensando…'} />}
     </div>
   );
