@@ -166,7 +166,7 @@ function PermissionSection() {
           </button>
         ))}
       </Group>
-      <p className="px-1 text-xs text-text-dim">É o máximo. Um agente pode pedir menos no arquivo dele (campo permissao); vale o menor.</p>
+      <p className="px-1 text-xs text-text-dim">Vale para todos os agentes e chats desta máquina. A permissão é de quem usa, não vem do repositório da equipe.</p>
     </Section>
   );
 }

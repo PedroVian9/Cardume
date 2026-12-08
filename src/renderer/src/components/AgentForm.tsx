@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, Brain, Dices, ShieldCheck, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
-import type { Agent, Config, EngineName, PermissionLevel } from '../../../shared/api';
-import { PERMISSIONS, PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
+import { useState } from 'react';
+import { ArrowLeft, Brain, Dices, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
+import type { Agent, Config, EngineName } from '../../../shared/api';
 import { cn, errMsg } from '@/lib/utils';
 import { AgentFace, colorOf, CORES, faceOf, humorOf, HUMORES, ROSTO_NOME, ROSTOS } from './ui/face';
 import { Field, Input, Textarea } from './ui/input';
@@ -21,9 +20,6 @@ export function AgentForm({ agent, config, onSaved, onDeleted, onBack }: {
   const [motor, setMotor] = useState<EngineName>(agent?.motor ?? 'claude');
   const [modelo, setModelo] = useState<string | undefined>(agent?.modelo);
   const [esforco, setEsforco] = useState<string | undefined>(agent?.esforco);
-  const [permissao, setPermissao] = useState<PermissionLevel | undefined>(agent?.permissao);
-  const [teto, setTeto] = useState<PermissionLevel>();
-  useEffect(() => { void window.cardume.permissionCeiling().then(setTeto).catch(() => {}); }, []);
   const [rosto, setRosto] = useState<string | undefined>(agent?.rosto);
   const [cor, setCor] = useState<string | undefined>(agent?.cor);
   const [humor, setHumor] = useState<string | undefined>(agent?.humor);
@@ -34,7 +30,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted, onBack }: {
   const [saved, setSaved] = useState(false);
 
   const dirty = !agent || nome !== agent.nome || titulo !== (agent.titulo ?? '') || motor !== agent.motor || (modelo ?? '') !== (agent.modelo ?? '') ||
-    (esforco ?? '') !== (agent.esforco ?? '') || (permissao ?? '') !== (agent.permissao ?? '') || (rosto ?? '') !== (agent.rosto ?? '') || (cor ?? '') !== (agent.cor ?? '') || (humor ?? '') !== (agent.humor ?? '') ||
+    (esforco ?? '') !== (agent.esforco ?? '') || (rosto ?? '') !== (agent.rosto ?? '') || (cor ?? '') !== (agent.cor ?? '') || (humor ?? '') !== (agent.humor ?? '') ||
     JSON.stringify(skills) !== JSON.stringify(agent.skills) || instrucoes !== agent.instrucoes;
   const usedBy = config?.workflows.filter((w) => w.passos.some((p) => p.agente === agent?.nome)).map((w) => w.nome) ?? [];
   const available = config?.skills ?? [];
@@ -44,7 +40,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted, onBack }: {
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.cardume.saveAgent({ nome: nome.trim(), titulo: titulo.trim() || undefined, motor, modelo: modelo?.trim() || undefined, esforco, permissao, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
+      const arquivo = await window.cardume.saveAgent({ nome: nome.trim(), titulo: titulo.trim() || undefined, motor, modelo: modelo?.trim() || undefined, esforco, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       await onSaved(arquivo, nome.trim());
@@ -109,21 +105,6 @@ export function AgentForm({ agent, config, onSaved, onDeleted, onBack }: {
                 onChange={(v) => { setModelo(v.modelo); setEsforco(v.esforco); }}
                 onMotorChange={(m, v) => { setMotor(m); setModelo(v.modelo); setEsforco(v.esforco); }}
               />
-            }
-          />
-          <Row icon={<ShieldCheck />} label="Permissão"
-            sub={permissao
-              ? (teto && PERMISSIONS.indexOf(permissao) > PERMISSIONS.indexOf(teto)
-                ? `Pede "${PERMISSION_LABEL[permissao]}", mas nesta máquina o teto é "${PERMISSION_LABEL[teto]}"`
-                : PERMISSION_HINT[permissao])
-              : `Sem pedido: usa o teto de cada máquina${teto ? ` (aqui: ${PERMISSION_LABEL[teto]})` : ''}`}
-            chevron={false}
-            value={
-              <select value={permissao ?? ''} onChange={(e) => setPermissao((e.target.value || undefined) as PermissionLevel | undefined)}
-                className="h-7 rounded-md border border-border bg-canvas px-2 text-sm text-text outline-none focus:border-text-dim">
-                <option value="">Teto da máquina</option>
-                {PERMISSIONS.map((p) => <option key={p} value={p}>{PERMISSION_LABEL[p]}</option>)}
-              </select>
             }
           />
         </Group>

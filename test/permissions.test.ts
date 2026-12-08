@@ -32,21 +32,19 @@ test('permissão: flags do codex por nível, inclusive ao retomar', () => {
   assert.doesNotMatch(args(codexAdapter, { permission: 'total' }), /--sandbox/);
 });
 
-test('permissão: campo do agente lido, gravado e validado', () => {
-  const a = parseAgent('---\nnome: qa\nmotor: claude\npermissao: comandos\n---\nTeste.', 'agents/qa.md');
-  assert.equal(a.permissao, 'comandos');
-  assert.match(serializeAgent(a), /permissao: comandos/);
-  assert.throws(() => parseAgent('---\nnome: qa\npermissao: root\n---\n', 'agents/qa.md'), /permissao "root" inválida/);
+test('permissão: não é campo do agente; permissao no arquivo antigo é ignorado', () => {
+  const a = parseAgent('---\nnome: qa\nmotor: claude\npermissao: root\n---\nTeste.', 'agents/qa.md');
+  assert.equal('permissao' in a, false);
+  assert.doesNotMatch(serializeAgent(a), /permissao/);
   assert.equal(minPermission('total', 'editar'), 'editar');
   assert.equal(minPermission('leitura', 'total'), 'leitura');
 });
 
-test('permissão: vale o menor entre o agente e o teto da máquina', async () => {
+test('permissão: todo agente segue o teto da máquina', async () => {
   const config: Config = {
     agents: [
-      { nome: 'livre', motor: 'claude', skills: [], instrucoes: '', arquivo: 'agents/livre.md' },
-      { nome: 'quer-total', motor: 'claude', permissao: 'total', skills: [], instrucoes: '', arquivo: 'agents/quer-total.md' },
-      { nome: 'leitor', motor: 'claude', permissao: 'leitura', skills: [], instrucoes: '', arquivo: 'agents/leitor.md' },
+      { nome: 'a', motor: 'claude', skills: [], instrucoes: '', arquivo: 'agents/a.md' },
+      { nome: 'b', motor: 'claude', skills: [], instrucoes: '', arquivo: 'agents/b.md' },
     ],
     skills: [], workflows: [], problemas: [],
   };
@@ -62,7 +60,8 @@ test('permissão: vale o menor entre o agente e o teto da máquina', async () =>
     await runner.send(c.id, 'oi');
     return [calls[0]!.permission, store.listMessages(c.id).at(-1)!.permissao];
   };
-  assert.deepEqual(await run('total', 'livre'), ['total', 'total']);
-  assert.deepEqual(await run('comandos', 'quer-total'), ['comandos', 'comandos']);
-  assert.deepEqual(await run('total', 'leitor'), ['leitura', 'leitura']);
+  assert.deepEqual(await run('total', 'a'), ['total', 'total']);
+  assert.deepEqual(await run('total', 'b'), ['total', 'total']);
+  assert.deepEqual(await run('comandos', 'a'), ['comandos', 'comandos']);
+  assert.deepEqual(await run('leitura', 'b'), ['leitura', 'leitura']);
 });

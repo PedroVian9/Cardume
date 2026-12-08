@@ -1,14 +1,15 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FolderOpen, GitBranch, Loader2, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
-import { splitMessages, type QueuedMessage } from '../../../shared/api';
+import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FileText, FolderOpen, ImageIcon, GitBranch, Loader2, Paperclip, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
+import { splitMessages, type QueuedMessage, type Staged } from '../../../shared/api';
+import { fileName, isImage, splitAttachments, withAttachments } from '../../../shared/attachments';
 import type { Chat, ChatTarget, Config, EngineName, FileChange, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, ToolUse, Workflow } from '../../../shared/api';
 import { hideStreamingBlock } from '../../../core/question';
-import { PERMISSIONS as PERMISSION_ORDER, PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
+import { PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
 import { cn, dayLabel, errMsg } from '@/lib/utils';
 import { effortLabel } from '@/lib/models';
 import { Avatar, colorOf, Tag } from './ui/avatar';
 import { agentTitle } from './ui/face';
-import { Markdown } from './Markdown';
+import { ChatLinks, Markdown, OpenLink } from './Markdown';
 import { ENGINE_LABEL } from './EngineDot';
 import { ModelPicker, TargetMenu, targetKey } from './Pickers';
 import { HeaderTab, TabShape, ViewHeader } from './ViewHeader';
@@ -51,6 +52,9 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   // Mensagens enviadas com o agente trabalhando: esperam na fila e saem uma a uma, como no OpenBot.
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const [steerable, setSteerable] = useState(false);
+  // Arquivos anexados ao próximo envio (já copiados para a pasta de anexos da conversa).
+  const [attachments, setAttachments] = useState<Staged[]>([]);
+  const [dragging, setDragging] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -58,13 +62,15 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   useEffect(() => setCurrent(chat), [chat]);
   // A fila mora no processo principal: trocar de conversa não perde nada.
   useEffect(() => {
+    setAttachments([]);
     setQueue([]);
     void window.cardume.queue(chat.id).then((q) => { setQueue(q.fila); setSteerable(q.agora); }).catch(() => {});
   }, [chat.id]);
 
   // Teto de permissão desta máquina (relido ao abrir a conversa).
   const [teto, setTeto] = useState<PermissionLevel>();
-  useEffect(() => { void window.cardume.permissionCeiling().then(setTeto).catch(() => {}); }, [chat.id]);
+  // Relê o teto a cada turno: ele pode ter mudado na tela de Contas.
+  useEffect(() => { void window.cardume.permissionCeiling().then(setTeto).catch(() => {}); }, [chat.id, running]);
 
   useEffect(() => {
     void window.cardume.messages(chat.id).then((saved) => {
@@ -152,15 +158,39 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
     if (targetKey(t) !== targetKey(alvo)) void update({ alvo: t, modelo: undefined, esforco: undefined });
   };
 
-  const send = async (value = draft) => {
-    const texto = value.trim();
-    if (!texto || submitting || (missing && !pause)) return;
+  const attach = async (stage: () => Promise<Staged | Staged[]>) => {
+    setError(undefined);
+    try {
+      const novos = [await stage()].flat();
+      setAttachments((atuais) => [...atuais, ...novos.filter((n) => !atuais.some((a) => a.caminho === n.caminho))]);
+      input.current?.focus();
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+
+  /** Arquivos arrastados ou colados: os que têm caminho no disco são copiados; prints colados são gravados. */
+  const attachFiles = (files: File[]) => {
+    if (!files.length) return;
+    const comCaminho = files.map((f) => window.cardume.pathForFile(f)).filter(Boolean);
+    if (comCaminho.length) void attach(() => window.cardume.stageAttachments(chat.id, comCaminho));
+    for (const f of files.filter((f) => !window.cardume.pathForFile(f))) {
+      const nome = f.name && f.name !== 'image.png' ? f.name : `imagem-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.png`;
+      void attach(async () => window.cardume.stageAttachmentData(chat.id, nome, await f.arrayBuffer()));
+    }
+  };
+
+  // `value` explícito (resposta de um botão da pergunta) não leva os anexos do rascunho.
+  const send = async (value?: string) => {
+    const texto = (value ?? draft).trim();
+    const anexos = value === undefined ? attachments : [];
+    if ((!texto && !anexos.length) || submitting || (missing && !pause)) return;
     setError(undefined);
     setSubmitting(true);
     stick.current = true;
     try {
-      await window.cardume.send(chat.id, texto);
-      setDraft('');
+      await window.cardume.send(chat.id, withAttachments(texto || 'Veja os arquivos anexados.', anexos.map((a) => a.caminho)));
+      if (value === undefined) { setDraft(''); setAttachments([]); }
       if (input.current) input.current.style.height = 'auto';
     } catch (err) {
       setError(errMsg(err));
@@ -237,7 +267,21 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   const chatColor = alvo.tipo === 'agente' ? colorOf(alvo.nome) : alvo.tipo === 'workflow' ? colorOf(workflow?.passos[0]?.agente ?? alvo.nome) : '#f0f0f0';
 
   return (
-    <div className="flex h-full flex-col">
+    <ChatLinks.Provider value={chat.id}>
+    <div className="relative flex h-full flex-col"
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+      onDrop={(e) => {
+        setDragging(false);
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        attachFiles([...e.dataTransfer.files]);
+      }}>
+      {dragging && (
+        <div className="pointer-events-none absolute inset-1.5 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-text-dim bg-canvas/85 text-sm text-text-secondary">
+          <Paperclip className="mr-2 size-4" /> Solte para anexar
+        </div>
+      )}
       <ViewHeader>
         {/* Aba da conversa: encaixa no cartão de baixo, como uma aba de navegador. */}
         {standalone ? <HeaderTab title={alvoNome} sub={chat.titulo} icon={avatarFor(alvo, 18)} /> : <TabShape>
@@ -276,8 +320,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
             </span>
           )}
           {teto && alvo.tipo !== 'workflow' && (() => {
-            const pedido = agent?.permissao;
-            const nivel = alvo.tipo === 'planejar' ? 'leitura' : pedido && PERMISSION_ORDER.indexOf(pedido) < PERMISSION_ORDER.indexOf(teto) ? pedido : teto;
+            const nivel = alvo.tipo === 'planejar' ? 'leitura' : teto;
             return (
               <span title={`Permissão: ${PERMISSION_LABEL[nivel]}. ${PERMISSION_HINT[nivel]}`}
                 className={cn('no-drag flex h-7 items-center gap-1 rounded-md px-2 text-xs', nivel === 'total' ? 'text-warning' : 'text-text-muted')}>
@@ -341,7 +384,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               {queue.map((q) => (
                 <li key={q.id} className="flex items-center gap-2 rounded-lg bg-surface px-3 py-1.5 text-sm text-text-secondary">
                   <span className="shrink-0 text-xs text-text-muted">Na fila</span>
-                  <span className="min-w-0 flex-1 truncate" title={q.texto}>{q.texto}</span>
+                  <span className="min-w-0 flex-1 truncate" title={q.texto}>{queued(q.texto)}</span>
                   <button onClick={() => void steerNow(q.id)} disabled={running && !steerable}
                     title={!running ? 'Enviar' : steerable ? 'O agente lê no meio do que está fazendo' : 'Este turno não aceita mensagem no meio: sai quando ele terminar'}
                     className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-text-muted hover:bg-white/[0.06] hover:text-text disabled:opacity-40 disabled:hover:bg-transparent">
@@ -352,6 +395,11 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               ))}
             </ul>
           )}
+          {!!attachments.length && (
+            <ul className="mb-2 flex flex-wrap gap-1.5 px-1">
+              {attachments.map((a) => <li key={a.caminho}><FileChip caminho={a.caminho} onRemove={() => setAttachments((l) => l.filter((x) => x.caminho !== a.caminho))} /></li>)}
+            </ul>
+          )}
           <div className="flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-text-dim focus-within:bg-surface-raised">
             {!standalone && <TargetMenu config={config} value={alvo} onChange={changeTarget} side="top">
               <button disabled={running} title="Quem responde"
@@ -359,6 +407,10 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                 <Plus className="size-4" />
               </button>
             </TargetMenu>}
+            <button title="Anexar arquivos" onClick={() => void attach(() => window.cardume.pickAttachments(chat.id))}
+              className="flex size-7 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-white/[0.08] hover:text-text">
+              <Paperclip className="size-4" />
+            </button>
             <textarea
               ref={input}
               rows={1}
@@ -369,6 +421,12 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                 t.style.height = 'auto';
                 t.style.height = `${Math.min(t.scrollHeight, 240)}px`;
               }}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files];
+                if (!files.length) return;
+                e.preventDefault();
+                attachFiles(files);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -378,7 +436,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               placeholder={pause ? 'Responda à pergunta' : alvo.tipo === 'planejar' ? 'Descreva a tarefa' : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
               className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
             />
-            {running && !!draft.trim() && (
+            {running && (!!draft.trim() || !!attachments.length) && (
               <button title="Colocar na fila (Enter)" onClick={() => void send()}
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-text hover:bg-white/[0.16]">
                 <ArrowUp className="size-4" strokeWidth={2.4} />
@@ -390,7 +448,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                 <Square className="size-2.5 fill-current" />
               </button>
             ) : (
-              <button title="Enviar (Enter)" disabled={!draft.trim() || submitting || (missing && !pause)} onClick={() => void send()}
+              <button title="Enviar (Enter)" disabled={(!draft.trim() && !attachments.length) || submitting || (missing && !pause)} onClick={() => void send()}
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35">
                 <ArrowUp className="size-4" strokeWidth={2.4} />
               </button>
@@ -399,6 +457,28 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
         </div>
       </div>
     </div>
+    </ChatLinks.Provider>
+  );
+}
+
+/** Texto da mensagem sem a lista de anexos, com a contagem deles. */
+function queued(texto: string): string {
+  const { texto: t, anexos } = splitAttachments(texto);
+  return anexos.length ? `${t} (${anexos.length} ${anexos.length === 1 ? 'anexo' : 'anexos'})` : t;
+}
+
+/** Ficha de um arquivo anexado: no rascunho tem o X; na bolha, clicar abre o arquivo. */
+function FileChip({ caminho, onRemove, onBubble }: { caminho: string; onRemove?: () => void; onBubble?: boolean }) {
+  const Icon = isImage(caminho) ? ImageIcon : FileText;
+  const nome = fileName(caminho);
+  return (
+    <span className={cn('flex max-w-[260px] items-center gap-1.5 rounded-lg py-1 pl-2 text-xs', onRemove ? 'bg-surface pr-1 text-text-secondary' : 'bg-black/10 pr-2')}>
+      <Icon className="size-3.5 shrink-0" />
+      {onBubble
+        ? <OpenLink alvo={caminho} className="truncate underline-offset-2 hover:underline" title={caminho}>{nome}</OpenLink>
+        : <span className="truncate" title={caminho}>{nome}</span>}
+      {onRemove && <button title="Tirar" onClick={onRemove} className="flex size-4 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-white/[0.1] hover:text-text"><X className="size-3" /></button>}
+    </span>
   );
 }
 
@@ -478,11 +558,17 @@ function MessageView({ m, motor, showAuthor, chatColor, projetoId }: { m: Messag
     );
   }
   if (m.papel === 'user') {
+    const { texto, anexos } = splitAttachments(m.texto);
     return (
       <div className="fade-up my-1.5 flex justify-end">
         <div className="selectable max-w-[min(80%,720px)] whitespace-pre-wrap rounded-bubble px-3 py-2 text-md leading-5"
           style={{ background: chatColor, color: '#141414' }}>
-          {m.texto}
+          {texto}
+          {!!anexos.length && (
+            <ul className={cn('flex flex-wrap gap-1.5', texto && 'mt-2')}>
+              {anexos.map((a) => <li key={a}><FileChip caminho={a} onBubble /></li>)}
+            </ul>
+          )}
         </div>
       </div>
     );

@@ -100,8 +100,7 @@ permissao: comandos  # opcional: leitura | editar | comandos | total
 Instruções do agente...
 ```
 
-Permissão: cada máquina tem um teto (tela de Contas, dados locais, padrão `editar`). O agente pode
-pedir um nível no arquivo; vale o menor entre o pedido e o teto. Sem pedido, vale o teto.
+Permissão: é de quem usa a máquina, não do agente. Um único nível por máquina (tela de Contas, dados locais, padrão `editar`) vale para todos os agentes e workflows. O frontmatter do agente não tem esse campo; `permissao:` em arquivo antigo é ignorado.
 - `leitura`: claude `--permission-mode plan`, codex `--sandbox read-only`.
 - `editar`: claude `acceptEdits`, codex `workspace-write`.
 - `comandos`: claude `acceptEdits` + `--allowedTools Bash PowerShell` (no Windows os comandos vão pela PowerShell), codex `workspace-write`.

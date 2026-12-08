@@ -20,6 +20,9 @@ export type { EngineName, PermissionLevel } from '../engine/types.ts';
 export type { ModelInfo } from '../engine/models.ts';
 export type { UsageInfo, UsageWindow } from '../engine/usage.ts';
 
+export type { Staged } from '../core/stage.ts';
+import type { Staged } from '../core/stage.ts';
+
 export interface ConfigRepo {
   url?: string;
   pasta: string;
@@ -156,6 +159,20 @@ export interface CardumeApi {
   models(atualizar?: boolean): Promise<Record<EngineName, ModelInfo[]>>;
   /** Limites de uso da conta padrão de cada motor (5 horas, semanal...). Guardado por 2 minutos; `atualizar` ignora. */
   usage(atualizar?: boolean): Promise<Record<EngineName, UsageInfo>>;
+
+  // Anexos e links do chat
+  /** Abre o seletor de arquivos e copia os escolhidos para a pasta de anexos da conversa. */
+  pickAttachments(chatId: string): Promise<Staged[]>;
+  /** Copia arquivos do computador (arrastados ou colados) para a pasta de anexos da conversa. */
+  stageAttachments(chatId: string, caminhos: string[]): Promise<Staged[]>;
+  /** Grava uma imagem ou arquivo colado que não tem caminho no disco. */
+  stageAttachmentData(chatId: string, nome: string, bytes: ArrayBuffer): Promise<Staged>;
+  /** Caminho no disco de um arquivo arrastado ou colado ('' se não houver). */
+  pathForFile(file: File): string;
+  /** Abre o que o agente devolveu: link web ou arquivo (relativo à pasta da conversa). Executáveis só são mostrados na pasta. */
+  openTarget(chatId: string, alvo: string): Promise<void>;
+  /** O caminho existe? Devolve o caminho absoluto, para o chat mostrar como link. */
+  resolveTarget(chatId: string, alvo: string): Promise<string | null>;
 
   // Sistema
   pickFolder(titulo?: string): Promise<string | null>;

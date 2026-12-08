@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppUpdateInfo, LoginProgressEvent, CardumeApi, RunEvent } from '../shared/api.ts';
 
 const call = (canal: string) => (...args: unknown[]) => ipcRenderer.invoke(canal, ...args);
@@ -12,10 +12,13 @@ const METODOS = [
   'pendingApproval', 'answerApproval', 'approvalCommands', 'setApprovalCommands',
   'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
   'cliVersions', 'updateCli', 'engines', 'models', 'usage', 'autoSwitch', 'setAutoSwitch', 'permissionCeiling', 'setPermissionCeiling',
+  'pickAttachments', 'stageAttachments', 'stageAttachmentData', 'openTarget', 'resolveTarget',
   'pickFolder', 'openPath', 'appUpdate', 'installUpdate',
 ] as const;
 
 const api = Object.fromEntries(METODOS.map((m) => [m, call(m)])) as unknown as CardumeApi;
+// O renderer em sandbox não vê o caminho de um File: só o preload consegue.
+api.pathForFile = (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } };
 api.onRunEvent = (fn) => {
   const h = (_: unknown, ev: RunEvent) => fn(ev);
   ipcRenderer.on('run-event', h);

@@ -56,6 +56,7 @@ export const claudeAdapter: EngineAdapter = {
     // O CLI repete cada mensagem quando a lê: assim se sabe se a do meio do turno já entrou.
     if (opts.steer) args.push('--replay-user-messages');
     if (opts.sessionId) args.push('--resume', opts.sessionId);
+    if (opts.addDirs?.length) args.push('--add-dir', ...opts.addDirs);
     if (opts.model) args.push('--model', opts.model);
     if (opts.effort) args.push('--effort', opts.effort);
     // Instruções longas (agente com várias skills) vão por arquivo.

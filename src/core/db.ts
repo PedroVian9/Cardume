@@ -109,7 +109,7 @@ export interface Pause {
   permissao: PermissionLevel;
   workflow?: {
     definicao: Workflow;
-    agentes: Pick<Agent, 'nome' | 'motor' | 'modelo' | 'esforco' | 'permissao' | 'instrucoes'>[];
+    agentes: Pick<Agent, 'nome' | 'motor' | 'modelo' | 'esforco' | 'instrucoes'>[];
     passo: number;
     vars: Vars;
     anterior?: { agente: string; saida: string };

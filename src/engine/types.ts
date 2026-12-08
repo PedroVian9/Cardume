@@ -37,6 +37,8 @@ export interface RunOptions {
   effort?: string;
   /** Instruções do agente + skills. */
   instructions?: string;
+  /** Pastas fora do projeto que o agente pode ler (anexos do chat). Só o Claude precisa: o Codex já lê fora da pasta. */
+  addDirs?: string[];
   /** Nível de permissão. Sem valor: editar. */
   permission?: PermissionLevel;
   /**

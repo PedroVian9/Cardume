@@ -19,6 +19,13 @@ import type { Chat, Message, Pause, Store, ToolUse } from './db.ts';
 import type { FileChange, Snapshot } from './changes.ts';
 import { minPermission, type EngineEvent, type EngineName, type PermissionLevel, type RunOptions } from '../engine/types.ts';
 
+/** Para o chat transformar o que o agente cita em link clicável. */
+export const FILES_INSTRUCTION = [
+  'Quando citar ou entregar um arquivo (relatório, planilha, imagem, página), escreva o caminho completo em um link markdown,',
+  'por exemplo [relatorio.xlsx](C:/pasta/relatorio.xlsx), ou em `código`. O usuário abre o arquivo com um clique.',
+  'Para links web, use o endereço completo (https://...). Arquivos anexados pelo usuário vêm listados no fim da mensagem, em "Arquivos anexados".',
+].join(' ');
+
 export type RunTurn = (opts: RunOptions) => AsyncIterable<EngineEvent>;
 
 export type RunEvent =
@@ -446,9 +453,9 @@ export class Runner {
         motor: agent.motor,
         modelo: chat.modelo || agent.modelo,
         esforco: chat.esforco || agent.esforco,
-        instructions: [buildInstructions(agent, cfg.skills), QUESTION_INSTRUCTION].join('\n\n'),
+        instructions: [buildInstructions(agent, cfg.skills), QUESTION_INSTRUCTION, FILES_INSTRUCTION].join('\n\n'),
         autor: agent.nome,
-        permissao: this.permission(agent),
+        permissao: this.permission(),
         chave: chat.repoAgente ? 'agente' : `agente:${agent.nome}`,
         pedido: texto,
       });
@@ -472,7 +479,7 @@ export class Runner {
     return this.turn({
       chatId: chat.id, cwd, signal, prompt: texto, motor: pause.sessao.motor,
       autor: pause.autor, chave: pause.chave, modelo: pause.modelo, esforco: pause.esforco, instructions: pause.instrucoes,
-      permissao: chat.alvo.tipo === 'planejar' ? 'leitura' : minPermission(pause.permissao, this.permission()),
+      permissao: chat.alvo.tipo === 'planejar' ? 'leitura' : this.permission(),
       pedido: pause.pedido, pausa: pause, passo: wf?.passo, totalPassos: wf?.definicao.passos.length,
       workflow: wf?.definicao.nome, estado: wf, respostas: wf?.definicao.passos[wf.passo - 1]?.respostas,
       planner: chat.alvo.tipo === 'planejar' ? (this.deps.plannerConfig?.().config ?? this.deps.config()) : undefined,
@@ -495,8 +502,8 @@ export class Runner {
     if (retomar && (retomar.desde < 1 || retomar.desde > wf.passos.length)) return this.fail(chat.id, `O workflow "${nome}" não tem o passo ${retomar.desde}.`);
     const agentes = paused?.agentes ?? cfg!.agents.filter((a) => wf.passos.some((s) => s.agente === a.nome))
       .map((a) => ({
-        nome: a.nome, motor: a.motor, modelo: a.modelo, esforco: a.esforco, permissao: a.permissao,
-        instrucoes: [buildInstructions(a, cfg!.skills), QUESTION_INSTRUCTION].join('\n\n'),
+        nome: a.nome, motor: a.motor, modelo: a.modelo, esforco: a.esforco,
+        instrucoes: [buildInstructions(a, cfg!.skills), QUESTION_INSTRUCTION, FILES_INSTRUCTION].join('\n\n'),
       }));
 
     let anterior = retomar?.anterior;
@@ -529,7 +536,7 @@ export class Runner {
         esforco: passo.esforco || agent!.esforco,
         instructions: agent!.instrucoes,
         autor: passo.agente,
-        permissao: this.permission(agent),
+        permissao: this.permission(),
         passo: i + 1,
         totalPassos: wf.passos.length,
         workflow: wf.nome,
@@ -703,10 +710,9 @@ export class Runner {
     }
   }
 
-  /** Nível do turno: o que o agente pede, limitado pelo teto da máquina. Sem pedido, o próprio teto. */
-  private permission(agent?: Pick<Agent, 'permissao'>): PermissionLevel {
-    const teto = this.deps.permissionCeiling?.() ?? 'editar';
-    return agent?.permissao ? minPermission(agent.permissao, teto) : teto;
+  /** Nível do turno: o teto da máquina (Contas). A permissão é de quem usa o Cardume, não do agente. */
+  private permission(): PermissionLevel {
+    return this.deps.permissionCeiling?.() ?? 'editar';
   }
 
   private fail(chatId: string, texto: string): void {

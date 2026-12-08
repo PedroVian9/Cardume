@@ -12,7 +12,7 @@ import {
   conditionFields, conditionToYaml, describeCondition, fieldsToYaml, fromTemplate, parseCondition, parseFields, parseRecebe,
   RECEBE, RECEBE_PADRAO, ruleProblem, type AnswerField, type Condition, type Recebe,
 } from './workflow.ts';
-import { isPermissionLevel, PERMISSION_LEVELS, type EngineName, type PermissionLevel } from '../engine/types.ts';
+import type { EngineName } from '../engine/types.ts';
 
 export interface Agent {
   nome: string;
@@ -23,7 +23,6 @@ export interface Agent {
   /** Esforço (low, medium, high, xhigh, max...). Sem valor, o padrão do CLI. */
   esforco?: string;
   /** Permissão que o agente pede (leitura, editar, comandos, total). Vale o menor entre isto e o teto da máquina. */
-  permissao?: PermissionLevel;
   /** Rosto do avatar: forma, cor e humor (expressão). Sem valor, sai do nome. */
   rosto?: string;
   cor?: string;
@@ -121,7 +120,6 @@ export function parseAgent(text: string, arquivo: string): Agent {
     motor: motor as EngineName,
     modelo: str(data.modelo),
     ...(str(data.esforco) ? { esforco: str(data.esforco) } : {}),
-    ...permissaoOf(data.permissao),
     ...(str(data.rosto) ? { rosto: str(data.rosto) } : {}),
     ...(str(data.cor) ? { cor: str(data.cor) } : {}),
     ...(str(data.humor) ? { humor: str(data.humor) } : {}),
@@ -131,20 +129,12 @@ export function parseAgent(text: string, arquivo: string): Agent {
   };
 }
 
-function permissaoOf(v: unknown): { permissao?: PermissionLevel } {
-  const p = str(v)?.toLowerCase();
-  if (!p) return {};
-  if (!isPermissionLevel(p)) throw new Error(`permissao "${p}" inválida (use ${PERMISSION_LEVELS.join(', ')})`);
-  return { permissao: p };
-}
-
 export function serializeAgent(a: AgentInput): string {
   const lines = ['---', `nome: ${a.nome}`];
   if (a.titulo?.trim()) lines.push(`titulo: ${yamlScalar(a.titulo.trim())}`);
   lines.push(`motor: ${a.motor}`);
   if (a.modelo?.trim()) lines.push(`modelo: ${yamlScalar(a.modelo.trim())}`);
   if (a.esforco?.trim()) lines.push(`esforco: ${yamlScalar(a.esforco.trim())}`);
-  if (a.permissao) lines.push(`permissao: ${a.permissao}`);
   if (a.rosto?.trim()) lines.push(`rosto: ${yamlScalar(a.rosto.trim())}`);
   if (a.cor?.trim()) lines.push(`cor: ${yamlScalar(a.cor.trim())}`);
   if (a.humor?.trim()) lines.push(`humor: ${yamlScalar(a.humor.trim())}`);
@@ -396,7 +386,6 @@ export interface AgentInput {
   motor: EngineName;
   modelo?: string;
   esforco?: string;
-  permissao?: PermissionLevel;
   rosto?: string;
   cor?: string;
   humor?: string;
@@ -520,7 +509,7 @@ function diffBy<T extends { nome: string }>(a: T[], b: T[], key: (x: T) => strin
 /** O que mudou entre duas leituras do repositório. */
 export function diffConfig(a: Config, b: Config): ConfigChanges {
   return {
-    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.titulo, x.motor, x.modelo, x.esforco, x.permissao, x.rosto, x.cor, x.humor, x.skills, x.instrucoes])),
+    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.titulo, x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.humor, x.skills, x.instrucoes])),
     skills: diffBy(a.skills, b.skills, (x) => JSON.stringify([x.descricao, x.conteudo, x.apoio])),
     workflows: diffBy(a.workflows, b.workflows, (x) => JSON.stringify([x.descricao, x.passos])),
   };

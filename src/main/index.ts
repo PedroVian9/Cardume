@@ -2,7 +2,7 @@
 
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { configPaths, readConfig, saveAgent, saveSkill, saveWorkflow, deleteFile, deleteSkill } from '../core/config.ts';
@@ -10,6 +10,7 @@ import { Store } from '../core/db.ts';
 import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
 import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
+import { findTarget, isRiskyFile, parseTarget, stageBytes, stageFile, type Staged } from '../core/stage.ts';
 import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
 import { appUpdate, installUpdate, startUpdater } from './updater.ts';
 import {
@@ -70,6 +71,17 @@ const repoDir = (): string => {
   if (!existsSync(r.pasta)) throw new Error(`A pasta do repositório de configuração não existe mais: ${r.pasta}`);
   return r.pasta;
 };
+
+// Anexos do chat: cópias dos arquivos, para o agente ler sem mexer no projeto.
+const attachmentsRoot = () => join(appHome(), 'anexos');
+
+/** Pasta onde o agente do chat trabalha (a do projeto, ou a própria do chat de agente). */
+function chatCwd(chatId: string): string | undefined {
+  const chat = store.getChat(chatId);
+  if (!chat) return undefined;
+  if (chat.repoAgente) return join(app.getPath('userData'), 'agent-chats', chat.id);
+  return chat.projetoId ? store.getProject(chat.projetoId)?.pasta : undefined;
+}
 
 function emit(ev: RunEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('run-event', ev);
@@ -316,6 +328,7 @@ const handlers: Record<string, Handler> = {
     if (store.getChat(id)?.repoAgente && runner.isRunning(id)) throw new Error('Pare a conversa antes de apagar.');
     runner.cancel(id);
     store.deleteChat(id);
+    rmSync(join(attachmentsRoot(), String(id).replace(/[^\w-]/g, '_')), { recursive: true, force: true });
   },
   messages: (chatId: string) => store.listMessages(chatId),
   searchMessages: (termo: string) => store.searchMessages(String(termo ?? ''), 40, agentRepo()),
@@ -475,6 +488,34 @@ const handlers: Record<string, Handler> = {
   },
   engines: () => ({ claude: !!findOnPath('claude'), codex: !!findOnPath('codex') }),
 
+  // Anexos e links do chat ---------------------------------------------------------
+  pickAttachments: async (chatId: string): Promise<Staged[]> => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Anexar arquivos', properties: ['openFile', 'multiSelections'] });
+    return r.canceled ? [] : r.filePaths.map((f) => stageFile(attachmentsRoot(), chatId, f));
+  },
+  stageAttachments: (chatId: string, caminhos: string[]): Staged[] =>
+    (Array.isArray(caminhos) ? caminhos : []).filter((c) => typeof c === 'string' && c).map((c) => stageFile(attachmentsRoot(), chatId, c)),
+  stageAttachmentData: (chatId: string, nome: string, bytes: ArrayBuffer): Staged =>
+    stageBytes(attachmentsRoot(), chatId, String(nome), new Uint8Array(bytes)),
+  openTarget: async (chatId: string, alvo: string) => {
+    const t = parseTarget(alvo);
+    if (t.tipo === 'url') return void (await shell.openExternal(t.url));
+    const caminho = findTarget(chatCwd(chatId), t.candidatos);
+    if (!caminho) throw new Error(`Não achei ${t.candidatos[0]}.`);
+    // Programas e scripts não rodam por clique: o Cardume só mostra onde estão.
+    if (isRiskyFile(caminho) && !statSync(caminho).isDirectory()) return shell.showItemInFolder(caminho);
+    const erro = await shell.openPath(caminho);
+    if (erro) throw new Error(erro);
+  },
+  resolveTarget: (chatId: string, alvo: string): string | null => {
+    try {
+      const t = parseTarget(alvo);
+      return t.tipo === 'arquivo' ? findTarget(chatCwd(chatId), t.candidatos) ?? null : null;
+    } catch {
+      return null;
+    }
+  },
+
   // Sistema ----------------------------------------------------------------------
   pickFolder: async (titulo?: string) => {
     const r = await dialog.showOpenDialog(win!, { title: titulo ?? 'Escolher pasta', properties: ['openDirectory', 'createDirectory'] });
@@ -563,7 +604,12 @@ app.whenReady().then(() => {
       const pasta = repo()?.pasta;
       return { config: pasta ? readConfig(pasta) : { agents: [], skills: [], workflows: [], problemas: [] }, repo: pasta };
     },
-    runTurn,
+    runTurn: (opts) => {
+      // O Claude só lê fora da pasta do projeto se a pasta for liberada: os anexos ficam em ~/.cardume/anexos.
+      const anexos = attachmentsRoot();
+      mkdirSync(anexos, { recursive: true });
+      return runTurn({ ...opts, addDirs: [...(opts.addDirs ?? []), anexos] });
+    },
     accountDir: turnAccount,
     permissionCeiling,
     approvalCommands,
