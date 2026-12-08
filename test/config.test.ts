@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  diffConfig, parseAgent, parseWorkflow, readConfig, saveAgent, saveWorkflow, serializeAgent, serializeWorkflow,
+  configPaths, deleteSkill, diffConfig, parseAgent, parseWorkflow, readConfig, saveAgent, saveSkill, saveWorkflow, serializeAgent, serializeWorkflow,
 } from '../src/core/config.ts';
 import { cloneRepo, loadUpdates, repoStatus } from '../src/core/git.ts';
 
@@ -107,4 +107,86 @@ test('Carregar: clona, detecta atualização e faz pull mostrando o que mudou', 
   assert.deepEqual(r.changes.agents.adicionados, ['front']);
   assert.match(readFileSync(join(local, 'agents/qa.md'), 'utf8'), /Editado aqui/);
   assert.equal((await repoStatus(local)).behind, 0);
+});
+
+test('acha skills em pastas de área e no layout de plugin do Claude Code', () => {
+  const root = sampleRepo();
+  write(root, 'plugins/time/.claude-plugin/plugin.json', '{"name":"time"}');
+  write(root, 'plugins/time/skills/back/back-implementar/SKILL.md', '---\nname: back-implementar\ndescription: Implementa\n---\nPasso a passo.\n');
+  write(root, 'plugins/time/skills/back/back-implementar/scripts/run.py', 'print(1)\n');
+  write(root, 'plugins/time/skills/back/back-implementar/scripts/__pycache__/run.cpython-312.pyc', 'x');
+  write(root, 'skills/qa/qa-casos/SKILL.md', '---\nname: qa-casos\n---\nCasos.\n');
+  const cfg = readConfig(root);
+  assert.deepEqual(cfg.problemas, []);
+  const back = cfg.skills.find((k) => k.nome === 'back-implementar')!;
+  assert.equal(back.arquivo, 'plugins/time/skills/back/back-implementar/SKILL.md');
+  assert.equal(back.grupo, 'back');
+  assert.equal(back.plugin, 'time');
+  assert.deepEqual(back.apoio, ['scripts/run.py']);
+  assert.equal(cfg.skills.find((k) => k.nome === 'qa-casos')!.grupo, 'qa');
+  assert.equal(cfg.skills.find((k) => k.nome === 'backend')!.grupo, undefined);
+  assert.deepEqual(configPaths(root), ['agents', 'workflows', 'skills', 'plugins/time/skills']);
+});
+
+test('nome de skill repetido vira problema', () => {
+  const root = sampleRepo();
+  write(root, 'skills/outra/SKILL.md', '---\nname: backend\n---\nx\n');
+  assert.ok(readConfig(root).problemas.some((p) => p.arquivo === 'skills' && p.mensagem.includes('backend')));
+});
+
+test('salva skill nova, edita mantendo o frontmatter, renomeia e apaga a pasta', () => {
+  const root = sampleRepo();
+  const novo = saveSkill(root, { nome: 'deploy', descricao: 'Sobe\na versão', conteudo: 'Rode o deploy.' });
+  assert.equal(novo, 'skills/deploy/SKILL.md');
+  assert.equal(readFileSync(join(root, novo), 'utf8'), '---\nname: deploy\ndescription: Sobe a versão\n---\n\nRode o deploy.\n');
+  assert.throws(() => saveSkill(root, { nome: 'deploy', conteudo: 'x' }), /Já existe/);
+
+  write(root, 'plugins/time/skills/back/back-x/SKILL.md', '---\nname: back-x\ndescription: antiga\nallowed-tools: Bash\n---\nCorpo.\n');
+  write(root, 'plugins/time/skills/back/back-x/scripts/a.py', '');
+  const ed = saveSkill(root, { nome: 'back-x', descricao: 'nova', conteudo: 'Corpo novo.' }, 'plugins/time/skills/back/back-x/SKILL.md');
+  assert.equal(ed, 'plugins/time/skills/back/back-x/SKILL.md');
+  const k = readConfig(root).skills.find((s) => s.nome === 'back-x')!;
+  assert.equal(k.descricao, 'nova');
+  assert.equal(k.conteudo, 'Corpo novo.');
+  assert.match(readFileSync(join(root, ed), 'utf8'), /allowed-tools: Bash/);
+
+  const ren = saveSkill(root, { nome: 'back-y', conteudo: 'Corpo novo.' }, ed);
+  assert.equal(ren, 'plugins/time/skills/back/back-y/SKILL.md');
+  assert.ok(existsSync(join(root, 'plugins/time/skills/back/back-y/scripts/a.py')));
+  assert.ok(!existsSync(join(root, 'plugins/time/skills/back/back-x')));
+
+  deleteSkill(root, ren);
+  assert.ok(!existsSync(join(root, 'plugins/time/skills/back/back-y')));
+  assert.throws(() => deleteSkill(root, 'agents/backend.md'), /inválido/);
+  assert.throws(() => deleteSkill(root, 'skills/../agents/SKILL.md'), /inválido/);
+  assert.throws(() => deleteSkill(root, 'SKILL.md'), /fora/);
+});
+
+test('validação: condição e variável que nenhum passo anterior responde, agente apagado', async () => {
+  const { workflowProblems } = await import('../src/core/config.ts');
+  const agents = [{ nome: 'a' }, { nome: 'b' }];
+  const ok = workflowProblems({ passos: [
+    { agente: 'a', respostas: [{ nome: 'pronto', tipo: 'sim/nao' }] },
+    { agente: 'b', se: 'pronto', tarefa: '{{pedido}} e {{pronto}}' },
+  ] }, agents);
+  assert.deepEqual(ok, []);
+  const ruim = workflowProblems({ passos: [
+    { agente: 'a', se: 'pronto' },
+    { agente: 'x', tarefa: 'use {{nota}}', respostas: [{ nome: 'pronto', tipo: 'sim/nao' }] },
+    { agente: 'b', se: 'nota >= 7 e' },
+  ] }, agents);
+  assert.equal(ruim.length, 4);
+  assert.match(ruim[0]!, /passo 1: .*"pronto"/);
+  assert.match(ruim[1]!, /passo 2: agente "x"/);
+  assert.match(ruim[2]!, /passo 2: .*\{\{nota\}\}/);
+  assert.match(ruim[3]!, /passo 3: /);
+});
+
+test('agente com titulo (nome de exibição) grava e lê de volta', () => {
+  const root = sampleRepo();
+  saveAgent(root, { nome: 'gav-qa', titulo: 'GAV · QA', motor: 'claude', skills: [], instrucoes: 'Testa.' });
+  const txt = readFileSync(join(root, 'agents/gav-qa.md'), 'utf8');
+  assert.match(txt, /^---\nnome: gav-qa\ntitulo: "GAV · QA"\nmotor: claude\n/);
+  assert.equal(readConfig(root).agents.find((a) => a.nome === 'gav-qa')!.titulo, 'GAV · QA');
+  assert.equal(parseAgent('---\nnome: x\n---\nY', 'agents/x.md').titulo, undefined);
 });

@@ -1,20 +1,23 @@
 // Processo principal do Orca: janela, dados locais e ponte (IPC) para a interface.
 
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
-import { readConfig, saveAgent, saveWorkflow, deleteFile } from '../core/config.ts';
+import { configPaths, readConfig, saveAgent, saveSkill, saveWorkflow, deleteFile, deleteSkill } from '../core/config.ts';
 import { Store } from '../core/db.ts';
 import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
+import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
 import {
   accountStatus, addAccount, listModels, loadAccounts, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
 import type { LoginRun } from '../engine/login.ts';
+import { chooseAccount, LIMITE_TROCA } from '../engine/switch.ts';
+import { isPermissionLevel, type PermissionLevel } from '../engine/types.ts';
 import { findOnPath, isWin, killTree, spawnable } from '../engine/platform.ts';
-import type { AccountInfo, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
+import type { AccountInfo, AutoSwitchConfig, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
 
 // Um app aberto pelo Finder/menu não herda o PATH do terminal: acrescenta onde os CLIs costumam ficar.
 function widenPath(): void {
@@ -46,6 +49,39 @@ const repoDir = (): string => {
 
 function emit(ev: RunEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('run-event', ev);
+  trackForNotification(ev);
+}
+
+// Notificação do sistema quando uma execução longa termina com a janela em segundo plano.
+const NOTIFY_AFTER_MS = 30_000;
+const runStarted = new Map<string, number>();
+const runFailed = new Set<string>();
+function trackForNotification(ev: RunEvent): void {
+  if (ev.tipo === 'inicio' && !runStarted.has(ev.chatId)) runStarted.set(ev.chatId, Date.now());
+  if (ev.tipo === 'mensagem' && ev.mensagem.papel === 'error') runFailed.add(ev.chatId);
+  if (ev.tipo !== 'fim') return;
+  const inicio = runStarted.get(ev.chatId);
+  const falhou = runFailed.has(ev.chatId);
+  runStarted.delete(ev.chatId);
+  runFailed.delete(ev.chatId);
+  if (!inicio || Date.now() - inicio < NOTIFY_AFTER_MS || !Notification.isSupported()) return;
+  if (win && !win.isDestroyed() && win.isFocused()) return;
+  const chat = store.getChat(ev.chatId);
+  if (!chat) return;
+  const quem = chat.alvo.tipo === 'workflow' ? `Workflow ${chat.alvo.nome}` : chat.alvo.tipo === 'agente' ? chat.alvo.nome : chat.alvo.motor;
+  const n = new Notification({
+    title: falhou ? `${quem}: terminou com erro` : `${quem} terminou`,
+    body: chat.titulo,
+    icon: join(import.meta.dirname, '../../resources/icon.png'),
+  });
+  n.on('click', () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    win.webContents.send('open-chat', { chatId: chat.id, projetoId: chat.projetoId });
+  });
+  n.show();
 }
 
 // Catálogo de modelos: guardado nos ajustes para abrir rápido; a interface pede a versão nova ao abrir.
@@ -74,6 +110,33 @@ function usageFor(motor: EngineName, dir: string | undefined, atualizar: boolean
   const p = readUsage(motor, dir);
   usageCache.set(key, { em: Date.now(), p });
   return p;
+}
+
+// Teto de permissão dos agentes nesta máquina (nunca vai para o Git). Padrão: editar.
+const PERM_KEY = 'permissaoMaxima';
+const permissionCeiling = (): PermissionLevel => {
+  const v = store.getSetting<string>(PERM_KEY);
+  return isPermissionLevel(v) ? v : 'editar';
+};
+
+// Troca automática de conta perto do limite: configurável na tela de Contas (dados locais).
+const SWITCH_KEY = 'trocaConta';
+const autoSwitch = (): AutoSwitchConfig => ({ ativo: true, limite: LIMITE_TROCA, ...store.getSetting<Partial<AutoSwitchConfig>>(SWITCH_KEY) });
+
+/** Uso para decidir a troca: espera no máximo 8 s (sem leitura, fica na conta padrão). */
+function usageQuick(motor: EngineName, dir: string | undefined): Promise<UsageInfo | undefined> {
+  return Promise.race([
+    usageFor(motor, dir, false),
+    new Promise<undefined>((r) => setTimeout(() => r(undefined), 8_000)),
+  ]);
+}
+
+async function turnAccount(motor: EngineName, preferir?: string): Promise<{ dir?: string; aviso?: string }> {
+  const data = await loadAccounts();
+  const cfg = autoSwitch();
+  if (!cfg.ativo) return { dir: resolveAccountDir(data, motor) };
+  const c = await chooseAccount(data, motor, (dir) => usageQuick(motor, dir), { preferir, limite: cfg.limite });
+  return { dir: c.dir, aviso: c.aviso };
 }
 
 // Contas: nome vazio é o login padrão da máquina (~/.claude, ~/.codex), sem pasta própria.
@@ -171,7 +234,7 @@ const handlers: Record<string, Handler> = {
   loadUpdates: () => loadUpdates(repoDir()),
   pushChanges: async (mensagem: string) => {
     const dir = repoDir();
-    const paths = ['agents', 'skills', 'workflows'].filter((p) => existsSync(join(dir, p)));
+    const paths = configPaths(dir);
     await git(dir, ['add', '-A', '--', ...paths]);
     const staged = (await git(dir, ['diff', '--cached', '--name-only'])).trim();
     if (staged) await git(dir, ['commit', '-m', mensagem.trim() || 'Atualiza agentes e workflows']);
@@ -180,6 +243,8 @@ const handlers: Record<string, Handler> = {
   saveAgent: (a, antigo?: string) => saveAgent(repoDir(), a, antigo),
   saveWorkflow: (w, antigo?: string) => saveWorkflow(repoDir(), w, antigo),
   deleteConfigFile: (arquivo: string) => deleteFile(repoDir(), arquivo),
+  saveSkill: (k, antigo?: string) => saveSkill(repoDir(), k, antigo),
+  deleteSkill: (arquivo: string) => deleteSkill(repoDir(), arquivo),
 
   // Projetos e chats -------------------------------------------------------------
   projects: () => store.listProjects(),
@@ -202,10 +267,24 @@ const handlers: Record<string, Handler> = {
     store.deleteChat(id);
   },
   messages: (chatId: string) => store.listMessages(chatId),
+  searchMessages: (termo: string) => store.searchMessages(String(termo ?? '')),
+  fileDiff: async (projetoId: string, caminho: string) => {
+    const p = store.getProject(projetoId);
+    if (!p) throw new Error('Projeto não encontrado.');
+    if (/^([\\/]|[a-z]:)|(^|[\\/])\.\.([\\/]|$)/i.test(caminho)) throw new Error('Caminho fora do projeto.');
+    return fileDiff(git, p.pasta, caminho);
+  },
   send: (chatId: string, texto: string) => {
     if (runner.isRunning(chatId)) throw new Error('Esta conversa já está rodando.');
     // Não espera a resposta: ela chega em streaming pelos eventos.
     void runner.send(chatId, texto).catch((err) => {
+      emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
+      emit({ tipo: 'fim', chatId });
+    });
+  },
+  rerun: (chatId: string, passo: number) => {
+    if (runner.isRunning(chatId)) throw new Error('Esta conversa já está rodando.');
+    void runner.rerun(chatId, passo).catch((err) => {
       emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
       emit({ tipo: 'fim', chatId });
     });
@@ -298,6 +377,23 @@ const handlers: Record<string, Handler> = {
     const [claude, codex] = await Promise.all((['claude', 'codex'] as EngineName[]).map((m) => usageFor(m, dir(m), !!atualizar)));
     return { claude: claude!, codex: codex! };
   },
+  permissionCeiling: () => permissionCeiling(),
+  setPermissionCeiling: (nivel: string) => {
+    if (!isPermissionLevel(nivel)) throw new Error('Nível de permissão inválido.');
+    store.setSetting(PERM_KEY, nivel);
+    return nivel;
+  },
+  autoSwitch: () => autoSwitch(),
+  setAutoSwitch: (c: Partial<AutoSwitchConfig>) => {
+    const atual = autoSwitch();
+    const limite = Math.round(Number(c.limite ?? atual.limite));
+    const next: AutoSwitchConfig = {
+      ativo: c.ativo ?? atual.ativo,
+      limite: Number.isFinite(limite) ? Math.max(50, Math.min(99, limite)) : atual.limite,
+    };
+    store.setSetting(SWITCH_KEY, next);
+    return next;
+  },
   engines: () => ({ claude: !!findOnPath('claude'), codex: !!findOnPath('codex') }),
 
   // Sistema ----------------------------------------------------------------------
@@ -357,12 +453,19 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // No Windows, as notificações saem com o nome do app (o mesmo appId do instalador).
+  if (isWin) app.setAppUserModelId('dev.orca.app');
   store = new Store(join(app.getPath('userData'), 'orca.db'));
   runner = new Runner({
     store,
     config: () => readConfig(repoDir()),
     runTurn,
-    accountDir: async (motor) => resolveAccountDir(await loadAccounts(), motor),
+    accountDir: turnAccount,
+    permissionCeiling,
+    changes: {
+      snapshot: (cwd) => snapshot(git, cwd),
+      since: (cwd, antes) => changesSince(git, cwd, antes),
+    },
     emit,
   });
   registerIpc();

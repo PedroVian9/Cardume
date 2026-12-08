@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowUpCircle, CheckCircle2, Copy, ExternalLink, Globe, KeyRound, Loader2, LogIn, LogOut, MoreHorizontal, Plus, RefreshCw, Star, Trash2, X,
 } from 'lucide-react';
-import type { AccountInfo, AccountStatusInfo, CliVersionInfo, EngineName, LoginProgressEvent } from '../../../shared/api';
+import { PERMISSIONS, PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
+import type { PermissionLevel } from '../../../shared/api';
+import type { AccountInfo, AccountStatusInfo, AutoSwitchConfig, CliVersionInfo, EngineName, LoginProgressEvent } from '../../../shared/api';
 import { cn, errMsg } from '@/lib/utils';
 import { loadModels } from '@/lib/models';
 import { Dialog } from './ui/dialog';
 import { Input } from './ui/input';
-import { Group, Section } from './ui/settings';
+import { Group, Row, Section, Switch } from './ui/settings';
 import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { EngineIcon, ENGINE_LABEL } from './EngineDot';
 
@@ -128,8 +130,83 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             onRemove={(a) => confirm(`Tirar a conta "${a.nome}" do Orca? A pasta de login continua no disco.`) && act(() => window.orca.removeAccount(a.motor, a.nome))}
           />
         ))}
+        <PermissionSection />
+        <AutoSwitchSection />
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Teto de permissão dos agentes nesta máquina. O agente pode pedir menos no arquivo dele;
+ * vale sempre o menor. Fica só aqui, nunca no repositório da equipe.
+ */
+function PermissionSection() {
+  const [nivel, setNivel] = useState<PermissionLevel>();
+  useEffect(() => { void window.orca.permissionCeiling().then(setNivel); }, []);
+  const choose = async (p: PermissionLevel) => {
+    if (p === 'total' && !confirm('Permissão total: os agentes rodam sem nenhuma checagem e podem mexer em qualquer arquivo ou programa deste computador, seguindo instruções que vêm do repositório da equipe. Continuar?')) return;
+    setNivel(await window.orca.setPermissionCeiling(p));
+  };
+  if (!nivel) return null;
+  return (
+    <Section title="Permissão dos agentes nesta máquina">
+      <Group>
+        {PERMISSIONS.map((p) => (
+          <button key={p} onClick={() => void choose(p)}
+            className="flex w-full items-start gap-2.5 border-b border-border px-3 py-2 text-left last:border-b-0 hover:bg-surface-hover">
+            <span className={cn('mt-1 flex size-3.5 shrink-0 items-center justify-center rounded-full border', nivel === p ? 'border-accent' : 'border-border-strong')}>
+              {nivel === p && <span className="size-2 rounded-full bg-accent" />}
+            </span>
+            <span className="min-w-0">
+              <span className={cn('block text-sm font-medium', p === 'total' ? 'text-warning' : 'text-text')}>{PERMISSION_LABEL[p]}</span>
+              <span className="block text-xs text-text-muted">{PERMISSION_HINT[p]}</span>
+            </span>
+          </button>
+        ))}
+      </Group>
+      <p className="px-1 text-xs text-text-dim">É o máximo. Um agente pode pedir menos no arquivo dele (campo permissao); vale o menor.</p>
+    </Section>
+  );
+}
+
+/** Troca automática de conta perto do limite da janela de 5 horas (vale para os dois motores). */
+function AutoSwitchSection() {
+  const [cfg, setCfg] = useState<AutoSwitchConfig>();
+  const [limite, setLimite] = useState('');
+  useEffect(() => {
+    void window.orca.autoSwitch().then((c) => { setCfg(c); setLimite(String(c.limite)); });
+  }, []);
+  const save = async (patch: Partial<AutoSwitchConfig>) => {
+    const c = await window.orca.setAutoSwitch(patch);
+    setCfg(c);
+    setLimite(String(c.limite));
+  };
+  if (!cfg) return null;
+  return (
+    <Section title="Troca automática">
+      <Group>
+        <Row
+          label="Trocar de conta perto do limite"
+          sub="Passou do limite nas 5 horas: roda noutra conta logada do motor."
+          chevron={false}
+        >
+          <Switch checked={cfg.ativo} onChange={(v) => void save({ ativo: v })} label="Troca automática" />
+        </Row>
+        <Row label="Limite" sub="Porcentagem da janela de 5 horas (50 a 99)." chevron={false} className={cn(!cfg.ativo && 'opacity-50')}>
+          <span className="flex items-center gap-1 text-sm text-text-muted">
+            <input
+              type="number" min={50} max={99} value={limite} disabled={!cfg.ativo}
+              onChange={(e) => setLimite(e.target.value)}
+              onBlur={() => void save({ limite: Number(limite) })}
+              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              className="h-7 w-14 rounded-md border border-border bg-canvas px-2 text-right text-text outline-none focus:border-text-dim"
+            />
+            %
+          </span>
+        </Row>
+      </Group>
+    </Section>
   );
 }
 

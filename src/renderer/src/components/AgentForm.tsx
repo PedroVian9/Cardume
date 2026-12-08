@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Brain, Dices, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
-import type { Agent, Config, EngineName } from '../../../shared/api';
+import { useEffect, useState } from 'react';
+import { Brain, Dices, ShieldCheck, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
+import type { Agent, Config, EngineName, PermissionLevel } from '../../../shared/api';
+import { PERMISSIONS, PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
 import { cn, errMsg } from '@/lib/utils';
 import { AgentFace, colorOf, CORES, faceOf, humorOf, HUMORES, ROSTO_NOME, ROSTOS } from './ui/face';
 import { Field, Input, Textarea } from './ui/input';
@@ -15,9 +16,13 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   onDeleted: () => void;
 }) {
   const [nome, setNome] = useState(agent?.nome ?? '');
+  const [titulo, setTitulo] = useState(agent?.titulo ?? '');
   const [motor, setMotor] = useState<EngineName>(agent?.motor ?? 'claude');
   const [modelo, setModelo] = useState<string | undefined>(agent?.modelo);
   const [esforco, setEsforco] = useState<string | undefined>(agent?.esforco);
+  const [permissao, setPermissao] = useState<PermissionLevel | undefined>(agent?.permissao);
+  const [teto, setTeto] = useState<PermissionLevel>();
+  useEffect(() => { void window.orca.permissionCeiling().then(setTeto).catch(() => {}); }, []);
   const [rosto, setRosto] = useState<string | undefined>(agent?.rosto);
   const [cor, setCor] = useState<string | undefined>(agent?.cor);
   const [humor, setHumor] = useState<string | undefined>(agent?.humor);
@@ -27,8 +32,8 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  const dirty = !agent || nome !== agent.nome || motor !== agent.motor || (modelo ?? '') !== (agent.modelo ?? '') ||
-    (esforco ?? '') !== (agent.esforco ?? '') || (rosto ?? '') !== (agent.rosto ?? '') || (cor ?? '') !== (agent.cor ?? '') || (humor ?? '') !== (agent.humor ?? '') ||
+  const dirty = !agent || nome !== agent.nome || titulo !== (agent.titulo ?? '') || motor !== agent.motor || (modelo ?? '') !== (agent.modelo ?? '') ||
+    (esforco ?? '') !== (agent.esforco ?? '') || (permissao ?? '') !== (agent.permissao ?? '') || (rosto ?? '') !== (agent.rosto ?? '') || (cor ?? '') !== (agent.cor ?? '') || (humor ?? '') !== (agent.humor ?? '') ||
     JSON.stringify(skills) !== JSON.stringify(agent.skills) || instrucoes !== agent.instrucoes;
   const usedBy = config?.workflows.filter((w) => w.passos.some((p) => p.agente === agent?.nome)).map((w) => w.nome) ?? [];
   const available = config?.skills ?? [];
@@ -38,7 +43,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.orca.saveAgent({ nome: nome.trim(), motor, modelo: modelo?.trim() || undefined, esforco, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
+      const arquivo = await window.orca.saveAgent({ nome: nome.trim(), titulo: titulo.trim() || undefined, motor, modelo: modelo?.trim() || undefined, esforco, permissao, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       onSaved(arquivo);
@@ -52,7 +57,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   const remove = async () => {
     if (!agent) return;
     const aviso = usedBy.length ? `\n\nOs workflows ${usedBy.join(', ')} usam este agente.` : '';
-    if (!confirm(`Apagar o agente "${agent.nome}" (${agent.arquivo})?${aviso}`)) return;
+    if (!confirm(`Apagar o agente "${agent.titulo ?? agent.nome}" (${agent.arquivo})?${aviso}`)) return;
     try {
       await window.orca.deleteConfigFile(agent.arquivo);
       onDeleted();
@@ -64,7 +69,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   return (
     <FormShell
       icon={<AgentFace name={nome || 'novo'} rosto={rosto} cor={cor} humor={humor} size={22} />}
-      title={agent ? agent.nome : 'Novo agente'}
+      title={agent ? (titulo.trim() || agent.nome) : (titulo.trim() || 'Novo agente')}
       sub={agent ? agent.arquivo : `agents/${nome.trim() || '<nome>'}.md`}
       error={error}
       dirty={dirty}
@@ -85,6 +90,10 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
         <Input value={nome} autoFocus={!agent} placeholder="backend" onChange={(e) => setNome(e.target.value.toLowerCase().replace(/\s+/g, '-'))} />
       </Field>
 
+      <Field label="Nome de exibição" hint="Opcional. É o que aparece na lista e no chat; os workflows continuam usando o nome.">
+        <Input value={titulo} placeholder="GAV · Back-end" onChange={(e) => setTitulo(e.target.value)} />
+      </Field>
+
       <Section title="Cérebro">
         <Group>
           <Row icon={<Brain />} label="Motor e modelo" sub="Vale nos workflows e é o padrão no chat" chevron={false}
@@ -95,6 +104,21 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
                 onChange={(v) => { setModelo(v.modelo); setEsforco(v.esforco); }}
                 onMotorChange={(m, v) => { setMotor(m); setModelo(v.modelo); setEsforco(v.esforco); }}
               />
+            }
+          />
+          <Row icon={<ShieldCheck />} label="Permissão"
+            sub={permissao
+              ? (teto && PERMISSIONS.indexOf(permissao) > PERMISSIONS.indexOf(teto)
+                ? `Pede "${PERMISSION_LABEL[permissao]}", mas nesta máquina o teto é "${PERMISSION_LABEL[teto]}"`
+                : PERMISSION_HINT[permissao])
+              : `Sem pedido: usa o teto de cada máquina${teto ? ` (aqui: ${PERMISSION_LABEL[teto]})` : ''}`}
+            chevron={false}
+            value={
+              <select value={permissao ?? ''} onChange={(e) => setPermissao((e.target.value || undefined) as PermissionLevel | undefined)}
+                className="h-7 rounded-md border border-border bg-canvas px-2 text-sm text-text outline-none focus:border-text-dim">
+                <option value="">Teto da máquina</option>
+                {PERMISSIONS.map((p) => <option key={p} value={p}>{PERMISSION_LABEL[p]}</option>)}
+              </select>
             }
           />
         </Group>

@@ -7,12 +7,15 @@ import { WorkflowEditor } from './components/WorkflowEditor';
 import { RepoSetup } from './components/RepoSetup';
 import { NewSession } from './components/NewSession';
 import { AccountsDialog } from './components/AccountsDialog';
+import { CommandPalette } from './components/CommandPalette';
+import { FirstRun, FIRST_RUN_KEY } from './components/FirstRun';
 import { LoadResultDialog, PushDialog } from './components/RepoDialogs';
 import { EmptyState, PillButton } from './components/EmptyState';
 import { errMsg } from './lib/utils';
 import { loadModels } from './lib/models';
 import { setAgentLooks } from './components/ui/face';
-import { Bot, Plus, Workflow as WorkflowIcon } from 'lucide-react';
+import { Bot, Plus, Sparkles, Workflow as WorkflowIcon } from 'lucide-react';
+import { SkillForm } from './components/SkillForm';
 
 const CHECK_EVERY_MS = 5 * 60_000;
 
@@ -51,10 +54,22 @@ export function App() {
         e.preventDefault();
         setSel({ tab: 'projetos', projectId: selRef.current.tab === 'projetos' ? selRef.current.projectId : undefined, novo: true });
       }
+      // Ctrl+K (Cmd+K): paleta de comandos.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Clique numa notificação do sistema: abre a conversa que terminou.
+  useEffect(() => window.orca.onOpenChat(({ chatId, projetoId }) => setSel({ tab: 'projetos', projectId: projetoId, chatId })), []);
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Primeiro uso: confere se claude e codex estão instalados e logados.
+  const [firstRunOpen, setFirstRunOpen] = useState(() => !localStorage.getItem(FIRST_RUN_KEY));
 
   const reloadConfig = useCallback(async () => {
     try {
@@ -229,6 +244,27 @@ export function App() {
         <PillButton onClick={() => setSel({ tab: 'agentes', agentFile: 'novo' })}><Plus /> Novo agente</PillButton>
       </EmptyState>
     );
+  } else if (sel.tab === 'skills') {
+    const skill = config?.skills.find((k) => k.arquivo === sel.skillFile);
+    content = sel.skillFile ? (
+      <SkillForm
+        key={sel.skillFile}
+        skill={skill}
+        config={config}
+        onSaved={async (arquivo) => {
+          await afterConfigChange();
+          setSel({ tab: 'skills', skillFile: arquivo });
+        }}
+        onDeleted={async () => {
+          await afterConfigChange();
+          setSel({ tab: 'skills' });
+        }}
+      />
+    ) : (
+      <EmptyState icon={<Sparkles />} title="Skills" text="Conhecimento e procedimentos que os agentes usam. Ficam em skills/<nome>/SKILL.md ou plugins/<plugin>/skills/ no repositório da equipe.">
+        <PillButton onClick={() => setSel({ tab: 'skills', skillFile: 'novo' })}><Plus /> Nova skill</PillButton>
+      </EmptyState>
+    );
   } else {
     const wf = config?.workflows.find((w) => w.arquivo === sel.workflowFile);
     content = sel.workflowFile ? (
@@ -303,6 +339,8 @@ export function App() {
       </Sidebar>
 
       <AccountsDialog open={accountsOpen} onOpenChange={setAccountsOpen} />
+      <FirstRun open={firstRunOpen && !accountsOpen} onOpenChange={setFirstRunOpen} onAccounts={() => setAccountsOpen(true)} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} chats={chats} config={config} onSelect={setSel} />
       <LoadResultDialog result={loadResult} onClose={() => setLoadResult(null)} />
       <PushDialog
         open={pushOpen}

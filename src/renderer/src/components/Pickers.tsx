@@ -27,7 +27,7 @@ export function TargetMenu({ config, value, onChange, children, align = 'start',
         {!!config?.agents.length && <MenuLabel>Agentes</MenuLabel>}
         {config?.agents.map((a) => (
           <MenuItem key={a.nome} icon={<Avatar name={a.nome} size={22} />} hint={ENGINE_LABEL[a.motor]} checked={cur === `agente:${a.nome}`}
-            onSelect={() => onChange({ tipo: 'agente', nome: a.nome })}>{a.nome}</MenuItem>
+            onSelect={() => onChange({ tipo: 'agente', nome: a.nome })}>{a.titulo ?? a.nome}</MenuItem>
         ))}
         {!!config?.workflows.length && <><MenuSeparator /><MenuLabel>Workflows</MenuLabel></>}
         {config?.workflows.map((w) => (

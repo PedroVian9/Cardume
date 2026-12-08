@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { EngineName } from '../engine/types.ts';
+import type { EngineName, PermissionLevel } from '../engine/types.ts';
+import type { FileChange } from './changes.ts';
 
 export interface Project {
   id: string;
@@ -57,9 +58,24 @@ export interface Message {
   workflow?: string;
   modelo?: string;
   esforco?: string;
+  /** Nível de permissão com que o turno rodou. */
+  permissao?: PermissionLevel;
   ferramentas?: ToolUse[];
   /** Respostas estruturadas que o passo devolveu (campo → valor). */
   respostas?: Record<string, string | number | boolean>;
+  /** Tipo do aviso (papel 'info'): passo pulado, refazer a partir de um passo, troca de conta. */
+  evento?: 'pulado' | 'refazer' | 'conta';
+  /** Arquivos que o agente mexeu neste turno (pasta do projeto no Git). */
+  arquivos?: FileChange[];
+  criadoEm: number;
+}
+
+/** Mensagem encontrada na busca: o chat e um trecho em volta do termo. */
+export interface MessageHit {
+  chatId: string;
+  projetoId: string;
+  titulo: string;
+  trecho: string;
   criadoEm: number;
 }
 
@@ -231,6 +247,27 @@ export class Store {
     return msg;
   }
 
+  /** Busca no texto das mensagens (a mais nova de cada chat primeiro). */
+  searchMessages(termo: string, limite = 40): MessageHit[] {
+    const t = termo.trim();
+    if (!t) return [];
+    const like = `%${t.replace(/[!%_]/g, (c) => `!${c}`)}%`;
+    const rows = this.db.prepare(`SELECT m.chat_id, m.texto, m.criado_em, c.projeto_id, c.titulo FROM messages m
+      JOIN chats c ON c.id = m.chat_id
+      WHERE m.papel IN ('user', 'assistant') AND m.texto LIKE ? ESCAPE '!'
+      ORDER BY m.seq DESC LIMIT ?`).all(like, limite * 5) as Row[];
+    const out: MessageHit[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const chatId = String(r.chat_id);
+      if (seen.has(chatId)) continue;
+      seen.add(chatId);
+      out.push({ chatId, projetoId: String(r.projeto_id), titulo: String(r.titulo), trecho: snippet(String(r.texto), t), criadoEm: Number(r.criado_em) });
+      if (out.length >= limite) break;
+    }
+    return out;
+  }
+
   // Sessões dos CLIs ---------------------------------------------------------
 
   getSession(chatId: string, chave: string): SessionRow | undefined {
@@ -248,6 +285,16 @@ export class Store {
   clearSession(chatId: string, chave: string): void {
     this.db.prepare('DELETE FROM sessions WHERE chat_id = ? AND chave = ?').run(chatId, chave);
   }
+}
+
+/** Trecho de ~120 caracteres em volta do termo, numa linha só. */
+export function snippet(texto: string, termo: string): string {
+  const flat = texto.replace(/\s+/g, ' ').trim();
+  const i = flat.toLowerCase().indexOf(termo.toLowerCase());
+  if (i < 0) return flat.slice(0, 120);
+  const ini = Math.max(0, i - 40);
+  const fim = Math.min(flat.length, i + termo.length + 80);
+  return `${ini > 0 ? '…' : ''}${flat.slice(ini, fim)}${fim < flat.length ? '…' : ''}`;
 }
 
 function toProject(r: Row): Project {

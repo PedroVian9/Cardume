@@ -59,10 +59,20 @@ export function SessionList(p: SessionListProps) {
   const [closed, setClosed] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]') as string[]));
   const [editing, setEditing] = useState<string>();
   const q = p.query.trim().toLowerCase();
+  // Busca também dentro das mensagens (no processo principal, com uma pausa curta ao digitar).
+  const [hits, setHits] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (q.length < 2) { setHits(new Map()); return; }
+    let vivo = true;
+    const t = setTimeout(() => {
+      void window.orca.searchMessages(q).then((r) => { if (vivo) setHits(new Map(r.map((h) => [h.chatId, h.trecho]))); }).catch(() => {});
+    }, 200);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [q]);
   const byId = new Map(p.projects.map((x) => [x.id, x]));
   const all = Object.values(p.chats).flat()
     .filter((c) => byId.has(c.projetoId))
-    .filter((c) => !q || c.titulo.toLowerCase().includes(q) || byId.get(c.projetoId)!.nome.toLowerCase().includes(q))
+    .filter((c) => !q || c.titulo.toLowerCase().includes(q) || byId.get(c.projetoId)!.nome.toLowerCase().includes(q) || hits.has(c.id))
     .sort((a, b) => b.atualizadoEm - a.atualizadoEm);
 
   const toggle = (key: string) => setClosed((s) => {
@@ -78,6 +88,7 @@ export function SessionList(p: SessionListProps) {
       chat={c}
       config={p.config}
       folder={showFolder ? byId.get(c.projetoId)?.nome : undefined}
+      hit={q ? hits.get(c.id) : undefined}
       active={p.activeChatId === c.id}
       state={p.running.has(c.id) ? 'working' : p.failed.has(c.id) ? 'failed' : p.unread.has(c.id) ? 'notify' : 'idle'}
       editing={editing === c.id}
@@ -175,8 +186,8 @@ function Group({ title, hint, closed, onToggle, actions, children }: {
   );
 }
 
-function SessionRow({ chat, config, folder, active, state, editing, onOpen, onRename, onRenamed, onPin, onDelete }: {
-  chat: Chat; config: Config | null; folder?: string; active: boolean; state: FaceState; editing: boolean;
+function SessionRow({ chat, config, folder, hit, active, state, editing, onOpen, onRename, onRenamed, onPin, onDelete }: {
+  chat: Chat; config: Config | null; folder?: string; hit?: string; active: boolean; state: FaceState; editing: boolean;
   onOpen: () => void; onRename: () => void; onRenamed: (titulo?: string) => void; onPin: () => void; onDelete: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -187,6 +198,7 @@ function SessionRow({ chat, config, folder, active, state, editing, onOpen, onRe
       tabIndex={0}
       onClick={editing ? undefined : onOpen}
       onKeyDown={(e) => !editing && e.key === 'Enter' && onOpen()}
+      title={hit ? `Na conversa: ${hit}` : undefined}
       className={cn('group relative flex h-8 items-center gap-2 rounded-md pl-2 pr-1.5 transition-colors', active ? 'bg-surface' : 'hover:bg-white/[0.03]')}
     >
       <StatusIcon chat={chat} config={config} state={state} />

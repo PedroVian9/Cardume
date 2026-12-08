@@ -37,9 +37,13 @@ export async function* runTurn(opts: RunOptions): AsyncGenerator<EngineEvent> {
   const child = spawn(target.file, target.args, {
     cwd: opts.cwd,
     env: { ...process.env, ...target.env, ...cmd.env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [(cmd.stdin !== undefined ? 'pipe' : 'ignore') as 'pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  if (cmd.stdin !== undefined && child.stdin) {
+    child.stdin.on('error', () => { /* o processo saiu antes de ler: o erro chega pelo stderr/código */ });
+    child.stdin.end(cmd.stdin, 'utf8');
+  }
 
   let stderr = '';
   child.stderr.setEncoding('utf8');

@@ -6,6 +6,7 @@ import type { AnswerField, Config, FieldType, Workflow, WorkflowStep } from '../
 import { BUILTIN_VARS, conditionFields, FIELD_RE, FIELD_TYPES, templateVars } from '../../../core/workflow';
 import { cn, errMsg } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
+import { agentTitle } from './ui/face';
 import { Field, Input, Textarea } from './ui/input';
 import { Section } from './ui/settings';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from './ui/menu';
@@ -173,7 +174,7 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
                       <MenuRoot>
                         <MenuTrigger asChild>
                           <button className="flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-md font-medium hover:bg-surface-hover data-[state=open]:bg-surface-hover">
-                            <span className="truncate">{p.agente || 'escolher agente'}</span>
+                            <span className="truncate">{p.agente ? agentTitle(p.agente) : 'escolher agente'}</span>
                             {!agent && p.agente && <Tag className="text-warning">não existe</Tag>}
                             <ChevronDown className="size-3.5 shrink-0 text-text-muted" />
                           </button>
@@ -181,7 +182,7 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
                         <MenuContent>
                           {agents.map((a) => (
                             <MenuItem key={a.nome} icon={<Avatar name={a.nome} size={22} />} hint={ENGINE_LABEL[a.motor]} checked={a.nome === p.agente}
-                              onSelect={() => setStep(i, { agente: a.nome, modelo: undefined, esforco: undefined })}>{a.nome}</MenuItem>
+                              onSelect={() => setStep(i, { agente: a.nome, modelo: undefined, esforco: undefined })}>{a.titulo ?? a.nome}</MenuItem>
                           ))}
                         </MenuContent>
                       </MenuRoot>

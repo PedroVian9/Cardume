@@ -5,11 +5,11 @@ const call = (canal: string) => (...args: unknown[]) => ipcRenderer.invoke(canal
 
 const METODOS = [
   'repo', 'defaultRepoDir', 'cloneRepo', 'useRepo', 'forgetRepo', 'config', 'repoStatus', 'loadUpdates', 'pushChanges',
-  'saveAgent', 'saveWorkflow', 'deleteConfigFile',
+  'saveAgent', 'saveWorkflow', 'deleteConfigFile', 'saveSkill', 'deleteSkill',
   'projects', 'addProject', 'renameProject', 'deleteProject',
-  'chats', 'createChat', 'updateChat', 'deleteChat', 'messages', 'send', 'cancel', 'running',
+  'chats', 'createChat', 'updateChat', 'deleteChat', 'messages', 'searchMessages', 'fileDiff', 'send', 'rerun', 'cancel', 'running',
   'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
-  'cliVersions', 'updateCli', 'engines', 'models', 'usage',
+  'cliVersions', 'updateCli', 'engines', 'models', 'usage', 'autoSwitch', 'setAutoSwitch', 'permissionCeiling', 'setPermissionCeiling',
   'pickFolder', 'openPath',
 ] as const;
 
@@ -18,6 +18,12 @@ api.onRunEvent = (fn) => {
   const h = (_: unknown, ev: RunEvent) => fn(ev);
   ipcRenderer.on('run-event', h);
   return () => ipcRenderer.removeListener('run-event', h);
+};
+
+api.onOpenChat = (fn) => {
+  const h = (_: unknown, ev: { chatId: string; projetoId: string }) => fn(ev);
+  ipcRenderer.on('open-chat', h);
+  return () => ipcRenderer.removeListener('open-chat', h);
 };
 
 api.onLoginProgress = (fn) => {

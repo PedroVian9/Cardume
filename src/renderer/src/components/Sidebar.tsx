@@ -1,18 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import {
   ArrowDownToLine, Bot, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
-  Search, Upload, Workflow as WorkflowIcon, X,
+  Search, Sparkles, Upload, Workflow as WorkflowIcon, X,
 } from 'lucide-react';
 import type { Chat, Config, ConfigRepo, Project, RepoStatus } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
-import type { FaceState } from './ui/face';
+import { agentTitle, type FaceState } from './ui/face';
 import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { UsageRings } from './UsageRings';
 import { GroupMenu, SessionList, useGroupBy } from './Sessions';
 
-export type Tab = 'projetos' | 'agentes' | 'workflows';
+export type Tab = 'projetos' | 'agentes' | 'skills' | 'workflows';
 
 export interface Selection {
   tab: Tab;
@@ -23,6 +23,8 @@ export interface Selection {
   /** Arquivo do agente selecionado, ou 'novo'. */
   agentFile?: string;
   workflowFile?: string;
+  /** SKILL.md da skill selecionada, ou 'novo'. */
+  skillFile?: string;
 }
 
 interface Props {
@@ -54,7 +56,7 @@ interface Props {
 
 const isMac = navigator.userAgent.includes('Mac');
 
-const PANEL_TITLE: Record<Tab, string> = { projetos: 'Projetos', agentes: 'Agentes', workflows: 'Workflows' };
+const PANEL_TITLE: Record<Tab, string> = { projetos: 'Projetos', agentes: 'Agentes', skills: 'Skills', workflows: 'Workflows' };
 
 /**
  * Moldura do app, no desenho do OpenBot: trilho de ícones sobre o fundo escuro e, ao lado, um
@@ -82,6 +84,7 @@ function Rail(p: Props) {
   const items: { id: Tab; icon: ReactNode; count?: number }[] = [
     { id: 'projetos', icon: <Folders /> },
     { id: 'agentes', icon: <Bot />, count: p.config?.agents.length },
+    { id: 'skills', icon: <Sparkles />, count: p.config?.skills.length },
     { id: 'workflows', icon: <WorkflowIcon />, count: p.config?.workflows.length },
   ];
   return (
@@ -127,6 +130,7 @@ function ListPanel(p: Props) {
   const onPlus = () => {
     if (sel.tab === 'projetos') p.onNewSession(sel.projectId);
     else if (sel.tab === 'agentes') onSelect({ tab: 'agentes', agentFile: 'novo' });
+    else if (sel.tab === 'skills') onSelect({ tab: 'skills', skillFile: 'novo' });
     else onSelect({ tab: 'workflows', workflowFile: 'novo' });
   };
 
@@ -157,7 +161,7 @@ function ListPanel(p: Props) {
         {sel.tab === 'projetos' && <GroupMenu value={groupBy} onChange={setGroupBy} />}
         <button
           onClick={onPlus}
-          title={sel.tab === 'projetos' ? 'Nova sessão (Ctrl+N)' : sel.tab === 'agentes' ? 'Novo agente' : 'Novo workflow'}
+          title={sel.tab === 'projetos' ? 'Nova sessão (Ctrl+N)' : sel.tab === 'agentes' ? 'Novo agente' : sel.tab === 'skills' ? 'Nova skill' : 'Novo workflow'}
           className="flex size-8 shrink-0 items-center justify-center rounded-full bg-light text-light-fg transition-colors hover:bg-white"
         >
           <Plus className="size-[18px]" strokeWidth={2.2} />
@@ -189,15 +193,33 @@ function ListPanel(p: Props) {
           <>
             <ConfigNotice error={p.configError} config={p.config} />
             {p.config && !p.config.agents.length && <Empty>Nenhum agente no repositório ainda.</Empty>}
-            {p.config?.agents.filter((a) => match(a.nome, a.instrucoes)).map((a) => (
+            {p.config?.agents.filter((a) => match(a.nome, a.titulo, a.instrucoes)).map((a) => (
               <ListRow
                 key={a.arquivo}
                 active={sel.agentFile === a.arquivo}
                 onClick={() => onSelect({ tab: 'agentes', agentFile: a.arquivo })}
                 avatar={<Avatar name={a.nome} size={46} />}
-                title={a.nome}
+                title={a.titulo ?? a.nome}
                 tag={ENGINE_LABEL[a.motor]}
                 preview={a.instrucoes.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '') || 'Sem instruções'}
+              />
+            ))}
+          </>
+        )}
+
+        {sel.tab === 'skills' && (
+          <>
+            <ConfigNotice error={p.configError} config={p.config} />
+            {p.config && !p.config.skills.length && <Empty>Nenhuma skill no repositório ainda.</Empty>}
+            {p.config?.skills.filter((k) => match(k.nome, k.descricao, k.grupo)).map((k) => (
+              <ListRow
+                key={k.arquivo}
+                active={sel.skillFile === k.arquivo}
+                onClick={() => onSelect({ tab: 'skills', skillFile: k.arquivo })}
+                avatar={<SkillAvatar />}
+                title={k.nome}
+                tag={k.grupo ?? k.plugin}
+                preview={k.descricao || k.conteudo.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '') || 'Sem conteúdo'}
               />
             ))}
           </>
@@ -215,7 +237,7 @@ function ListPanel(p: Props) {
                 avatar={<StepsAvatar names={w.passos.map((x) => x.agente)} />}
                 title={w.nome}
                 tag={`${w.passos.length} ${w.passos.length === 1 ? 'passo' : 'passos'}`}
-                preview={w.descricao || w.passos.map((x) => x.agente).join(' → ') || 'Sem passos'}
+                preview={w.descricao || w.passos.map((x) => agentTitle(x.agente)).join(' → ') || 'Sem passos'}
               />
             ))}
           </>
@@ -269,6 +291,14 @@ function ListRow({ active, onClick, avatar, busy, title, tag, time, preview, men
         </MenuRoot>
       )}
     </div>
+  );
+}
+
+function SkillAvatar() {
+  return (
+    <span className="flex size-[46px] shrink-0 items-center justify-center rounded-full bg-surface text-text-muted [&_svg]:size-5">
+      <Sparkles />
+    </span>
   );
 }
 

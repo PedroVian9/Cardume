@@ -68,9 +68,19 @@ function hash(s: string): number {
 // Rosto, cor e humor escolhidos no arquivo de cada agente; o App atualiza quando a configuração muda.
 interface Look { rosto?: string; cor?: string; humor?: string }
 const looks = new Map<string, Look>();
-export function setAgentLooks(agents: ({ nome: string } & Look)[]): void {
+const titles = new Map<string, string>();
+export function setAgentLooks(agents: ({ nome: string; titulo?: string } & Look)[]): void {
   looks.clear();
-  for (const a of agents) looks.set(a.nome, { rosto: a.rosto, cor: a.cor, humor: a.humor });
+  titles.clear();
+  for (const a of agents) {
+    looks.set(a.nome, { rosto: a.rosto, cor: a.cor, humor: a.humor });
+    if (a.titulo) titles.set(a.nome, a.titulo);
+  }
+}
+
+/** Nome de exibição do agente ("GAV · QA"); sem título no arquivo, o próprio nome. */
+export function agentTitle(nome: string): string {
+  return titles.get(nome) ?? nome;
 }
 
 export function faceOf(name: string, rosto?: string): PlushShapeId {

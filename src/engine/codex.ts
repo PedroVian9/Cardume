@@ -1,6 +1,16 @@
 // Adaptador do Codex (`codex exec --json`).
 
-import type { EngineAdapter, EngineEvent, RunOptions } from './types.ts';
+import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions } from './types.ts';
+
+/**
+ * Sandbox do Codex pelo nível. `exec resume` não aceita --sandbox: vai como -c sandbox_mode.
+ * editar e comandos são o mesmo para o Codex (workspace-write já roda comandos na pasta).
+ */
+export function codexPermissionArgs(level: PermissionLevel, resume: boolean): string[] {
+  if (level === 'total') return ['--dangerously-bypass-approvals-and-sandbox'];
+  const mode = level === 'leitura' ? 'read-only' : 'workspace-write';
+  return resume ? ['-c', `sandbox_mode="${mode}"`] : ['--sandbox', mode];
+}
 
 export const codexAdapter: EngineAdapter = {
   name: 'codex',
@@ -15,15 +25,17 @@ export const codexAdapter: EngineAdapter = {
     const args = ['exec'];
     if (opts.sessionId) args.push('resume', opts.sessionId);
     args.push('--json', '--skip-git-repo-check');
-    if (!opts.sessionId) args.push('--sandbox', 'workspace-write');
+    args.push(...codexPermissionArgs(opts.permission ?? 'editar', !!opts.sessionId));
     if (opts.model) args.push('-m', opts.model);
     if (opts.effort) args.push('-c', `model_reasoning_effort="${opts.effort.replace(/[^\w-]/g, '')}"`);
-    args.push(prompt);
+    // Prompt longo vai pela entrada padrão ("-" faz o `codex exec` ler o stdin).
+    const longPrompt = prompt.length > MAX_ARG_CHARS;
+    args.push(longPrompt ? '-' : prompt);
 
     const env: Record<string, string> = {};
     if (opts.accountDir) env.CODEX_HOME = opts.accountDir;
 
-    return { bin: opts.bin ?? 'codex', args, env };
+    return { bin: opts.bin ?? 'codex', args, env, ...(longPrompt ? { stdin: prompt } : {}) };
   },
 
   parse(line, state) {

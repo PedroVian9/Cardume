@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Bot, GitCommitHorizontal, Loader2, Sparkles, Workflow as WorkflowIcon } from 'lucide-react';
+import { AlertTriangle, Bot, GitCommitHorizontal, Loader2, Sparkles, Workflow as WorkflowIcon } from 'lucide-react';
 import type { ConfigChanges, LoadResult, RepoStatus } from '../../../shared/api';
 import { errMsg } from '@/lib/utils';
 import { Dialog } from './ui/dialog';
@@ -9,9 +9,10 @@ import { Group, Section } from './ui/settings';
 /** O que o "Carregar" trouxe. */
 export function LoadResultDialog({ result, onClose }: { result: LoadResult | null; onClose: () => void }) {
   const news = !!result && (result.commits.length > 0 || result.total > 0);
+  const problems = !!result?.problemas?.length;
   return (
     <Dialog open={!!result} onOpenChange={(o) => !o && onClose()} title={news ? 'Atualizado' : 'Já estava em dia'}
-      description={news ? 'O que chegou do repositório da equipe:' : 'Nada novo no repositório da equipe.'}>
+      description={news ? 'O que chegou do repositório da equipe:' : problems ? 'Nada novo, mas a configuração tem problemas:' : 'Nada novo no repositório da equipe.'}>
       {result && (
         <div className="flex flex-col gap-5">
           {result.total > 0 && (
@@ -20,6 +21,21 @@ export function LoadResultDialog({ result, onClose }: { result: LoadResult | nul
               <Changes titulo="Skills" icon={<Sparkles />} g={result.changes.skills} />
               <Changes titulo="Workflows" icon={<WorkflowIcon />} g={result.changes.workflows} />
             </>
+          )}
+          {problems && (
+            <Section title={`${result.problemas.length} problema(s) para corrigir antes de rodar`}>
+              <Group className="max-h-56 overflow-y-auto">
+                {result.problemas.map((p, i) => (
+                  <div key={i} className="flex items-start gap-2 border-b border-border px-3 py-2 text-sm last:border-b-0">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+                    <span className="selectable min-w-0">
+                      <span className="font-mono text-xs text-text-muted">{p.arquivo}</span>
+                      <span className="block break-words">{p.mensagem}</span>
+                    </span>
+                  </div>
+                ))}
+              </Group>
+            </Section>
           )}
           {result.commits.length > 0 && (
             <Section title={`${result.commits.length} commit(s)`}>

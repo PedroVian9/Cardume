@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { countChanges, diffConfig, readConfig } from './config.ts';
-import type { ConfigChanges } from './config.ts';
+import type { ConfigChanges, ConfigProblem } from './config.ts';
 
 export function git(cwd: string, args: string[], timeout = 120_000): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -94,6 +94,8 @@ export interface LoadResult {
   total: number;
   antes?: string;
   depois?: string;
+  /** Problemas da configuração depois do pull (YAML quebrado, skill ou agente que não existe...). */
+  problemas: ConfigProblem[];
 }
 
 /**
@@ -108,6 +110,7 @@ export async function loadUpdates(dir: string): Promise<LoadResult> {
   const commits = antes && depois && antes !== depois
     ? (await git(dir, ['log', '--oneline', '--no-decorate', `${antes}..${depois}`])).split('\n').filter(Boolean)
     : [];
-  const changes = diffConfig(before, readConfig(dir));
-  return { commits, changes, total: countChanges(changes), antes, depois };
+  const after = readConfig(dir);
+  const changes = diffConfig(before, after);
+  return { commits, changes, total: countChanges(changes), antes, depois, problemas: after.problemas };
 }

@@ -121,3 +121,29 @@ test('contas: padrão, conta escolhida, sem config e conta inexistente', () => {
   assert.equal(resolveAccountDir(data, 'codex'), undefined);
   assert.throws(() => resolveAccountDir(data, 'claude', 'conta-9'), /não configurada/);
 });
+
+test('prompt e instruções longos não vão na linha de comando (limite do Windows)', async () => {
+  const { getAdapter } = await import('../src/engine/run.ts');
+  const longo = 'x'.repeat(20_000);
+  const c = getAdapter('claude').buildCommand({ engine: 'claude', prompt: longo, cwd: '.', instructions: longo });
+  assert.equal(c.stdin, longo);
+  assert.ok(!c.args.includes(longo));
+  assert.equal(c.args[c.args.indexOf('-p') + 1], '--output-format');
+  const file = c.args[c.args.indexOf('--append-system-prompt-file') + 1]!;
+  assert.equal(readFileSync(file, 'utf8'), longo);
+  assert.ok(c.args.join(' ').length < 8000);
+
+  const x = getAdapter('codex').buildCommand({ engine: 'codex', prompt: longo, cwd: '.', instructions: 'Seja breve.' });
+  assert.equal(x.args.at(-1), '-');
+  assert.equal(x.stdin, `Seja breve.\n\n---\n\n${longo}`);
+
+  const curto = getAdapter('claude').buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.' });
+  assert.equal(curto.stdin, undefined);
+});
+
+test('runTurn entrega o prompt longo pela entrada padrão', async () => {
+  const longo = 'y'.repeat(20_000);
+  const events = [];
+  for await (const ev of runTurn({ engine: 'claude', bin: fakeBin, prompt: longo, cwd: workDir })) events.push(ev);
+  assert.equal(recorded().stdin, longo);
+});

@@ -134,3 +134,58 @@ test('cancelar guarda o texto parcial', async () => {
 test('buildInstructions sem skills devolve só as instruções', () => {
   assert.equal(buildInstructions({ nome: 'x', instrucoes: ' oi ', skills: [] }, []), 'oi');
 });
+
+test('troca de conta: aviso no chat e sessão nova na outra conta', async () => {
+  const store = new Store(':memory:');
+  const calls: RunOptions[] = [];
+  let conta: string | { dir?: string; aviso?: string } = '/c1';
+  const runner = new Runner({
+    store,
+    config: () => config,
+    accountDir: async () => conta,
+    emit: () => {},
+    runTurn: async function* (opts) {
+      calls.push(opts);
+      yield { type: 'done', sessionId: `s${calls.length}`, text: 'ok' } as EngineEvent;
+    },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(chat.id, 'oi');
+  conta = { dir: '/c2', aviso: 'Conta c1 no limite.' };
+  await runner.send(chat.id, 'de novo');
+  assert.equal(calls[1]!.accountDir, '/c2');
+  assert.equal(calls[1]!.sessionId, undefined);
+  const info = store.listMessages(chat.id).find((m) => m.papel === 'info');
+  assert.match(info!.texto, /Conta c1 no limite\. O CLI começa uma sessão nova/);
+});
+
+test('workflow: refazer a partir do passo 2 reaproveita a saída do passo 1', async () => {
+  const { store, runner, calls, proj } = setup((o, n) => [{ type: 'done', text: `saida ${n} ${o.engine}` }]);
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'corrigir' });
+  await runner.send(chat.id, 'corrija o bug 42');
+  assert.equal(calls.length, 2);
+  await runner.rerun(chat.id, 2);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2]!.engine, 'codex');
+  assert.match(calls[2]!.prompt, /corrija o bug 42[\s\S]*saida 1 claude/);
+  const msgs = store.listMessages(chat.id);
+  assert.equal(msgs.filter((m) => m.papel === 'user').length, 1);
+  assert.ok(msgs.some((m) => m.evento === 'refazer' && m.passo === 2));
+});
+
+test('busca nas mensagens: um resultado por chat, com trecho, e % literal', () => {
+  const store = new Store(':memory:');
+  const proj = store.addProject('api', pasta);
+  const a = store.createChat(proj.id, { tipo: 'direto', motor: 'claude' });
+  const b = store.createChat(proj.id, { tipo: 'direto', motor: 'codex' });
+  store.addMessage({ chatId: a.id, papel: 'user', texto: 'corrija o endpoint de pagamentos' });
+  store.addMessage({ chatId: a.id, papel: 'assistant', texto: 'O endpoint de Pagamentos agora valida 100% dos campos.' });
+  store.addMessage({ chatId: b.id, papel: 'user', texto: 'outra coisa' });
+  const hits = store.searchMessages('pagamentos');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0]!.chatId, a.id);
+  assert.match(hits[0]!.trecho, /Pagamentos agora/);
+  assert.equal(store.searchMessages('100%').length, 1);
+  assert.equal(store.searchMessages('0%d').length, 0);
+});

@@ -1,21 +1,26 @@
 // Leitura e escrita de agentes, skills e workflows do repositório de configuração da equipe.
 //
-//   <repo>/agents/<nome>.md          frontmatter (nome, motor, modelo, skills) + instruções
-//   <repo>/skills/<nome>/SKILL.md    frontmatter opcional (name/description) + conteúdo
+//   <repo>/agents/<nome>.md          frontmatter (nome, titulo?, motor, modelo, skills) + instruções
+//   <repo>/skills/**/SKILL.md        frontmatter opcional (name/description) + conteúdo
+//   <repo>/plugins/*/skills/**/SKILL.md  idem, no layout de plugin do Claude Code (skills/<área>/<nome>)
 //   <repo>/workflows/<nome>.yaml     nome, descricao? + passos [{ agente, se?, modelo?, esforco?, tarefa?, respostas? }]
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { conditionFields, fieldsToYaml, parseFields, type AnswerField } from './workflow.ts';
-import type { EngineName } from '../engine/types.ts';
+import { BUILTIN_VARS, conditionFields, fieldsToYaml, parseFields, templateVars, type AnswerField } from './workflow.ts';
+import { isPermissionLevel, PERMISSION_LEVELS, type EngineName, type PermissionLevel } from '../engine/types.ts';
 
 export interface Agent {
   nome: string;
+  /** Nome de exibição (ex.: "GAV · Scrum Master"). Sem valor, aparece o nome. */
+  titulo?: string;
   motor: EngineName;
   modelo?: string;
   /** Esforço (low, medium, high, xhigh, max...). Sem valor, o padrão do CLI. */
   esforco?: string;
+  /** Permissão que o agente pede (leitura, editar, comandos, total). Vale o menor entre isto e o teto da máquina. */
+  permissao?: PermissionLevel;
   /** Rosto do avatar: forma, cor e humor (expressão). Sem valor, sai do nome. */
   rosto?: string;
   cor?: string;
@@ -32,7 +37,14 @@ export interface Skill {
   conteudo: string;
   /** Pasta da skill (absoluta): arquivos citados no SKILL.md ficam aqui. */
   pasta: string;
+  /** Caminho relativo ao repositório, com barras normais. */
   arquivo: string;
+  /** Pasta de agrupamento (ex.: "back" em skills/back/<nome>), quando houver. */
+  grupo?: string;
+  /** Nome do plugin, quando a skill vem de plugins/<plugin>/skills. */
+  plugin?: string;
+  /** Arquivos de apoio (scripts, referências), relativos à pasta da skill. */
+  apoio?: string[];
 }
 
 export interface WorkflowStep {
@@ -100,9 +112,11 @@ export function parseAgent(text: string, arquivo: string): Agent {
   if (!ENGINES.includes(motor as EngineName)) throw new Error(`motor "${motor}" inválido (use claude ou codex)`);
   return {
     nome: str(data.nome) ?? fallback,
+    ...(str(data.titulo) ? { titulo: str(data.titulo) } : {}),
     motor: motor as EngineName,
     modelo: str(data.modelo),
     ...(str(data.esforco) ? { esforco: str(data.esforco) } : {}),
+    ...permissaoOf(data.permissao),
     ...(str(data.rosto) ? { rosto: str(data.rosto) } : {}),
     ...(str(data.cor) ? { cor: str(data.cor) } : {}),
     ...(str(data.humor) ? { humor: str(data.humor) } : {}),
@@ -112,10 +126,20 @@ export function parseAgent(text: string, arquivo: string): Agent {
   };
 }
 
+function permissaoOf(v: unknown): { permissao?: PermissionLevel } {
+  const p = str(v)?.toLowerCase();
+  if (!p) return {};
+  if (!isPermissionLevel(p)) throw new Error(`permissao "${p}" inválida (use ${PERMISSION_LEVELS.join(', ')})`);
+  return { permissao: p };
+}
+
 export function serializeAgent(a: AgentInput): string {
-  const lines = ['---', `nome: ${a.nome}`, `motor: ${a.motor}`];
+  const lines = ['---', `nome: ${a.nome}`];
+  if (a.titulo?.trim()) lines.push(`titulo: ${yamlScalar(a.titulo.trim())}`);
+  lines.push(`motor: ${a.motor}`);
   if (a.modelo?.trim()) lines.push(`modelo: ${yamlScalar(a.modelo.trim())}`);
   if (a.esforco?.trim()) lines.push(`esforco: ${yamlScalar(a.esforco.trim())}`);
+  if (a.permissao) lines.push(`permissao: ${a.permissao}`);
   if (a.rosto?.trim()) lines.push(`rosto: ${yamlScalar(a.rosto.trim())}`);
   if (a.cor?.trim()) lines.push(`cor: ${yamlScalar(a.cor.trim())}`);
   if (a.humor?.trim()) lines.push(`humor: ${yamlScalar(a.humor.trim())}`);
@@ -136,7 +160,62 @@ export function parseSkill(text: string, nome: string, pasta: string, arquivo: s
     conteudo: body.trim(),
     pasta,
     arquivo,
+    apoio: [],
   };
+}
+
+const SKIP_DIRS = new Set(['node_modules', '__pycache__', '.git']);
+
+/** Pastas onde ficam as skills: skills/ e plugins/<plugin>/skills/. */
+export function skillRoots(root: string): { dir: string; plugin?: string }[] {
+  const out: { dir: string; plugin?: string }[] = [{ dir: join(root, 'skills') }];
+  for (const p of files(join(root, 'plugins'), /^[^.]/)) {
+    const dir = join(root, 'plugins', p, 'skills');
+    if (existsSync(dir)) out.push({ dir, plugin: p });
+  }
+  return out;
+}
+
+/** Pastas versionadas que o Orca lê e grava (para o "Enviar"). */
+export function configPaths(root: string): string[] {
+  return ['agents', 'workflows', ...skillRoots(root).map((r) => toRel(root, r.dir))].filter((p) => existsSync(join(root, p)));
+}
+
+function toRel(root: string, abs: string): string {
+  return relative(root, abs).split(/[\\/]/).join('/');
+}
+
+/** Pastas com SKILL.md dentro de `dir`, em qualquer profundidade. Uma skill não tem skill dentro. */
+function findSkillDirs(dir: string, depth = 0): string[] {
+  if (depth > 6) return [];
+  if (existsSync(join(dir, 'SKILL.md'))) return [dir];
+  const out: string[] = [];
+  for (const d of files(dir, /^[^.]/)) {
+    if (SKIP_DIRS.has(d)) continue;
+    const sub = join(dir, d);
+    try {
+      if (!statSync(sub).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    out.push(...findSkillDirs(sub, depth + 1));
+  }
+  return out;
+}
+
+/** Arquivos de apoio da skill (tudo menos o SKILL.md), relativos à pasta. */
+function supportFiles(dir: string, base = dir, depth = 0): string[] {
+  if (depth > 4) return [];
+  const out: string[] = [];
+  for (const f of files(dir, /^[^.]/)) {
+    if (SKIP_DIRS.has(f)) continue;
+    const abs = join(dir, f);
+    try {
+      if (statSync(abs).isDirectory()) out.push(...supportFiles(abs, base, depth + 1));
+      else if (!(depth === 0 && f === 'SKILL.md') && !/\.pyc$/i.test(f)) out.push(toRel(base, abs));
+    } catch { /* arquivo sumiu no meio da leitura */ }
+  }
+  return out.slice(0, 200);
 }
 
 export function parseWorkflow(text: string, arquivo: string): Workflow {
@@ -215,17 +294,18 @@ export function readConfig(root: string): Config {
     const arquivo = `agents/${f}`;
     attempt(arquivo, () => cfg.agents.push(parseAgent(readFileSync(join(root, arquivo), 'utf8'), arquivo)));
   }
-  const skillsDir = join(root, 'skills');
-  for (const d of files(skillsDir, /^[^.]/)) {
-    const pasta = join(skillsDir, d);
-    const file = join(pasta, 'SKILL.md');
-    try {
-      if (!statSync(pasta).isDirectory() || !existsSync(file)) continue;
-    } catch {
-      continue;
+  for (const { dir, plugin } of skillRoots(root)) {
+    for (const pasta of findSkillDirs(dir)) {
+      if (pasta === dir) continue; // SKILL.md solto na raiz de skills/ não é uma skill com pasta
+      const arquivo = `${toRel(root, pasta)}/SKILL.md`;
+      const grupo = toRel(dir, dirname(pasta)) || undefined;
+      attempt(arquivo, () => cfg.skills.push({
+        ...parseSkill(readFileSync(join(pasta, 'SKILL.md'), 'utf8'), basename(pasta), pasta, arquivo),
+        ...(grupo && grupo !== '.' ? { grupo } : {}),
+        ...(plugin ? { plugin } : {}),
+        apoio: supportFiles(pasta),
+      }));
     }
-    const arquivo = `skills/${d}/SKILL.md`;
-    attempt(arquivo, () => cfg.skills.push(parseSkill(readFileSync(file, 'utf8'), d, pasta, arquivo)));
   }
   for (const f of files(join(root, 'workflows'), /\.ya?ml$/i)) {
     const arquivo = `workflows/${f}`;
@@ -240,6 +320,7 @@ export function readConfig(root: string): Config {
     }
   };
   dup('agents', cfg.agents.map((a) => a.nome));
+  dup('skills', cfg.skills.map((k) => k.nome));
   dup('workflows', cfg.workflows.map((w) => w.nome));
 
   for (const a of cfg.agents) {
@@ -247,19 +328,45 @@ export function readConfig(root: string): Config {
       if (!cfg.skills.some((k) => k.nome === s)) cfg.problemas.push({ arquivo: a.arquivo, mensagem: `skill "${s}" não existe` });
     }
   }
-  for (const w of cfg.workflows) {
-    for (const p of w.passos) {
-      if (!cfg.agents.some((a) => a.nome === p.agente)) cfg.problemas.push({ arquivo: w.arquivo, mensagem: `agente "${p.agente}" não existe` });
-    }
-  }
+  for (const w of cfg.workflows) cfg.problemas.push(...workflowProblems(w, cfg.agents).map((mensagem) => ({ arquivo: w.arquivo, mensagem })));
   return cfg;
+}
+
+/**
+ * Problemas de um workflow que só aparecem ao rodar: agente apagado, condição `se` ou {{variável}}
+ * que cita um campo que nenhum passo anterior responde.
+ */
+export function workflowProblems(w: Pick<Workflow, 'passos'>, agents: Pick<Agent, 'nome'>[]): string[] {
+  const out: string[] = [];
+  if (!w.passos.length) out.push('o workflow não tem passos');
+  const conhecidos = new Set(BUILTIN_VARS);
+  for (const [i, p] of w.passos.entries()) {
+    const n = i + 1;
+    if (!agents.some((a) => a.nome === p.agente)) out.push(`passo ${n}: agente "${p.agente}" não existe`);
+    if (p.se) {
+      try {
+        const faltam = conditionFields(p.se).filter((f) => !conhecidos.has(f));
+        if (faltam.length) out.push(`passo ${n}: a condição \`se ${p.se}\` usa ${faltam.map((f) => `"${f}"`).join(', ')}, que nenhum passo anterior responde`);
+      } catch (err) {
+        out.push(`passo ${n}: condição inválida, ${(err as Error).message}`);
+      }
+    }
+    if (p.tarefa) {
+      const faltam = templateVars(p.tarefa).filter((v) => !conhecidos.has(v));
+      if (faltam.length) out.push(`passo ${n}: a tarefa usa ${faltam.map((f) => `{{${f}}}`).join(', ')}, que nenhum passo anterior responde`);
+    }
+    for (const f of p.respostas ?? []) conhecidos.add(f.nome);
+  }
+  return out;
 }
 
 export interface AgentInput {
   nome: string;
+  titulo?: string;
   motor: EngineName;
   modelo?: string;
   esforco?: string;
+  permissao?: PermissionLevel;
   rosto?: string;
   cor?: string;
   humor?: string;
@@ -300,6 +407,62 @@ export function saveWorkflow(root: string, w: { nome: string; descricao?: string
   return arquivo;
 }
 
+export interface SkillInput {
+  nome: string;
+  descricao?: string;
+  conteudo: string;
+}
+
+/**
+ * Grava a skill. Nova: skills/<nome>/SKILL.md. Existente (`antigo` = arquivo do SKILL.md): reescreve no
+ * mesmo lugar, mantendo as outras chaves do frontmatter; trocar o nome renomeia a pasta.
+ */
+export function saveSkill(root: string, k: SkillInput, antigo?: string): string {
+  checkName(k.nome);
+  let pasta: string;
+  let data: Record<string, unknown> = {};
+  if (antigo) {
+    const atual = skillDirOf(root, antigo);
+    if (existsSync(join(atual, 'SKILL.md'))) data = splitFrontmatter(readFileSync(join(atual, 'SKILL.md'), 'utf8')).data;
+    pasta = basename(atual) === k.nome ? atual : join(dirname(atual), k.nome);
+    if (pasta !== atual) {
+      if (existsSync(pasta)) throw new Error(`Já existe a pasta ${toRel(root, pasta)}.`);
+      renameSync(atual, pasta);
+    }
+  } else {
+    pasta = join(root, 'skills', k.nome);
+    if (existsSync(join(pasta, 'SKILL.md'))) throw new Error(`Já existe uma skill "${k.nome}".`);
+  }
+  // Chaves do Claude Code (name/description) primeiro; o resto do frontmatter fica como estava.
+  delete data.nome;
+  delete data.descricao;
+  const { name: _n, description: _d, ...resto } = data;
+  const fm: Record<string, unknown> = { name: k.nome };
+  if (k.descricao?.trim()) fm.description = k.descricao.trim().replace(/\s*\n\s*/g, ' ');
+  Object.assign(fm, resto);
+  mkdirSync(pasta, { recursive: true });
+  const text = `---\n${stringifyYaml(fm, { lineWidth: 0 }).trimEnd()}\n---\n\n${k.conteudo.trim()}\n`;
+  writeFileSync(join(pasta, 'SKILL.md'), text, 'utf8');
+  return `${toRel(root, pasta)}/SKILL.md`;
+}
+
+/** Apaga a pasta inteira da skill (SKILL.md, scripts e referências). */
+export function deleteSkill(root: string, arquivo: string): void {
+  rmSync(skillDirOf(root, arquivo), { recursive: true, force: true });
+}
+
+/** Pasta da skill a partir do arquivo SKILL.md, conferindo que fica dentro de uma pasta de skills do repositório. */
+function skillDirOf(root: string, arquivo: string): string {
+  if (!/(^|\/)SKILL\.md$/.test(arquivo) || arquivo.split('/').includes('..')) throw new Error('Arquivo de skill inválido.');
+  const pasta = dirname(join(root, arquivo));
+  const dentro = skillRoots(root).some((r) => {
+    const rel = relative(r.dir, pasta);
+    return !!rel && !rel.startsWith('..') && !/^[a-z]:/i.test(rel);
+  });
+  if (!dentro) throw new Error('Arquivo fora das pastas de skills do repositório.');
+  return pasta;
+}
+
 export function deleteFile(root: string, arquivo: string): void {
   if (!/^(agents|workflows)\/[^\\/]+\.(md|ya?ml)$/i.test(arquivo)) throw new Error('Arquivo fora do repositório de configuração.');
   rmSync(join(root, arquivo), { force: true });
@@ -324,8 +487,8 @@ function diffBy<T extends { nome: string }>(a: T[], b: T[], key: (x: T) => strin
 /** O que mudou entre duas leituras do repositório. */
 export function diffConfig(a: Config, b: Config): ConfigChanges {
   return {
-    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.humor, x.skills, x.instrucoes])),
-    skills: diffBy(a.skills, b.skills, (x) => JSON.stringify([x.descricao, x.conteudo])),
+    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.titulo, x.motor, x.modelo, x.esforco, x.permissao, x.rosto, x.cor, x.humor, x.skills, x.instrucoes])),
+    skills: diffBy(a.skills, b.skills, (x) => JSON.stringify([x.descricao, x.conteudo, x.apoio])),
     workflows: diffBy(a.workflows, b.workflows, (x) => JSON.stringify([x.descricao, x.passos])),
   };
 }

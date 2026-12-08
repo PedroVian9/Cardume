@@ -3,6 +3,7 @@ import { ArrowUp, ChevronDown, Folder, FolderPlus, Loader2, Workflow as Workflow
 import type { Chat, ChatTarget, Config, EngineName, Project } from '../../../shared/api';
 import { errMsg } from '@/lib/utils';
 import { Avatar } from './ui/avatar';
+import { agentTitle } from './ui/face';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { ModelPicker, TargetMenu } from './Pickers';
@@ -61,7 +62,7 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
   const agent = alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined;
   const workflow = alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined;
   const motor: EngineName | undefined = alvo.tipo === 'direto' ? alvo.motor : agent?.motor;
-  const alvoNome = alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.nome;
+  const alvoNome = alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {
     const dir = await window.orca.pickFolder('Pasta da sessão');

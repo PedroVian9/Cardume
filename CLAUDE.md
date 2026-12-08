@@ -82,7 +82,8 @@ Estrutura esperada no repositório da equipe:
 ```
 <repo-da-equipe>/
   agents/       backend.md, frontend.md, qa.md
-  skills/       <nome>/SKILL.md
+  skills/       <nome>/SKILL.md (ou <área>/<nome>/SKILL.md)
+  plugins/<plugin>/skills/   opcional: skills no layout de plugin do Claude Code, lidas também
   workflows/    corrigir-tarefa.yaml, novo-projeto.yaml
 ```
 
@@ -94,19 +95,43 @@ nome: backend
 motor: claude        # claude | codex
 modelo: opus
 skills: [backend, testes]
+permissao: comandos  # opcional: leitura | editar | comandos | total
 ---
 Instruções do agente...
 ```
+
+Permissão: cada máquina tem um teto (tela de Contas, dados locais, padrão `editar`). O agente pode
+pedir um nível no arquivo; vale o menor entre o pedido e o teto. Sem pedido, vale o teto.
+- `leitura`: claude `--permission-mode plan`, codex `--sandbox read-only`.
+- `editar`: claude `acceptEdits`, codex `workspace-write`.
+- `comandos`: claude `acceptEdits` + `--allowedTools Bash PowerShell` (no Windows os comandos vão pela PowerShell), codex `workspace-write`.
+- `total`: claude `--dangerously-skip-permissions`, codex `--dangerously-bypass-approvals-and-sandbox`.
 
 Workflow:
 
 ```yaml
 nome: corrigir-tarefa
+descricao: Corrige a tarefa e testa   # opcional, aparece no chat
 passos:
   - agente: backend
+    respostas:                        # opcional: campos que o agente devolve num bloco JSON no fim
+      corrigido: sim/nao              # tipos: texto | sim/nao | numero
+      arquivos: numero
   - agente: qa
-    modelo: sonnet   # override opcional
+    se: corrigido e arquivos > 0      # opcional: condição falsa → passo pulado
+    modelo: sonnet                    # override opcional (também: esforco)
+    tarefa: |                         # opcional: prompt do passo; sem ela, pedido + saída anterior
+      Teste a correção de: {{pedido}}
+      O backend disse: {{anterior}}
 ```
+
+Workflow, campos do passo:
+- `agente` (obrigatório), `modelo`, `esforco`.
+- `tarefa`: texto com `{{pedido}}`, `{{anterior}}` e qualquer campo de `respostas` de um passo anterior.
+- `respostas`: mapa `campo: tipo` (`texto`, `sim/nao`, `numero`). Nome do campo: minúsculas, números e `_`.
+- `se`: condição sobre as respostas anteriores. Campo sozinho (verdadeiro), `não x` / `!x`,
+  `x = valor`, `x != valor`, `x > n` (`>=`, `<`, `<=`), ligados por `e`/`and` (mais forte) e `ou`/`or`.
+- O "Carregar" e o runner acusam condição ou `{{variável}}` que nenhum passo anterior responde.
 
 Regras:
 - Nada de contas, tokens ou dados pessoais no repositório de configuração.
@@ -124,7 +149,9 @@ Regras:
 - Prioridade de modelo:
   1. Rodando workflow: override do passo, senão o modelo do agente.
   2. Agente chamado direto no chat: modelo selecionado no chat; o agente entra só com instruções e skills.
-- Workflow é sequencial: cada passo recebe o pedido original + a saída do passo anterior. Sem ramificações nem condições.
+- Workflow é sequencial: cada passo recebe o pedido original + a saída do passo anterior (ou a própria `tarefa`).
+  Um passo com `se` falso é pulado; fora isso, sem desvios nem laços: a fila é sempre a mesma.
+- Dá para refazer o último pedido a partir de um passo: os passos anteriores valem como estão.
 - Os agentes rodam na pasta do projeto do chat.
 
 ## Ordem de construção

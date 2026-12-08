@@ -1,29 +1,59 @@
 // Adaptador do Claude Code (`claude -p --output-format stream-json`).
 // Usa sempre o CLI oficial: o Orca nunca lê nem reaproveita o token da assinatura.
 
-import type { EngineAdapter, EngineEvent, RunOptions } from './types.ts';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions } from './types.ts';
+
+/** Grava o texto num arquivo temporário (nome pelo conteúdo: o mesmo texto reaproveita o arquivo). */
+function textFile(text: string): string {
+  const dir = join(tmpdir(), 'orca-prompts');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${createHash('sha1').update(text).digest('hex').slice(0, 16)}.md`);
+  writeFileSync(file, text, 'utf8');
+  return file;
+}
+
+/** No modo -p não há pergunta: o que o nível não libera é negado na hora. */
+export function claudePermissionArgs(level: PermissionLevel): string[] {
+  switch (level) {
+    case 'leitura': return ['--permission-mode', 'plan'];
+    // Edita arquivos na pasta do projeto sem pedir confirmação a cada passo.
+    case 'editar': return ['--permission-mode', 'acceptEdits'];
+    // No Windows o Claude Code roda comandos pela ferramenta PowerShell; no resto, pela Bash.
+    case 'comandos': return ['--permission-mode', 'acceptEdits', '--allowedTools', 'Bash', 'PowerShell'];
+    case 'total': return ['--dangerously-skip-permissions'];
+  }
+}
 
 export const claudeAdapter: EngineAdapter = {
   name: 'claude',
 
   buildCommand(opts: RunOptions) {
+    // Prompt longo vai pela entrada padrão (`claude -p` lê o stdin quando não recebe o texto).
+    const longPrompt = opts.prompt.length > MAX_ARG_CHARS;
     const args = [
-      '-p', opts.prompt,
+      '-p', ...(longPrompt ? [] : [opts.prompt]),
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
-      // Edita arquivos na pasta do projeto sem pedir confirmação a cada passo.
-      '--permission-mode', 'acceptEdits',
+      ...claudePermissionArgs(opts.permission ?? 'editar'),
     ];
     if (opts.sessionId) args.push('--resume', opts.sessionId);
     if (opts.model) args.push('--model', opts.model);
     if (opts.effort) args.push('--effort', opts.effort);
-    if (opts.instructions) args.push('--append-system-prompt', opts.instructions);
+    // Instruções longas (agente com várias skills) vão por arquivo.
+    if (opts.instructions) {
+      if (opts.instructions.length > MAX_ARG_CHARS) args.push('--append-system-prompt-file', textFile(opts.instructions));
+      else args.push('--append-system-prompt', opts.instructions);
+    }
 
     const env: Record<string, string> = {};
     if (opts.accountDir) env.CLAUDE_CONFIG_DIR = opts.accountDir;
 
-    return { bin: opts.bin ?? 'claude', args, env };
+    return { bin: opts.bin ?? 'claude', args, env, ...(longPrompt ? { stdin: opts.prompt } : {}) };
   },
 
   parse(line, state) {
