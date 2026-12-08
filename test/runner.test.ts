@@ -539,3 +539,38 @@ test('@agente numa conversa de workflow roda só o agente; menção ao próprio 
   assert.equal(calls[1]!.prompt, '@backend oi');
   store.close();
 });
+
+test('@agente no workflow não vira o último pedido: o rerun usa o pedido original', async () => {
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', text: `saída ${calls.length}` } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'corrigir' });
+  await runner.send(chat.id, 'corrige o login');
+  await runner.send(chat.id, '@qa olha o log');
+  assert.equal(store.listMessages(chat.id).findLast((m) => m.papel === 'user')?.chamado, 'qa');
+  await runner.rerun(chat.id, 2);
+  const refeito = calls.at(-1)!;
+  assert.match(refeito.prompt, /## Pedido original\ncorrige o login/);
+  assert.match(refeito.prompt, /## Saída do passo anterior \(agente backend\)\nsaída 1/);
+  store.close();
+});
+
+test('@agente no Planejar roda só em leitura', async () => {
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {}, permissionCeiling: () => 'total',
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', text: 'ok' } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'planejar', motor: 'claude' });
+  await runner.send(chat.id, '@backend vê a estrutura');
+  assert.equal(calls[0]!.engine, 'claude');
+  assert.equal(calls[0]!.permission, 'leitura');
+  assert.equal(store.listMessages(chat.id).at(-1)?.autor, 'backend');
+  store.close();
+});

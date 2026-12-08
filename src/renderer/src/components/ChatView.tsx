@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FileText, FolderOpen, ImageIcon, GitBranch, Loader2, PanelRight, Paperclip, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
-import { splitMessages, type QueuedMessage } from '../../../shared/api';
+import { isRequest, splitMessages, type QueuedMessage } from '../../../shared/api';
 import { fileName, isImage, splitAttachments, withAttachments } from '../../../shared/attachments';
 import type { Chat, ChatTarget, Config, EngineName, FileChange, LiveState, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, TaskItem, ToolUse, Workflow } from '../../../shared/api';
 import { hideStreamingBlock } from '../../../core/question';
@@ -709,7 +709,7 @@ type StepState = 'pendente' | 'rodando' | 'feito' | 'pulado' | 'erro' | 'parado'
 /** Estado de cada passo no último pedido do workflow (refazer zera os passos dali em diante). */
 function stepStates(workflow: Workflow, messages: Message[], live: { passo?: number; workflow?: string } | null, pausedStep?: number): StepState[] {
   const states: StepState[] = workflow.passos.map(() => 'pendente');
-  const ultimo = messages.findLastIndex((m) => m.papel === 'user' && !m.respostaPara);
+  const ultimo = messages.findLastIndex(isRequest);
   if (ultimo < 0 && !live) return states;
   for (const m of messages.slice(ultimo + 1)) {
     if (m.workflow !== workflow.nome || !m.passo || m.passo > states.length) continue;

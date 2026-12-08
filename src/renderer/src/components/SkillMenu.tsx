@@ -49,9 +49,11 @@ export function useComposerMenu(
 
   const onChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     const caret = e.target.selectionStart;
-    const m = /(?:^|\s)([/@])([\w.:-]*)$/.exec(e.target.value.slice(0, caret));
-    const trigger = m?.[1] as Trigger | undefined;
-    setOpen(m && (trigger === '/' || opts.agentes !== false) ? { trigger: trigger!, q: m[2]!, start: caret - m[2]!.length - 1 } : null);
+    // Skill aceita `.` e `:` no nome; agente, só o que o nome de agente permite (o mesmo que o runner lê).
+    const m = /(?:^|\s)(?:(\/)([\w.:-]*)|(@)([\w-]*))$/.exec(e.target.value.slice(0, caret));
+    const trigger = (m?.[1] ?? m?.[3]) as Trigger | undefined;
+    const busca = m?.[2] ?? m?.[4] ?? '';
+    setOpen(trigger && (trigger === '/' || opts.agentes !== false) ? { trigger, q: busca, start: caret - busca.length - 1 } : null);
     setSel(0);
   };
 
