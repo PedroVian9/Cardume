@@ -1,7 +1,40 @@
 // Adaptador do Codex (`codex exec --json`).
 
 import { MESSAGE_BREAK } from '../shared/api.ts';
-import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions } from './types.ts';
+import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions, type SubagentActivity } from './types.ts';
+
+function agentStatus(value: unknown): SubagentActivity['status'] {
+  switch (value) {
+    case 'pendingInit': case 'pending_init': case 'running': return 'running';
+    case 'completed': return 'completed';
+    case 'errored': case 'failed': return 'failed';
+    case 'interrupted': case 'shutdown': return 'stopped';
+    default: return undefined;
+  }
+}
+
+/** Os dois transportes do Codex usam nomes diferentes para o mesmo item. */
+export function codexSubagents(item: Record<string, any>, threadId?: string): EngineEvent[] {
+  const states = item.agentsStates ?? item.agents_states;
+  const receivers = item.receiverThreadIds ?? item.receiver_thread_ids;
+  const ids = new Set<string>(Object.keys(states ?? {}));
+  if (Array.isArray(receivers)) {
+    for (const id of receivers) if (typeof id === 'string' && id) ids.add(id);
+  }
+  const spawned = item.tool === 'spawnAgent' || item.tool === 'spawn_agent';
+  const events: EngineEvent[] = [];
+  for (const id of ids) {
+    if (id === threadId) continue;
+    const state = states?.[id];
+    if (state?.status === 'notFound' || state?.status === 'not_found') continue;
+    const status = agentStatus(state?.status) ?? (spawned && item.status !== 'failed' ? 'running' : undefined);
+    const tarefa = spawned && typeof item.prompt === 'string' ? item.prompt.trim().split('\n', 1)[0]?.slice(0, 180) : undefined;
+    events.push({ type: 'subagent', activity: {
+      id, motor: 'codex', ...(spawned && { nome: 'Subagente Codex' }), ...(status && { status }), ...(tarefa && { tarefa }),
+    } });
+  }
+  return events;
+}
 
 /**
  * Sandbox do Codex pelo nível. `exec resume` não aceita --sandbox: vai como -c sandbox_mode.
@@ -49,8 +82,11 @@ export const codexAdapter: EngineAdapter = {
       return events;
     }
 
+    const item = line.item as Record<string, any> | undefined;
+    if ((type === 'item.started' || type === 'item.updated' || type === 'item.completed') && item?.type === 'collab_tool_call') {
+      return codexSubagents(item, state.sessionId);
+    }
     if (type === 'item.completed') {
-      const item = line.item as Record<string, any> | undefined;
       if (item?.type === 'agent_message' && typeof item.text === 'string') {
         const text = state.text ? `${MESSAGE_BREAK}${item.text}` : item.text;
         state.text += text;

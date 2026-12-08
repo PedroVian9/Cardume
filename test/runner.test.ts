@@ -54,6 +54,26 @@ function setup(script: (opts: RunOptions, n: number) => EngineEvent[]) {
   return { store, runner, calls, events, proj };
 }
 
+test('atividade de subagente é atualizada ao vivo e preservada no histórico do chat', async () => {
+  const activity = { id: 'child', motor: 'codex', nome: 'Subagente Codex', tarefa: 'Revisar diff', status: 'running' } as const;
+  const { store, runner, events, proj } = setup(() => [
+    { type: 'subagent', activity },
+    { type: 'subagent', activity: { id: 'child', motor: 'codex', status: 'completed' } },
+    { type: 'done', text: 'Pronto' },
+  ]);
+  try {
+    const chat = store.createChat(proj.id, { tipo: 'direto', motor: 'codex' });
+    await runner.send(chat.id, 'Pedido');
+    const completed = { ...activity, status: 'completed' };
+    assert.deepEqual(events.filter((ev) => ev.tipo === 'subagente').map((ev) => [ev.indice, ev.atividade]), [[0, activity], [0, completed]]);
+    assert.deepEqual(store.listMessages(chat.id).at(-1)?.subagentes, [completed]);
+    assert.equal(store.listMessages(chat.id).at(-1)?.motor, 'codex');
+    assert.equal(runner.liveState(chat.id), undefined);
+  } finally {
+    store.close();
+  }
+});
+
 test('modo direto mantém um bloco pergunta como texto do CLI', async () => {
   const { store, runner, calls, proj } = setup(() => [{ type: 'done', text: question }]);
   const chat = store.createChat(proj.id, { tipo: 'direto', motor: 'claude' });
@@ -430,4 +450,41 @@ test('fila: parar o turno não apaga a fila nem dispara a próxima', async () =>
   await turno;
   assert.deepEqual(prompts, ['um']);
   assert.deepEqual(runner.queue(chat.id).fila.map((q) => q.texto), ['dois']);
+});
+
+test('skill chamada com /nome entra só naquele turno, sem repetir a do agente', async () => {
+  const cfg = structuredClone(config);
+  cfg.skills.push({ nome: 'testes', descricao: 'Escreve testes', conteudo: 'Cubra os casos de borda.', pasta: '/skills/testes', arquivo: 'skills/testes/SKILL.md' });
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => cfg, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', text: 'ok' } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(chat.id, 'faça /testes e também /api');
+  await runner.send(chat.id, 'sem skill agora');
+  assert.match(calls[0]!.instructions!, /Skills pedidas neste turno[\s\S]*Cubra os casos de borda/);
+  assert.equal(calls[0]!.instructions!.split('## Skill: api').length, 2, 'a skill do agente não repete');
+  assert.doesNotMatch(calls[1]!.instructions!, /Skills pedidas neste turno/);
+  store.close();
+});
+
+test('conta escolhida no chat chega ao accountDir e fica salva', async () => {
+  const seen: (string | undefined)[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async (_m, _p, escolhida) => { seen.push(escolhida); return '/c'; }, emit: () => {},
+    runTurn: async function* () { yield { type: 'done', text: 'ok' } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'direto', motor: 'claude' });
+  assert.equal(store.updateChat(chat.id, { conta: 'conta-2' }).conta, 'conta-2');
+  await runner.send(chat.id, 'oi');
+  assert.equal(store.getChat(chat.id)?.conta, 'conta-2');
+  store.updateChat(chat.id, { conta: '' });
+  await runner.send(chat.id, 'de novo');
+  assert.deepEqual(seen, ['conta-2', undefined]);
+  store.close();
 });

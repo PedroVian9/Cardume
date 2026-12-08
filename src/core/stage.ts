@@ -5,8 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-export const MAX_ATTACH_BYTES = 50 * 1024 * 1024;
+import { MAX_ATTACH_BYTES } from '../shared/attachments.ts';
 
 export interface Staged {
   caminho: string;

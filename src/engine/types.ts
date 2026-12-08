@@ -64,11 +64,20 @@ export interface Usage {
   outputTokens?: number;
 }
 
+export interface SubagentActivity {
+  id: string;
+  motor: EngineName;
+  nome?: string;
+  tarefa?: string;
+  status?: 'running' | 'completed' | 'failed' | 'stopped';
+}
+
 export type EngineEvent =
   | { type: 'session'; sessionId: string }
   | { type: 'text'; text: string }
   /** O mesmo `id` repetido atualiza a ação (o Claude avisa o início e depois manda o detalhe). */
   | { type: 'tool'; id?: string; name: string; input?: unknown }
+  | { type: 'subagent'; activity: SubagentActivity }
   | { type: 'approval'; command: string; cwd: string; signal: AbortSignal; respond: (approved: boolean) => void }
   | { type: 'done'; sessionId?: string; text: string; usage?: Usage }
   /** Uma mensagem entregue no meio do turno foi recusada pelo CLI (o turno acabou antes). */

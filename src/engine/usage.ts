@@ -33,6 +33,10 @@ export interface UsageInfo {
   lidoEm: number;
   /** Nome da conta lida (preenchido pelo app quando o motor tem contas cadastradas). */
   conta?: string;
+  /** E-mail da conta lida (vem do status do CLI, sem ler tokens). */
+  email?: string;
+  /** Pasta de login da conta lida (para saber se é a que está rodando um turno). */
+  pasta?: string;
 }
 
 const WEEK = 10_080;

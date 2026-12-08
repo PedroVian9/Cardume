@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { EngineName, PermissionLevel } from '../engine/types.ts';
+import type { EngineName, PermissionLevel, SubagentActivity } from '../engine/types.ts';
 import type { FileChange } from './changes.ts';
 import type { Question } from './question.ts';
 import type { Proposal } from './planner.ts';
@@ -36,6 +36,8 @@ export interface Chat {
   modelo?: string;
   /** Esforço escolhido no chat. */
   esforco?: string;
+  /** Conta (do motor do chat) escolhida para este chat; vazio = automática (padrão e troca por limite). */
+  conta?: string;
   criadoEm: number;
   atualizadoEm: number;
   /** Começo da última mensagem, para a lista. */
@@ -59,6 +61,8 @@ export interface Message {
   papel: MessageRole;
   /** Quem respondeu: nome do agente, ou o motor no modo direto. */
   autor?: string;
+  motor?: EngineName;
+  interrompido?: boolean;
   texto: string;
   /** Passo do workflow (1-based) e total, quando veio de um workflow. */
   passo?: number;
@@ -69,6 +73,7 @@ export interface Message {
   /** Nível de permissão com que o turno rodou. */
   permissao?: PermissionLevel;
   ferramentas?: ToolUse[];
+  subagentes?: SubagentActivity[];
   /** Respostas estruturadas que o passo devolveu (campo → valor). */
   respostas?: Record<string, string | number | boolean>;
   pergunta?: Question;
@@ -179,6 +184,7 @@ export class Store {
     if (!cols.includes('esforco')) this.db.exec('ALTER TABLE chats ADD COLUMN esforco TEXT');
     if (!cols.includes('fixado')) this.db.exec('ALTER TABLE chats ADD COLUMN fixado INTEGER NOT NULL DEFAULT 0');
     if (!cols.includes('repo_agente')) this.migrateChats();
+    if (!(this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).some((c) => c.name === 'conta')) this.db.exec('ALTER TABLE chats ADD COLUMN conta TEXT');
     this.db.exec(`CREATE INDEX IF NOT EXISTS chats_projeto ON chats(projeto_id, atualizado_em DESC);
       CREATE INDEX IF NOT EXISTS chats_repo_agente ON chats(repo_agente, atualizado_em DESC) WHERE repo_agente IS NOT NULL;`);
     const r = this.db.prepare('SELECT MAX(seq) AS s FROM messages').get() as Row | undefined;
@@ -297,15 +303,15 @@ export class Store {
     return c;
   }
 
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>): Chat {
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'conta' | 'fixado'>>): Chat {
     const c = this.getChat(id);
     if (!c) throw new Error('Chat não encontrado.');
     if (c.repoAgente && patch.alvo) throw new Error('Esta conversa pertence ao agente que a iniciou.');
     const next = { ...c, ...patch };
-    this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, esforco = ?, fixado = ? WHERE id = ?')
-      .run(next.titulo.trim() || c.titulo, JSON.stringify(next.alvo), next.modelo || null, next.esforco || null, next.fixado ? 1 : 0, id);
+    this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, esforco = ?, conta = ?, fixado = ? WHERE id = ?')
+      .run(next.titulo.trim() || c.titulo, JSON.stringify(next.alvo), next.modelo || null, next.esforco || null, next.conta || null, next.fixado ? 1 : 0, id);
     next.titulo = next.titulo.trim() || c.titulo;
-    return { ...next, modelo: next.modelo || undefined, esforco: next.esforco || undefined };
+    return { ...next, modelo: next.modelo || undefined, esforco: next.esforco || undefined, conta: next.conta || undefined };
   }
 
   touchChat(id: string): void {
@@ -414,6 +420,7 @@ function toChat(r: Row): Chat {
     titulo: String(r.titulo),
     modelo: r.modelo ? String(r.modelo) : undefined,
     esforco: r.esforco ? String(r.esforco) : undefined,
+    conta: r.conta ? String(r.conta) : undefined,
     criadoEm: Number(r.criado_em),
     atualizadoEm: Number(r.atualizado_em),
     ...(Number(r.fixado) ? { fixado: true } : {}),

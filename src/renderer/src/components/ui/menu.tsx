@@ -29,15 +29,15 @@ export function MenuItem({ children, icon, onSelect, checked, hint, danger, larg
     <M.Item
       onSelect={onSelect}
       className={cn(
-        'flex cursor-pointer items-center rounded-[10px] px-2 outline-none data-[highlighted]:bg-surface-hover [&_svg]:size-4',
-        large ? 'h-10 gap-2.5 text-[15px]' : 'h-8 gap-2 text-sm',
+        'flex cursor-pointer items-center rounded-[10px] px-2 outline-none data-[highlighted]:bg-surface-hover',
+        large ? 'h-9 gap-2.5 text-sm' : 'h-8 gap-2 text-sm [&_svg]:size-4',
         danger ? 'text-danger-text' : 'text-text',
       )}
     >
-      {icon && <span className={cn('flex shrink-0 items-center justify-center text-text-muted', large ? 'size-7' : 'size-5')}>{icon}</span>}
+      {icon && <span className={cn('flex shrink-0 items-center justify-center text-text-muted', large ? 'size-6' : 'size-5')}>{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {hint && <span className="shrink-0 text-xs text-text-muted">{hint}</span>}
-      {checked && <Check className="shrink-0 text-text" />}
+      {checked && <Check className="size-4 shrink-0 text-text" />}
     </M.Item>
   );
 }

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
 import { MESSAGE_BREAK } from '../shared/api.ts';
 import { codexApprovalRules, matchesApprovalCommand } from './approvals.ts';
+import { codexSubagents } from './codex.ts';
 import type { CommandSpec, EngineEvent, ParseState, RunOptions } from './types.ts';
 
 type Send = (msg: object) => void;
@@ -164,6 +165,9 @@ export function codexTurn(opts: RunOptions) {
       if (phase !== 'turn' || msg.params?.threadId !== state.sessionId) return [];
       if (msg.method === 'turn/started') turnId = msg.params.turn?.id;
       const item = msg.params.item;
+      if ((msg.method === 'item/started' || msg.method === 'item/completed') && item?.type === 'collabAgentToolCall') {
+        return codexSubagents(item, state.sessionId);
+      }
       if (msg.method === 'item/started' && item?.type === 'commandExecution') {
         return [{ type: 'tool', id: item.id, name: 'command', input: { command: item.command } }];
       }

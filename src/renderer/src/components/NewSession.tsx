@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, ChevronDown, Folder, FolderPlus, Loader2, Workflow as WorkflowIcon } from 'lucide-react';
+import { ArrowUp, ChevronDown, Folder, FolderPlus, Loader2, Paperclip, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Agent, Chat, ChatTarget, Config, EngineName, Project } from '../../../shared/api';
+import { withAttachments } from '../../../shared/attachments';
 import { cn, errMsg } from '@/lib/utils';
 import { ChatIntro } from './ChatView';
 import { Avatar } from './ui/avatar';
 import { agentTitle } from './ui/face';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
-import { ModelPicker, TargetMenu } from './Pickers';
+import { AccountPicker, ModelPicker, TargetMenu } from './Pickers';
+import { useSkillMenu } from './SkillMenu';
 import { HeaderTab, ViewHeader } from './ViewHeader';
+import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './ComposerAttachments';
 
 // Nova sessão, como na aba Code do Claude: primeiro a pasta e quem trabalha, depois o pedido.
 // A sessão só passa a existir quando o primeiro pedido é enviado.
@@ -46,9 +49,12 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const [target, setAlvo] = useState<ChatTarget>(() => initialTarget(config));
   const alvo: ChatTarget = fixedAgent ? { tipo: 'agente', nome: fixedAgent.nome } : target;
   const [modelo, setModelo] = useState<{ modelo?: string; esforco?: string }>({});
+  /** Conta fixa deste chat (vazio = automática). */
+  const [conta, setConta] = useState<string>();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const attachments = useDraftAttachments(setError, busy);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => input.current?.focus(), [pasta]);
 
@@ -66,6 +72,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const agent = fixedAgent ?? (alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined);
   const workflow = alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined;
   const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : agent?.motor;
+  const skillMenu = useSkillMenu(config, draft, setDraft, input, agent?.skills);
   const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {
@@ -85,40 +92,48 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const changeTarget = (t: ChatTarget) => {
     setAlvo(t);
     setModelo({});
+    setConta(undefined);
     localStorage.setItem(LAST_TARGET, JSON.stringify(t));
   };
 
   const start = async () => {
     const texto = draft.trim();
-    if (!texto || busy) return;
+    if ((!texto && !attachments.files.length) || busy) return;
     setBusy(true);
     setError(undefined);
+    let chat: Chat | undefined;
     try {
       if (fixedAgent) {
-        const chat = await window.cardume.createAgentChat(fixedAgent.nome, modelo.modelo, modelo.esforco);
-        await window.cardume.send(chat.id, texto);
-        onCreated(chat);
-        return;
+        chat = await window.cardume.createAgentChat(fixedAgent.nome, modelo.modelo, modelo.esforco);
+        if (conta) chat = await window.cardume.updateChat(chat.id, { conta });
+      } else {
+        const proj = project ?? (await pickFolder());
+        if (!proj) return;
+        localStorage.setItem(LAST_FOLDER, proj.id);
+        chat = await window.cardume.createChat(proj.id, alvo, modelo.modelo);
+        if (modelo.esforco || conta) chat = await window.cardume.updateChat(chat.id, { ...(modelo.esforco ? { esforco: modelo.esforco } : {}), ...(conta ? { conta } : {}) });
       }
-      const proj = project ?? (await pickFolder());
-      if (!proj) return;
-      localStorage.setItem(LAST_FOLDER, proj.id);
-      let chat = await window.cardume.createChat(proj.id, alvo, modelo.modelo);
-      if (modelo.esforco) chat = await window.cardume.updateChat(chat.id, { esforco: modelo.esforco });
-      await window.cardume.send(chat.id, texto);
-      onCreated(chat);
+      const paths = await attachments.save(chat.id);
+      await window.cardume.send(chat.id, withAttachments(texto || 'Veja os arquivos anexados.', paths));
     } catch (err) {
+      if (chat) await window.cardume.deleteChat(chat.id).catch(() => {});
       setError(errMsg(err));
+      return;
     } finally {
       setBusy(false);
     }
+    onCreated(chat);
   };
 
+  const accountPicker = motor && alvo.tipo !== 'workflow' && <AccountPicker motor={motor} value={conta} onChange={setConta} />;
   const modelPicker = motor && alvo.tipo !== 'workflow' && (
     <ModelPicker variant="pill" motor={motor} value={modelo}
       fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
       onChange={setModelo}
       onMotorChange={'motor' in alvo ? (m, v) => { changeTarget({ tipo: alvo.tipo, motor: m }); setModelo(v); } : undefined} />
+  );
+  const pickers = (
+    <>{accountPicker}{modelPicker}</>
   );
 
   return (
@@ -126,7 +141,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
       <ViewHeader>
         {fixedAgent && <>
           <HeaderTab title={alvoNome} icon={<Avatar name={fixedAgent.nome} size={18} />} />
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">{modelPicker}{headerActions}</div>
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">{pickers}{headerActions}</div>
         </>}
       </ViewHeader>
       {fixedAgent && <div className="min-h-0 flex-1 overflow-y-auto px-3">
@@ -138,19 +153,30 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
           {!fixedAgent && <h1 className="mb-6 text-center text-[26px] font-semibold leading-8 tracking-tight">O que vamos fazer?</h1>}
 
           {fixedAgent && error && <p role="alert" className="mb-2 px-2 text-sm text-danger-text">{error}</p>}
-          <div className={cn('flex rounded-[24px] border border-white/[0.043] bg-surface transition-colors focus-within:border-text-dim focus-within:bg-surface-raised',
-            fixedAgent ? 'items-end gap-2 px-2.5 py-2' : 'flex-col px-3 pb-2 pt-3')}>
+          <AttachmentDraftList files={attachments.files} disabled={busy} onRemove={attachments.remove} />
+          <div className={cn('relative flex rounded-[24px] border border-white/[0.043] bg-surface transition-colors focus-within:border-text-dim focus-within:bg-surface-raised',
+            fixedAgent ? 'items-end gap-2 px-2.5 py-2' : 'flex-col px-3 pb-2 pt-3')} {...attachments.dropHandlers}>
+            {attachments.dragging && (
+              <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center gap-2 rounded-[24px] border-2 border-dashed border-text-dim bg-canvas/85 text-sm text-text-secondary">
+                <Paperclip className="size-4" /> Solte para anexar
+              </div>
+            )}
+            {skillMenu.menu}
+            {fixedAgent && <AttachmentPicker disabled={busy} onAdd={(files) => { attachments.add(files); input.current?.focus(); }} />}
             <textarea
               ref={input}
               rows={fixedAgent ? 1 : 3}
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
+                skillMenu.onChange(e);
                 const t = e.target;
                 t.style.height = 'auto';
                 t.style.height = `${Math.min(t.scrollHeight, 280)}px`;
               }}
+              onPaste={attachments.onPaste}
               onKeyDown={(e) => {
+                if (skillMenu.onKeyDown(e)) return;
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void start();
@@ -172,9 +198,10 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
                   <ChevronDown className="size-3.5 shrink-0 text-text-muted" />
                 </button>
               </TargetMenu>}
+              {!fixedAgent && <AttachmentPicker disabled={busy} onAdd={(files) => { attachments.add(files); input.current?.focus(); }} />}
               <div className="ml-auto flex items-center gap-1">
-                {!fixedAgent && modelPicker}
-                <button title={fixedAgent ? 'Enviar (Enter)' : 'Começar (Enter)'} disabled={!draft.trim() || busy} onClick={() => void start()}
+                {!fixedAgent && pickers}
+                <button title={fixedAgent ? 'Enviar (Enter)' : 'Começar (Enter)'} disabled={(!draft.trim() && !attachments.files.length) || busy} onClick={() => void start()}
                   className={cn('flex shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35', fixedAgent ? 'size-7' : 'size-8')}>
                   {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" strokeWidth={2.4} />}
                 </button>

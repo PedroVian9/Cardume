@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FileText, FolderOpen, ImageIcon, GitBranch, Loader2, Paperclip, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
-import { splitMessages, type QueuedMessage, type Staged } from '../../../shared/api';
+import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FileText, FolderOpen, ImageIcon, GitBranch, Loader2, PanelRight, Paperclip, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
+import { splitMessages, type QueuedMessage } from '../../../shared/api';
 import { fileName, isImage, splitAttachments, withAttachments } from '../../../shared/attachments';
-import type { Chat, ChatTarget, Config, EngineName, FileChange, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, ToolUse, Workflow } from '../../../shared/api';
+import type { Chat, ChatTarget, Config, EngineName, FileChange, LiveState, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, ToolUse, Workflow } from '../../../shared/api';
 import { hideStreamingBlock } from '../../../core/question';
 import { PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
 import { cn, dayLabel, errMsg } from '@/lib/utils';
@@ -11,22 +11,13 @@ import { Avatar, colorOf, Tag } from './ui/avatar';
 import { agentTitle } from './ui/face';
 import { ChatLinks, Markdown, OpenLink } from './Markdown';
 import { ENGINE_LABEL } from './EngineDot';
-import { ModelPicker, TargetMenu, targetKey } from './Pickers';
+import { AccountPicker, ModelPicker, TargetMenu, targetKey } from './Pickers';
+import { useSkillMenu } from './SkillMenu';
 import { HeaderTab, TabShape, ViewHeader } from './ViewHeader';
+import { ProjectChatPanel } from './ProjectChatPanel';
+import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './ComposerAttachments';
 
-interface Live {
-  autor: string;
-  modelo?: string;
-  esforco?: string;
-  permissao?: PermissionLevel;
-  passo?: number;
-  totalPassos?: number;
-  workflow?: string;
-  texto: string;
-  ferramentas: ToolUse[];
-  /** O que o Cardume faz antes do CLI responder (escolher a conta, ler a pasta). */
-  status?: string;
-}
+type Live = LiveState;
 
 const GAP_MS = 45 * 60_000;
 
@@ -52,9 +43,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   // Mensagens enviadas com o agente trabalhando: esperam na fila e saem uma a uma, como no OpenBot.
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const [steerable, setSteerable] = useState(false);
-  // Arquivos anexados ao próximo envio (já copiados para a pasta de anexos da conversa).
-  const [attachments, setAttachments] = useState<Staged[]>([]);
-  const [dragging, setDragging] = useState(false);
+  const attachments = useDraftAttachments(setError, submitting);
+  const [panelOpen, setPanelOpen] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -62,7 +52,6 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   useEffect(() => setCurrent(chat), [chat]);
   // A fila mora no processo principal: trocar de conversa não perde nada.
   useEffect(() => {
-    setAttachments([]);
     setQueue([]);
     void window.cardume.queue(chat.id).then((q) => { setQueue(q.fila); setSteerable(q.agora); }).catch(() => {});
   }, [chat.id]);
@@ -88,6 +77,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
 
   useEffect(() => {
     let approvalChanged = false;
+    let liveChanged = false;
     let active = true;
     const off = window.cardume.onRunEvent((ev) => {
       if (ev.chatId !== chat.id) return;
@@ -95,7 +85,9 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
         setQueue(ev.fila);
         setSteerable(ev.agora);
       } else if (ev.tipo === 'inicio') {
-        setLive({ autor: ev.autor, modelo: ev.modelo, esforco: ev.esforco, permissao: ev.permissao, passo: ev.passo, totalPassos: ev.totalPassos, workflow: ev.workflow, texto: '', ferramentas: [] });
+        liveChanged = true;
+        const { tipo: _tipo, chatId: _chatId, ...turn } = ev;
+        setLive({ ...turn, texto: '', ferramentas: [], subagentes: [] });
       } else if (ev.tipo === 'status') {
         setLive((l) => (l ? { ...l, status: ev.texto || undefined } : l));
       } else if (ev.tipo === 'texto') {
@@ -107,21 +99,32 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
           ferramentas[ev.indice] = ev.ferramenta;
           return { ...l, ferramentas };
         });
+      } else if (ev.tipo === 'subagente') {
+        setLive((l) => {
+          if (!l) return l;
+          const subagentes = [...l.subagentes];
+          subagentes[ev.indice] = ev.atividade;
+          return { ...l, subagentes };
+        });
       } else if (ev.tipo === 'approval') {
         approvalChanged = true;
         setApproval(ev.pedido);
       } else if (ev.tipo === 'mensagem') {
         setMessages((m) => (m.some((x) => x.id === ev.mensagem.id) ? m : [...m, ev.mensagem]));
         // Avisos (troca de conta, passo pulado) chegam no meio do turno e não encerram o que está ao vivo.
-        if (ev.mensagem.papel === 'assistant' || ev.mensagem.papel === 'error') setLive(null);
+        if (ev.mensagem.papel === 'assistant' || ev.mensagem.papel === 'error') {
+          liveChanged = true;
+          setLive(null);
+        }
       } else if (ev.tipo === 'fim') {
         approvalChanged = true;
+        liveChanged = true;
         setApproval(null);
         setLive(null);
       }
     });
     // Reabrir a conversa no meio de um turno: o que já aconteceu vem do processo principal.
-    void window.cardume.liveState(chat.id).then((s) => { if (s) setLive((l) => l ?? s); }).catch(() => {});
+    void window.cardume.liveState(chat.id).then((s) => { if (s && active && !liveChanged) setLive((l) => l ?? s); }).catch(() => {});
     void window.cardume.pendingApproval(chat.id).then((p) => { if (active && !approvalChanged) setApproval(p); }).catch(() => {});
     return () => { active = false; off(); };
   }, [chat.id]);
@@ -129,7 +132,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages, live]);
+  }, [messages, live, panelOpen]);
 
   const standalone = !!chat.repoAgente;
   const alvo = current.alvo;
@@ -141,7 +144,9 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   const motorOf = (autor?: string): EngineName | undefined =>
     config?.agents.find((a) => a.nome === autor)?.motor ?? (autor === 'claude' || autor === 'codex' ? autor : undefined);
 
-  const update = async (patch: Partial<Pick<Chat, 'alvo' | 'modelo' | 'esforco'>>) => {
+  const skillMenu = useSkillMenu(config, draft, setDraft, input, agent?.skills);
+
+  const update = async (patch: Partial<Pick<Chat, 'alvo' | 'modelo' | 'esforco' | 'conta'>>) => {
     try {
       const changed = patch.alvo && targetKey(patch.alvo) !== targetKey(alvo);
       if (changed && pause && !confirm('Trocar quem responde e descartar a pergunta pendente?')) return;
@@ -158,39 +163,17 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
     if (targetKey(t) !== targetKey(alvo)) void update({ alvo: t, modelo: undefined, esforco: undefined });
   };
 
-  const attach = async (stage: () => Promise<Staged | Staged[]>) => {
-    setError(undefined);
-    try {
-      const novos = [await stage()].flat();
-      setAttachments((atuais) => [...atuais, ...novos.filter((n) => !atuais.some((a) => a.caminho === n.caminho))]);
-      input.current?.focus();
-    } catch (err) {
-      setError(errMsg(err));
-    }
-  };
-
-  /** Arquivos arrastados ou colados: os que têm caminho no disco são copiados; prints colados são gravados. */
-  const attachFiles = (files: File[]) => {
-    if (!files.length) return;
-    const comCaminho = files.map((f) => window.cardume.pathForFile(f)).filter(Boolean);
-    if (comCaminho.length) void attach(() => window.cardume.stageAttachments(chat.id, comCaminho));
-    for (const f of files.filter((f) => !window.cardume.pathForFile(f))) {
-      const nome = f.name && f.name !== 'image.png' ? f.name : `imagem-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.png`;
-      void attach(async () => window.cardume.stageAttachmentData(chat.id, nome, await f.arrayBuffer()));
-    }
-  };
-
   // `value` explícito (resposta de um botão da pergunta) não leva os anexos do rascunho.
   const send = async (value?: string) => {
     const texto = (value ?? draft).trim();
-    const anexos = value === undefined ? attachments : [];
-    if ((!texto && !anexos.length) || submitting || (missing && !pause)) return;
+    if ((!texto && (value !== undefined || !attachments.files.length)) || submitting || (missing && !pause)) return;
     setError(undefined);
     setSubmitting(true);
     stick.current = true;
     try {
-      await window.cardume.send(chat.id, withAttachments(texto || 'Veja os arquivos anexados.', anexos.map((a) => a.caminho)));
-      if (value === undefined) { setDraft(''); setAttachments([]); }
+      const paths = value === undefined ? await attachments.save(chat.id) : [];
+      await window.cardume.send(chat.id, withAttachments(texto || 'Veja os arquivos anexados.', paths));
+      if (value === undefined) { setDraft(''); attachments.clear(); }
       if (input.current) input.current.style.height = 'auto';
     } catch (err) {
       setError(errMsg(err));
@@ -268,16 +251,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
 
   return (
     <ChatLinks.Provider value={chat.id}>
-    <div className="relative flex h-full flex-col"
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-      onDrop={(e) => {
-        setDragging(false);
-        if (!e.dataTransfer.files.length) return;
-        e.preventDefault();
-        attachFiles([...e.dataTransfer.files]);
-      }}>
-      {dragging && (
+    <div className="relative flex h-full flex-col" {...attachments.dropHandlers}>
+      {attachments.dragging && (
         <div className="pointer-events-none absolute inset-1.5 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-text-dim bg-canvas/85 text-sm text-text-secondary">
           <Paperclip className="mr-2 size-4" /> Solte para anexar
         </div>
@@ -290,7 +265,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               className="no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-md pl-1.5 pr-2 text-xs leading-[18px] disabled:opacity-60">
               {avatarFor(alvo, 18)}
               <span className="truncate text-text">{alvoNome}</span>
-              <span className="truncate text-text-muted">· {tabSub}</span>
+              <span className="truncate text-text-muted max-[1050px]:hidden">· {tabSub}</span>
             </button>
           </TargetMenu>
         </TabShape>}
@@ -300,7 +275,10 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
             <Plus className="size-4" />
           </button>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex min-w-0 items-center gap-0.5">
+          {alvo.tipo !== 'workflow' && motor && (
+            <AccountPicker motor={motor} value={current.conta} disabled={running || !!pause} onChange={(conta) => void update({ conta: conta ?? '' })} />
+          )}
           {alvo.tipo !== 'workflow' && motor && (
             <ModelPicker
               variant="pill"
@@ -309,13 +287,13 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
               disabled={running || !!pause}
               onChange={(v) => void update({ modelo: v.modelo, esforco: v.esforco })}
-              onMotorChange={'motor' in alvo ? (m, v) => void update({ alvo: { tipo: alvo.tipo, motor: m }, modelo: v.modelo, esforco: v.esforco }) : undefined}
+              onMotorChange={'motor' in alvo ? (m, v) => void update({ alvo: { tipo: alvo.tipo, motor: m }, modelo: v.modelo, esforco: v.esforco, conta: '' }) : undefined}
             />
           )}
           {alvo.tipo === 'workflow' && workflow && (
-            <span className="flex items-center gap-1 px-2 text-xs text-text-secondary">
+            <span className="flex min-w-0 items-center gap-1 overflow-hidden px-2 text-xs text-text-secondary">
               {workflow.passos.map((p, i) => (
-                <Fragment key={i}>{i > 0 && <ChevronRight className="size-3 text-text-dim" />}<span className="flex items-center gap-1"><Avatar name={p.agente} size={18} />{agentTitle(p.agente)}</span></Fragment>
+                <Fragment key={i}>{i > 0 && <ChevronRight className="size-3 shrink-0 text-text-dim" />}<span className="flex shrink-0 items-center gap-1"><Avatar name={p.agente} size={18} />{agentTitle(p.agente)}</span></Fragment>
               ))}
             </span>
           )}
@@ -323,20 +301,27 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
             const nivel = alvo.tipo === 'planejar' ? 'leitura' : teto;
             return (
               <span title={`Permissão: ${PERMISSION_LABEL[nivel]}. ${PERMISSION_HINT[nivel]}`}
-                className={cn('no-drag flex h-7 items-center gap-1 rounded-md px-2 text-xs', nivel === 'total' ? 'text-warning' : 'text-text-muted')}>
+                className={cn('no-drag flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs', nivel === 'total' ? 'text-warning' : 'text-text-muted')}>
                 <ShieldCheck className="size-4 shrink-0" />{PERMISSION_LABEL[nivel]}
               </span>
             );
           })()}
-          {project && <button title={`Os agentes rodam em ${project.pasta}`} onClick={() => void window.cardume.openPath(project.pasta)}
-            className="no-drag flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
-            <FolderOpen className="size-4 shrink-0" />
-            <span className="truncate">{project.nome}</span>
+          {project && !panelOpen && <button type="button" title={`Abrir ${project.pasta}`} aria-label="Abrir pasta do projeto"
+            onClick={() => void window.cardume.openTarget(chat.id, '.').catch((err) => setError(errMsg(err)))}
+            className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text">
+            <FolderOpen className="size-4" />
+          </button>}
+          {project && <button type="button" title={panelOpen ? 'Ocultar painel da conversa' : 'Mostrar painel da conversa'}
+            aria-label="Painel da conversa" aria-expanded={panelOpen} aria-controls="project-chat-panel" onClick={() => setPanelOpen((open) => !open)}
+            className={cn('no-drag flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-surface-hover hover:text-text', panelOpen ? 'bg-surface text-text' : 'text-text-muted')}>
+            <PanelRight className="size-4" />
           </button>}
           {headerActions}
         </div>
       </ViewHeader>
 
+      <div className="flex min-h-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
         className="min-h-0 flex-1 overflow-y-auto px-3 pb-6"
@@ -359,7 +344,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
             return (
               <Fragment key={m.id}>
                 {showDate && <DateSep ts={m.criadoEm} />}
-                <MessageView m={m} motor={motorOf(m.autor)} showAuthor={showAuthor} chatColor={chatColor} projetoId={project?.id} />
+                <MessageView m={m} motor={m.motor ?? motorOf(m.autor)} showAuthor={showAuthor} chatColor={chatColor} projetoId={project?.id} />
                 {m.pergunta && <QuestionCard message={m} active={pause?.mensagemId === m.id && !running && !submitting} onAnswer={(option) => void send(option)} />}
                 {m.proposta && <ProposalCard proposta={m.proposta} active={alvo.tipo === 'planejar' && i === messages.length - 1 && !pause}
                   busy={running || submitting} onUse={(resumo) => void useProposal(m.id, resumo)} />}
@@ -395,39 +380,30 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               ))}
             </ul>
           )}
-          {!!attachments.length && (
-            <ul className="mb-2 flex flex-wrap gap-1.5 px-1">
-              {attachments.map((a) => <li key={a.caminho}><FileChip caminho={a.caminho} onRemove={() => setAttachments((l) => l.filter((x) => x.caminho !== a.caminho))} /></li>)}
-            </ul>
-          )}
-          <div className="flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-text-dim focus-within:bg-surface-raised">
+          <AttachmentDraftList files={attachments.files} disabled={submitting} onRemove={attachments.remove} />
+          <div className="relative flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-text-dim focus-within:bg-surface-raised">
+            {skillMenu.menu}
             {!standalone && <TargetMenu config={config} value={alvo} onChange={changeTarget} side="top">
               <button disabled={running} title="Quem responde"
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-text-muted hover:bg-white/[0.1] hover:text-text disabled:opacity-50">
                 <Plus className="size-4" />
               </button>
             </TargetMenu>}
-            <button title="Anexar arquivos" onClick={() => void attach(() => window.cardume.pickAttachments(chat.id))}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-white/[0.08] hover:text-text">
-              <Paperclip className="size-4" />
-            </button>
+            <AttachmentPicker disabled={submitting} onAdd={(files) => { attachments.add(files); input.current?.focus(); }} />
             <textarea
               ref={input}
               rows={1}
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
+                skillMenu.onChange(e);
                 const t = e.target;
                 t.style.height = 'auto';
                 t.style.height = `${Math.min(t.scrollHeight, 240)}px`;
               }}
-              onPaste={(e) => {
-                const files = [...e.clipboardData.files];
-                if (!files.length) return;
-                e.preventDefault();
-                attachFiles(files);
-              }}
+              onPaste={attachments.onPaste}
               onKeyDown={(e) => {
+                if (skillMenu.onKeyDown(e)) return;
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void send();
@@ -436,8 +412,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               placeholder={pause ? 'Responda à pergunta' : alvo.tipo === 'planejar' ? 'Descreva a tarefa' : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
               className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
             />
-            {running && (!!draft.trim() || !!attachments.length) && (
-              <button title="Colocar na fila (Enter)" onClick={() => void send()}
+            {running && (!!draft.trim() || !!attachments.files.length) && (
+              <button title="Colocar na fila (Enter)" disabled={submitting} onClick={() => void send()}
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-text hover:bg-white/[0.16]">
                 <ArrowUp className="size-4" strokeWidth={2.4} />
               </button>
@@ -448,13 +424,17 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                 <Square className="size-2.5 fill-current" />
               </button>
             ) : (
-              <button title="Enviar (Enter)" disabled={(!draft.trim() && !attachments.length) || submitting || (missing && !pause)} onClick={() => void send()}
+              <button title="Enviar (Enter)" disabled={(!draft.trim() && !attachments.files.length) || submitting || (missing && !pause)} onClick={() => void send()}
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35">
                 <ArrowUp className="size-4" strokeWidth={2.4} />
               </button>
             )}
           </div>
         </div>
+      </div>
+      </div>
+      {project && panelOpen && <ProjectChatPanel chatId={chat.id} project={project} messages={messages} live={live}
+        motor={motor} modelo={current.modelo || agent?.modelo} motorOf={motorOf} pausedMessageId={pause?.mensagemId} />}
       </div>
     </div>
     </ChatLinks.Provider>
@@ -467,17 +447,14 @@ function queued(texto: string): string {
   return anexos.length ? `${t} (${anexos.length} ${anexos.length === 1 ? 'anexo' : 'anexos'})` : t;
 }
 
-/** Ficha de um arquivo anexado: no rascunho tem o X; na bolha, clicar abre o arquivo. */
-function FileChip({ caminho, onRemove, onBubble }: { caminho: string; onRemove?: () => void; onBubble?: boolean }) {
+/** Ficha do arquivo salvo com a mensagem. */
+function FileChip({ caminho }: { caminho: string }) {
   const Icon = isImage(caminho) ? ImageIcon : FileText;
   const nome = fileName(caminho);
   return (
-    <span className={cn('flex max-w-[260px] items-center gap-1.5 rounded-lg py-1 pl-2 text-xs', onRemove ? 'bg-surface pr-1 text-text-secondary' : 'bg-black/10 pr-2')}>
+    <span className="flex max-w-[260px] items-center gap-1.5 rounded-lg bg-black/10 px-2 py-1 text-xs">
       <Icon className="size-3.5 shrink-0" />
-      {onBubble
-        ? <OpenLink alvo={caminho} className="truncate underline-offset-2 hover:underline" title={caminho}>{nome}</OpenLink>
-        : <span className="truncate" title={caminho}>{nome}</span>}
-      {onRemove && <button title="Tirar" onClick={onRemove} className="flex size-4 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-white/[0.1] hover:text-text"><X className="size-3" /></button>}
+      <OpenLink alvo={caminho} className="truncate underline-offset-2 hover:underline" title={caminho}>{nome}</OpenLink>
     </span>
   );
 }
@@ -566,7 +543,7 @@ function MessageView({ m, motor, showAuthor, chatColor, projetoId }: { m: Messag
           {texto}
           {!!anexos.length && (
             <ul className={cn('flex flex-wrap gap-1.5', texto && 'mt-2')}>
-              {anexos.map((a) => <li key={a}><FileChip caminho={a} onBubble /></li>)}
+              {anexos.map((a) => <li key={a}><FileChip caminho={a} /></li>)}
             </ul>
           )}
         </div>

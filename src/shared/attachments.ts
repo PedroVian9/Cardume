@@ -4,6 +4,7 @@
 // e abre os arquivos com as próprias ferramentas; o chat tira a lista do texto e mostra fichas.
 
 const HEAD = '[Arquivos anexados]';
+export const MAX_ATTACH_BYTES = 50 * 1024 * 1024;
 
 export function withAttachments(texto: string, caminhos: string[]): string {
   if (!caminhos.length) return texto;

@@ -6,7 +6,7 @@ const call = (canal: string) => (...args: unknown[]) => ipcRenderer.invoke(canal
 const METODOS = [
   'repo', 'defaultRepoDir', 'cloneRepo', 'useRepo', 'forgetRepo', 'config', 'repoStatus', 'loadUpdates', 'pushChanges',
   'saveAgent', 'saveWorkflow', 'deleteConfigFile', 'saveSkill', 'deleteSkill',
-  'projects', 'addProject', 'renameProject', 'deleteProject',
+  'projects', 'projectBranch', 'addProject', 'renameProject', 'deleteProject',
   'chats', 'agentChats', 'createChat', 'createAgentChat', 'updateChat', 'deleteChat', 'messages', 'searchMessages', 'fileDiff', 'send', 'rerun', 'cancel', 'running', 'liveState', 'queue', 'unqueue', 'steerNow',
   'pause', 'discardPause', 'confirmProposal',
   'pendingApproval', 'answerApproval', 'approvalCommands', 'setApprovalCommands',

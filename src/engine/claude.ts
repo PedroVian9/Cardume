@@ -7,7 +7,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MESSAGE_BREAK } from '../shared/api.ts';
 import { claudeApprovalSettings } from './approvals.ts';
-import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions } from './types.ts';
+import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type ParseState, type PermissionLevel, type RunOptions, type SubagentActivity } from './types.ts';
+
+type ClaudeState = ParseState & {
+  agentTools?: Map<string, string>;
+  agentRuns?: Map<string, string>;
+};
+
+function claudeSubagent(line: Record<string, unknown>, state: ClaudeState): EngineEvent[] {
+  const { subtype, task_id: id, run_id: run, tool_use_id: tool } = line;
+  if (typeof id !== 'string' || line.ambient === true) return [];
+  const nome = typeof tool === 'string' ? state.agentTools?.get(tool) : undefined;
+  if (subtype === 'task_started') {
+    if (line.task_type ? line.task_type !== 'local_agent' && line.task_type !== 'remote_agent' : !nome) return [];
+    (state.agentRuns ??= new Map()).set(id, typeof run === 'string' ? run : '');
+    const tarefa = typeof line.description === 'string' ? line.description.slice(0, 180) : undefined;
+    return [{ type: 'subagent', activity: { id, motor: 'claude', nome: nome ?? 'Subagente Claude', tarefa, status: 'running' } }];
+  }
+  if (subtype !== 'task_notification') return [];
+  const latest = state.agentRuns?.get(id);
+  if (typeof run === 'string' && latest && run < latest) return [];
+  const status = line.status === 'completed' ? 'completed' : line.status === 'failed' ? 'failed' : line.status === 'stopped' ? 'stopped' : undefined;
+  if (!status) return [];
+  // Uma sessão retomada pode entregar a notificação de uma tarefa iniciada num turno anterior.
+  // Sem nome, a interface só aplica o estado a um subagente já registrado, ignorando Bash e MCP.
+  const activity: SubagentActivity = { id, motor: 'claude', status, ...(nome && { nome }) };
+  return [{ type: 'subagent', activity }];
+}
 
 /** Grava o texto num arquivo temporário (nome pelo conteúdo: o mesmo texto reaproveita o arquivo). */
 function textFile(text: string, ext = 'md'): string {
@@ -80,6 +106,7 @@ export const claudeAdapter: EngineAdapter = {
       events.push({ type: 'session', sessionId: line.session_id });
       return events;
     }
+    if (type === 'system') return claudeSubagent(line, state);
 
     // Pedaços de texto em tempo real (--include-partial-messages).
     if (type === 'stream_event') {
@@ -110,6 +137,10 @@ export const claudeAdapter: EngineAdapter = {
       if (Array.isArray(content)) {
         for (const block of content) {
           if (block?.type === 'tool_use') {
+            if ((block.name === 'Agent' || block.name === 'Task') && typeof block.id === 'string') {
+              const tools = ((state as ClaudeState).agentTools ??= new Map());
+              tools.set(block.id, typeof block.input?.subagent_type === 'string' ? block.input.subagent_type : 'Subagente Claude');
+            }
             events.push({ type: 'tool', id: typeof block.id === 'string' ? block.id : undefined, name: String(block.name), input: block.input });
           }
         }

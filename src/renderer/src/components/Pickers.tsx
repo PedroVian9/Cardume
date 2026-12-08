@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Popover as P } from 'radix-ui';
-import { Check, ChevronDown, RefreshCw, Search, Workflow as WorkflowIcon } from 'lucide-react';
-import type { ChatTarget, Config, EngineName, ModelInfo } from '../../../shared/api';
+import { Check, ChevronDown, RefreshCw, Search, UserRound, Workflow as WorkflowIcon } from 'lucide-react';
+import type { AccountInfo, ChatTarget, Config, EngineName, ModelInfo } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { effortLabel, findModel, loadModels, modelLabel, useModels } from '@/lib/models';
 import { Avatar } from './ui/avatar';
@@ -26,7 +26,7 @@ export function TargetMenu({ config, value, onChange, children, align = 'start',
       <MenuContent align={align} side={side} className="w-[340px]">
         {!!config?.agents.length && <MenuLabel>Agentes</MenuLabel>}
         {config?.agents.map((a) => (
-          <MenuItem key={a.nome} large icon={<Avatar name={a.nome} size={28} />} hint={ENGINE_LABEL[a.motor]} checked={cur === `agente:${a.nome}`}
+          <MenuItem key={a.nome} large icon={<Avatar name={a.nome} size={24} />} hint={ENGINE_LABEL[a.motor]} checked={cur === `agente:${a.nome}`}
             onSelect={() => onChange({ tipo: 'agente', nome: a.nome })}>{a.titulo ?? a.nome}</MenuItem>
         ))}
         {!!config?.workflows.length && <><MenuSeparator /><MenuLabel>Workflows</MenuLabel></>}
@@ -301,5 +301,64 @@ function ModelRow({ name, versao, desc, checked, onClick }: { name: string; vers
       </span>
       {checked && <Check className="size-4 shrink-0 text-text" />}
     </button>
+  );
+}
+
+const emailCache = new Map<string, string>();
+
+/**
+ * Conta que roda este chat: automática (a padrão, com troca perto do limite) ou uma conta fixa do motor.
+ * Só aparece quando o motor tem duas contas ou mais. O e-mail vem do status do CLI.
+ */
+export function AccountPicker({ motor, value, onChange, disabled }: {
+  motor: EngineName;
+  value?: string;
+  onChange: (conta?: string) => void;
+  disabled?: boolean;
+}) {
+  const [contas, setContas] = useState<AccountInfo[]>([]);
+  const [emails, setEmails] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let on = true;
+    void window.cardume.accounts().then(async (all) => {
+      const list = all.filter((a) => a.motor === motor && !a.maquina);
+      if (!on) return;
+      setContas(list);
+      for (const a of list) {
+        const key = `${a.motor}/${a.nome}`;
+        let email = emailCache.get(key);
+        if (!email) {
+          email = (await window.cardume.accountStatus(a.motor, a.nome).catch(() => undefined))?.email;
+          if (email) emailCache.set(key, email);
+        }
+        if (email && on) setEmails((e) => ({ ...e, [a.nome]: email! }));
+      }
+    }).catch(() => {});
+    return () => { on = false; };
+  }, [motor]);
+
+  if (contas.length < 2) return null;
+  const nome = (n: string) => emails[n] ?? n;
+  return (
+    <MenuRoot>
+      <MenuTrigger asChild disabled={disabled}>
+        <button title={value ? `Conta fixa: ${nome(value)}` : 'Conta automática: a padrão, trocando perto do limite'}
+          className="no-drag flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-xs font-[470] text-text-secondary hover:bg-surface-hover disabled:opacity-50 data-[state=open]:bg-surface-hover">
+          <UserRound className="size-3.5 shrink-0" />
+          <span className="truncate">{value ? nome(value) : 'Conta automática'}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-text-muted" />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuLabel>Conta do {ENGINE_LABEL[motor]}</MenuLabel>
+        <MenuItem checked={!value} hint="padrão" onSelect={() => onChange(undefined)}>Automática</MenuItem>
+        <MenuSeparator />
+        {contas.map((a) => (
+          <MenuItem key={a.nome} checked={value === a.nome} hint={emails[a.nome] ? a.nome : undefined} onSelect={() => onChange(a.nome)}>
+            {nome(a.nome)}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </MenuRoot>
   );
 }

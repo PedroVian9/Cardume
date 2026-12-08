@@ -16,6 +16,12 @@ let cache: Partial<Record<EngineName, UsageInfo[]>> = {};
 const listeners = new Set<() => void>();
 let loading: Promise<void> | null = null;
 
+// Turnos em andamento: de qual conta cada chat está gastando agora.
+const active = new Map<string, { motor: EngineName; dir: string }>();
+const norm = (s: string) => s.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+const isActive = (info: UsageInfo) =>
+  [...active.values()].some((a) => a.motor === info.motor && (info.pasta ? norm(a.dir) === norm(info.pasta) : a.dir === ''));
+
 /** Lê os limites (o processo principal controla o ritmo e guarda a última leitura boa). */
 export function loadUsage(atualizar = false): Promise<void> {
   if (loading && !atualizar) return loading;
@@ -37,7 +43,10 @@ function useUsage() {
     const timer = setInterval(refresh, REFRESH_MS);
     document.addEventListener('visibilitychange', refresh);
     // Depois de cada resposta o uso muda: relê (o processo principal segura o ritmo).
-    const off = window.cardume.onRunEvent((ev) => { if (ev.tipo === 'fim') refresh(); });
+    const off = window.cardume.onRunEvent((ev) => {
+      if (ev.tipo === 'conta') { active.set(ev.chatId, { motor: ev.motor, dir: ev.dir }); l(); }
+      else if (ev.tipo === 'fim') { active.delete(ev.chatId); l(); refresh(); }
+    });
     return () => { listeners.delete(l); clearInterval(timer); document.removeEventListener('visibilitychange', refresh); off(); };
   }, []);
   return cache;
@@ -50,24 +59,29 @@ export function UsageRings({ onOpen }: { onOpen: () => void }) {
   const usage = useUsage();
   return (
     <T.Provider delayDuration={120} skipDelayDuration={300}>
-      {ENGINES.flatMap((m) => (usage[m] ?? []).map((info, i) => (
-        <UsageRing key={`${m}:${info.conta ?? i}`} info={info} multi={(usage[m]?.length ?? 0) > 1} onOpen={onOpen} />
+      {ENGINES.flatMap((m) => (Array.isArray(usage[m]) ? usage[m]! : []).map((info, i) => (
+        <UsageRing key={`${m}:${info.conta ?? i}`} info={info} ativo={isActive(info)} multi={(usage[m]?.length ?? 0) > 1} onOpen={onOpen} />
       )))}
     </T.Provider>
   );
 }
 
-function UsageRing({ info, multi, onOpen }: { info: UsageInfo; multi: boolean; onOpen: () => void }) {
+function UsageRing({ info, multi, ativo, onOpen }: { info: UsageInfo; multi: boolean; ativo: boolean; onOpen: () => void }) {
   const [outer, inner] = [info.janelas[0], info.janelas[1]];
-  const quem = `${ENGINE_LABEL[info.motor]}${multi && info.conta ? ` (${info.conta})` : ''}`;
-  const label = info.janelas.length
+  const quem = `${ENGINE_LABEL[info.motor]}${info.email ?? (multi ? info.conta : undefined) ? ` (${info.email ?? info.conta})` : ''}`;
+  const label = `${ativo ? 'Em uso agora. ' : ''}${info.janelas.length
     ? `Uso de ${quem}: ${info.janelas.map((w) => `${w.nome} ${Math.round(remaining(w)!)}% restante`).join(', ')}. Abrir contas`
-    : `Uso de ${quem}: ${info.erro ?? 'sem dados'}`;
+    : `Uso de ${quem}: ${info.erro ?? 'sem dados'}`}`;
   return (
     <T.Root>
       <T.Trigger asChild>
         <button aria-label={label} onClick={onOpen}
-          className="flex size-9 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-white/[0.04]">
+          className="relative flex size-9 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-white/[0.04]">
+          {ativo && (
+            <svg viewBox="0 0 34 34" className="pointer-events-none absolute inset-0 size-9 animate-spin [animation-duration:1.6s] motion-reduce:animate-none" aria-hidden>
+              <circle cx="17" cy="17" r="16.4" fill="none" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="22 82" />
+            </svg>
+          )}
           <svg viewBox="0 0 34 34" className="size-[34px]" aria-hidden>
             {/* Os arcos começam no topo e correm no sentido do relógio. */}
             <g transform="rotate(-90 17 17)">
@@ -83,7 +97,7 @@ function UsageRing({ info, multi, onOpen }: { info: UsageInfo; multi: boolean; o
       <T.Portal>
         <T.Content side="right" align="end" sideOffset={8} collisionPadding={8}
           className="pop z-50 w-[340px] rounded-md bg-[rgb(20_20_20/0.65)] p-2 shadow-[0_0_0_1px_rgb(255_255_255/0.11),0_8px_24px_rgb(0_0_0/0.35)] backdrop-blur-xl">
-          <UsageCard info={info} multi={multi} />
+          <UsageCard info={info} multi={multi} ativo={ativo} />
         </T.Content>
       </T.Portal>
     </T.Root>
@@ -101,7 +115,7 @@ function Ring({ r, left }: { r: number; left?: number }) {
   );
 }
 
-function UsageCard({ info, multi }: { info: UsageInfo; multi: boolean }) {
+function UsageCard({ info, multi, ativo }: { info: UsageInfo; multi: boolean; ativo: boolean }) {
   return (
     <>
       <header className="mb-2 flex h-[18px] items-center gap-2 pl-1">
@@ -116,8 +130,13 @@ function UsageCard({ info, multi }: { info: UsageInfo; multi: boolean }) {
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex h-4 items-center gap-1.5 text-xs">
             <strong className="font-semibold">{ENGINE_LABEL[info.motor]}</strong>
-            {multi && info.conta && <span className="text-text-muted">{info.conta}</span>}
+            {(info.email ?? (multi ? info.conta : undefined)) && <span className="truncate text-text-muted">{info.email ?? info.conta}</span>}
             {info.plano && <span className="text-text-muted">{info.plano}</span>}
+            {ativo && (
+              <span className="ml-auto flex items-center gap-1 text-accent">
+                <span className="size-1.5 animate-pulse rounded-full bg-accent" />em uso agora
+              </span>
+            )}
           </span>
           {info.janelas.length ? info.janelas.map((w) => <WindowRow key={w.nome} w={w} />) : (
             <span className="text-xs leading-4 text-text-muted">{info.erro ?? 'Sem dados de uso.'}</span>

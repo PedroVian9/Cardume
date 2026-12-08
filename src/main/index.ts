@@ -146,6 +146,16 @@ function modelsFor(motor: EngineName, dir: string | undefined, atualizar: boolea
 
 // Limites de uso: o ritmo das leituras e a última boa ficam no usage-gate.
 const usageGate = createUsageGate();
+const emailCache = new Map<string, string>();
+/** E-mail da conta pelo status do CLI; só guarda quando achou (conta logada depois também aparece). */
+async function emailOf(motor: EngineName, dir: string | undefined): Promise<string | undefined> {
+  const key = `${motor}:${dir ?? ''}`;
+  const hit = emailCache.get(key);
+  if (hit) return hit;
+  const email = await accountStatus(motor, dir).then((s) => s.email).catch(() => undefined);
+  if (email) emailCache.set(key, email);
+  return email;
+}
 function usageFor(motor: EngineName, dir: string | undefined, atualizar: boolean): Promise<UsageInfo> {
   return usageGate.get(`${motor}:${dir ?? ''}`, () => readUsage(motor, dir), atualizar);
 }
@@ -171,8 +181,10 @@ function usageQuick(motor: EngineName, dir: string | undefined): Promise<UsageIn
   ]);
 }
 
-async function turnAccount(motor: EngineName, preferir?: string): Promise<{ dir?: string; aviso?: string }> {
+async function turnAccount(motor: EngineName, preferir?: string, escolhida?: string): Promise<{ dir?: string; aviso?: string }> {
   const data = await loadAccounts();
+  // Conta escolhida no chat: vale sem troca automática (se ela sumiu, volta ao automático).
+  if (escolhida && data[motor]?.accounts[escolhida]) return { dir: resolveAccountDir(data, motor, escolhida) };
   const cfg = autoSwitch();
   if (!cfg.ativo) return { dir: resolveAccountDir(data, motor) };
   const c = await chooseAccount(data, motor, (dir) => usageQuick(motor, dir), { preferir, limite: cfg.limite });
@@ -304,6 +316,11 @@ const handlers: Record<string, Handler> = {
   deleteProject: (id: string) => {
     for (const c of store.listChats(id)) runner.cancel(c.id);
     store.deleteProject(id);
+  },
+  projectBranch: async (projetoId: string) => {
+    const project = store.getProject(projetoId);
+    if (!project) return undefined;
+    return git(project.pasta, ['branch', '--show-current'], 5000).then((branch) => branch.trim() || undefined).catch(() => undefined);
   },
   chats: (projetoId: string) => store.listChats(projetoId),
   agentChats: () => {
@@ -462,11 +479,12 @@ const handlers: Record<string, Handler> = {
     // Uma leitura por conta cadastrada; sem contas, o login padrão da máquina.
     const reads = (m: EngineName): Promise<UsageInfo[]> => {
       const nomes = Object.keys(data[m]?.accounts ?? {});
-      if (!nomes.length) return Promise.all([usageFor(m, undefined, !!atualizar)]);
+      if (!nomes.length) return Promise.all([usageFor(m, undefined, !!atualizar).then(async (u) => ({ ...u, email: await emailOf(m, undefined) }))]);
       return Promise.all(nomes.map(async (nome) => {
         let dir: string | undefined;
         try { dir = resolveAccountDir(data, m, nome); } catch { /* conta sem pasta: lê o padrão */ }
-        return { ...(await usageFor(m, dir, !!atualizar)), conta: nome };
+        const [u, email] = await Promise.all([usageFor(m, dir, !!atualizar), emailOf(m, dir)]);
+        return { ...u, conta: nome, email, pasta: dir };
       }));
     };
     const [claude, codex] = await Promise.all([reads('claude'), reads('codex')]);

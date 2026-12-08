@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runTurn, runToEnd, resolveAccountDir } from '../src/engine/index.ts';
 import type { EngineEvent, RunOptions } from '../src/engine/index.ts';
+import { claudeAdapter } from '../src/engine/claude.ts';
+import { codexAdapter } from '../src/engine/codex.ts';
+import { codexTurn } from '../src/engine/codex-turn.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const fakeBin = join(fixtures, 'fake-cli.mjs');
@@ -30,6 +33,47 @@ async function collect(opts: RunOptions): Promise<EngineEvent[]> {
 }
 
 beforeEach(() => { delete process.env.CLAUDE_CONFIG_DIR; delete process.env.CODEX_HOME; });
+
+test('claude correlaciona a descrição e o estado do subagente e ignora o início de Bash', () => {
+  const state = { text: '', finished: false };
+  const parse = (line: Record<string, unknown>) => claudeAdapter.parse(line, state);
+  parse({ type: 'assistant', message: { content: [
+    { type: 'tool_use', id: 'tool-1', name: 'Agent', input: { subagent_type: 'Explore' } },
+  ] } });
+  const started = { type: 'system', subtype: 'task_started', task_id: 'agent-1', task_type: 'local_agent', tool_use_id: 'tool-1', description: 'Revisar código', run_id: '2' };
+  assert.deepEqual(parse({ ...started, task_type: 'local_bash' }), []);
+  assert.deepEqual(parse(started), [{ type: 'subagent', activity: {
+    id: 'agent-1', motor: 'claude', nome: 'Explore', tarefa: 'Revisar código', status: 'running',
+  } }]);
+  const notification = { type: 'system', subtype: 'task_notification', task_id: 'agent-1', status: 'completed' };
+  assert.deepEqual(parse({ ...notification, run_id: '1' }), []);
+  assert.deepEqual(parse({ ...notification, run_id: '2' }), [{ type: 'subagent', activity: {
+    id: 'agent-1', motor: 'claude', status: 'completed',
+  } }]);
+});
+
+test('codex registra subagentes do exec e atualizações do app-server', async () => {
+  const state = { text: '', finished: false, sessionId: 'root' };
+  assert.deepEqual(codexAdapter.parse({ type: 'item.completed', item: {
+    type: 'collab_tool_call', tool: 'spawn_agent', receiver_thread_ids: ['child'], agents_states: { child: { status: 'running' } },
+  } }, state), [{ type: 'subagent', activity: { id: 'child', motor: 'codex', nome: 'Subagente Codex', status: 'running' } }]);
+
+  const driver = codexTurn({ engine: 'codex', cwd: workDir, prompt: 'Pedido', permission: 'total', accountDir: workDir });
+  const signal = new AbortController().signal;
+  const receive = (payload: Record<string, unknown>) => driver.receive(payload, state, () => {}, signal);
+  try {
+    await receive({ id: 1 });
+    await receive({ id: 2, result: { thread: { id: 'root' }, sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' } });
+    await receive({ id: 3 });
+    const item = { type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['child'], agentsStates: { child: { status: 'completed' } } };
+    assert.deepEqual(await receive({ method: 'item/completed', params: { threadId: 'other', item } }), []);
+    assert.deepEqual(await receive({ method: 'item/completed', params: { threadId: 'root', item } }), [
+      { type: 'subagent', activity: { id: 'child', motor: 'codex', status: 'completed' } },
+    ]);
+  } finally {
+    driver.release();
+  }
+});
 
 test('claude: streaming de texto, ferramenta e resultado final', async () => {
   useFake('claude-turn.jsonl');

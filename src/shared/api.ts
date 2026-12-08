@@ -16,7 +16,7 @@ export type { FileChange } from '../core/changes.ts';
 export type { LoadResult, RepoStatus } from '../core/git.ts';
 export type { LiveState, PendingApproval, QueuedMessage, RunEvent } from '../core/runner.ts';
 export type { Proposal } from '../core/planner.ts';
-export type { EngineName, PermissionLevel } from '../engine/types.ts';
+export type { EngineName, PermissionLevel, SubagentActivity } from '../engine/types.ts';
 export type { ModelInfo } from '../engine/models.ts';
 export type { UsageInfo, UsageWindow } from '../engine/usage.ts';
 
@@ -98,6 +98,7 @@ export interface CardumeApi {
 
   // Projetos e chats
   projects(): Promise<Project[]>;
+  projectBranch(projetoId: string): Promise<string | undefined>;
   addProject(pasta: string, nome?: string): Promise<Project>;
   renameProject(id: string, nome: string): Promise<void>;
   deleteProject(id: string): Promise<void>;
@@ -105,7 +106,7 @@ export interface CardumeApi {
   agentChats(): Promise<Chat[]>;
   createChat(projetoId: string, alvo: ChatTarget, modelo?: string): Promise<Chat>;
   createAgentChat(nome: string, modelo?: string, esforco?: string): Promise<Chat>;
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>, descartarPausa?: string): Promise<Chat>;
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'conta' | 'fixado'>>, descartarPausa?: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;
   messages(chatId: string): Promise<Message[]>;
   /** Diff de um arquivo do projeto em relação ao último commit. */
