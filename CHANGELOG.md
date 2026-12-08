@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0
+
+- Criação do repositório da equipe do zero na tela inicial, já com as pastas de agentes, skills e workflows.
+- Skill nova começa com um esqueleto: quando usar, procedimento, regras e resultado esperado.
+- Menu de cada agente na lista com Configurar e Apagar.
+
 ## 0.9.1
 
 - Código aberto sob a licença MIT, com README, guia de contribuição e política de segurança.
