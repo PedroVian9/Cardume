@@ -7,7 +7,7 @@ import { Avatar, colorOf, Tag } from './ui/avatar';
 import { Markdown } from './Markdown';
 import { ENGINE_LABEL } from './EngineDot';
 import { ModelPicker, TargetMenu } from './Pickers';
-import { ViewHeader } from './ViewHeader';
+import { TabShape, ViewHeader } from './ViewHeader';
 
 interface Live {
   autor: string;
@@ -121,21 +121,21 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
 
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader className="bg-frame">
-        {/* Aba da conversa: encaixa no painel de baixo, como uma aba de navegador. */}
-        <div className="relative mt-1.5 flex h-8 min-w-0 shrink items-center self-end rounded-t-md border border-b-0 border-border bg-canvas px-1">
+      <ViewHeader>
+        {/* Aba da conversa: encaixa no cartão de baixo, como uma aba de navegador. */}
+        <TabShape>
           <TargetMenu config={config} value={alvo} onChange={changeTarget}>
             <button disabled={running} title="Quem responde"
-              className="no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-md pl-1.5 pr-2 hover:bg-surface-hover disabled:opacity-60 data-[state=open]:bg-surface-hover">
+              className="no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-md pl-1.5 pr-2 text-xs leading-[18px] disabled:opacity-60">
               {avatarFor(alvo, 18)}
-              <span className="truncate text-xs text-text">{alvoNome}</span>
-              <span className="truncate text-xs text-text-muted">{tabSub}</span>
+              <span className="truncate text-text">{alvoNome}</span>
+              <span className="truncate text-text-muted">· {tabSub}</span>
             </button>
           </TargetMenu>
-        </div>
+        </TabShape>
         {onNewChat && (
           <button title="Nova conversa" onClick={onNewChat} disabled={running}
-            className="no-drag ml-0.5 flex size-7 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-50">
+            className="no-drag ml-[3px] flex size-7 shrink-0 items-center justify-center rounded-sm text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-50">
             <Plus className="size-4" />
           </button>
         )}
@@ -168,7 +168,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
 
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto bg-canvas px-3 pb-6"
+        className="min-h-0 flex-1 overflow-y-auto px-3 pb-6"
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -197,14 +197,14 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
         </div>
       </div>
 
-      <div className="shrink-0 bg-canvas px-1.5 pb-1.5">
+      <div className="shrink-0 px-1.5 pb-1.5">
         <div>
           {error && <Notice tone="danger">{error}</Notice>}
           {missing && <Notice tone="warning">“{alvoNome}” não existe mais no repositório da equipe. Escolha outro no botão +.</Notice>}
-          <div className="flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-white/[0.09]">
+          <div className="flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-text-dim focus-within:bg-surface-raised">
             <TargetMenu config={config} value={alvo} onChange={changeTarget} side="top">
               <button disabled={running} title="Quem responde"
-                className="flex size-7 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-50">
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-text-muted hover:bg-white/[0.1] hover:text-text disabled:opacity-50">
                 <Plus className="size-4" />
               </button>
             </TargetMenu>
@@ -225,16 +225,16 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
                 }
               }}
               placeholder={alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
-              className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-dim"
+              className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
             />
             {running ? (
               <button title="Parar" onClick={() => void window.orca.cancel(chat.id)}
-                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-light text-light-fg hover:bg-white">
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-canvas">
                 <Square className="size-2.5 fill-current" />
               </button>
             ) : (
               <button title="Enviar (Enter)" disabled={!draft.trim() || missing} onClick={() => void send()}
-                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-light text-light-fg transition-opacity hover:bg-white disabled:opacity-35">
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35">
                 <ArrowUp className="size-4" strokeWidth={2.4} />
               </button>
             )}

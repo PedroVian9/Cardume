@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Brain, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
+import { Brain, Dices, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Agent, Config, EngineName } from '../../../shared/api';
 import { cn, errMsg } from '@/lib/utils';
-import { AgentFace, colorOf, CORES, faceOf, ROSTO_NOME, ROSTOS } from './ui/face';
+import { AgentFace, colorOf, CORES, faceOf, humorOf, HUMORES, ROSTO_NOME, ROSTOS } from './ui/face';
 import { Field, Input, Textarea } from './ui/input';
 import { Group, Row, Section, Switch } from './ui/settings';
 import { ModelPicker } from './Pickers';
@@ -20,6 +20,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   const [esforco, setEsforco] = useState<string | undefined>(agent?.esforco);
   const [rosto, setRosto] = useState<string | undefined>(agent?.rosto);
   const [cor, setCor] = useState<string | undefined>(agent?.cor);
+  const [humor, setHumor] = useState<string | undefined>(agent?.humor);
   const [skills, setSkills] = useState<string[]>(agent?.skills ?? []);
   const [instrucoes, setInstrucoes] = useState(agent?.instrucoes ?? '');
   const [error, setError] = useState<string>();
@@ -27,7 +28,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   const [saved, setSaved] = useState(false);
 
   const dirty = !agent || nome !== agent.nome || motor !== agent.motor || (modelo ?? '') !== (agent.modelo ?? '') ||
-    (esforco ?? '') !== (agent.esforco ?? '') || (rosto ?? '') !== (agent.rosto ?? '') || (cor ?? '') !== (agent.cor ?? '') ||
+    (esforco ?? '') !== (agent.esforco ?? '') || (rosto ?? '') !== (agent.rosto ?? '') || (cor ?? '') !== (agent.cor ?? '') || (humor ?? '') !== (agent.humor ?? '') ||
     JSON.stringify(skills) !== JSON.stringify(agent.skills) || instrucoes !== agent.instrucoes;
   const usedBy = config?.workflows.filter((w) => w.passos.some((p) => p.agente === agent?.nome)).map((w) => w.nome) ?? [];
   const available = config?.skills ?? [];
@@ -37,7 +38,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.orca.saveAgent({ nome: nome.trim(), motor, modelo: modelo?.trim() || undefined, esforco, rosto, cor, skills, instrucoes }, agent?.arquivo);
+      const arquivo = await window.orca.saveAgent({ nome: nome.trim(), motor, modelo: modelo?.trim() || undefined, esforco, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       onSaved(arquivo);
@@ -62,7 +63,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
 
   return (
     <FormShell
-      icon={<AgentFace name={nome || 'novo'} rosto={rosto} cor={cor} size={22} />}
+      icon={<AgentFace name={nome || 'novo'} rosto={rosto} cor={cor} humor={humor} size={22} />}
       title={agent ? agent.nome : 'Novo agente'}
       sub={agent ? agent.arquivo : `agents/${nome.trim() || '<nome>'}.md`}
       error={error}
@@ -77,7 +78,8 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
         </button>
       )}
     >
-      <FacePicker nome={nome || 'novo'} rosto={rosto} cor={cor} onRosto={setRosto} onCor={setCor} />
+      <FacePicker nome={nome || 'novo'} rosto={rosto} cor={cor} humor={humor}
+        onChange={(v) => { setRosto(v.rosto); setCor(v.cor); setHumor(v.humor); }} />
 
       <Field label="Nome" hint="Minúsculas, números e hífen. Vira o nome do arquivo.">
         <Input value={nome} autoFocus={!agent} placeholder="backend" onChange={(e) => setNome(e.target.value.toLowerCase().replace(/\s+/g, '-'))} />
@@ -142,32 +144,55 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   );
 }
 
-/** Rosto do agente: grande e vivo no topo, com as formas e as cores para escolher. */
-function FacePicker({ nome, rosto, cor, onRosto, onCor }: {
-  nome: string; rosto?: string; cor?: string; onRosto: (r: string | undefined) => void; onCor: (c: string | undefined) => void;
-}) {
+type Look = { rosto?: string; cor?: string; humor?: string };
+const ABAS = [['forma', 'Forma'], ['cor', 'Cor'], ['humor', 'Humor']] as const;
+const pick = <T,>(l: readonly T[]): T => l[Math.floor(Math.random() * l.length)]!;
+
+/** Rosto do agente: grande e vivo no topo; abaixo, forma, cor e humor em abas. */
+function FacePicker({ nome, rosto, cor, humor, onChange }: Look & { nome: string; onChange: (v: Look) => void }) {
+  const [aba, setAba] = useState<(typeof ABAS)[number][0]>('forma');
   const atual = faceOf(nome, rosto);
   const corAtual = colorOf(nome, cor);
+  const humorAtual = humorOf(nome, humor);
+  const v = { rosto, cor, humor };
+  const opt = (on: boolean) => cn('flex size-12 items-center justify-center rounded-[12px] transition-colors', on ? 'bg-surface-hover ring-1 ring-text-dim' : 'hover:bg-surface');
   return (
     <div className="flex flex-col items-center gap-3 pb-1 pt-1">
-      <AgentFace name={nome} rosto={rosto} cor={cor} size={120} live follow />
-      <div className="flex flex-wrap justify-center gap-1">
-        {ROSTOS.map((r) => (
-          <button key={r} title={ROSTO_NOME[r]} onClick={() => onRosto(r)}
-            className={cn('flex size-12 items-center justify-center rounded-[12px] transition-colors', atual === r ? 'bg-surface-hover ring-1 ring-text-dim' : 'hover:bg-surface')}>
-            <AgentFace name={nome} rosto={r} cor={cor} size={36} />
+      <AgentFace name={nome} rosto={rosto} cor={cor} humor={humor} size={120} live follow />
+      <div className="flex items-center gap-1">
+        <div className="flex rounded-lg bg-surface p-0.5">
+          {ABAS.map(([id, label]) => (
+            <button key={id} onClick={() => setAba(id)}
+              className={cn('h-7 rounded-md px-3 text-sm font-medium transition-colors', aba === id ? 'bg-surface-hover text-text' : 'text-text-muted hover:text-text')}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <button title="Sortear forma, cor e humor"
+          onClick={() => onChange({ rosto: pick(ROSTOS), cor: pick(CORES).hex, humor: pick(HUMORES.slice(0, 10)).id })}
+          className="flex size-8 items-center justify-center rounded-md text-text-muted hover:bg-surface hover:text-text">
+          <Dices className="size-4" />
+        </button>
+        {(rosto || cor || humor) && (
+          <button onClick={() => onChange({})} className="h-8 rounded-md px-2 text-xs text-text-muted hover:bg-surface hover:text-text">Automático</button>
+        )}
+      </div>
+      <div className={cn('flex min-h-[100px] flex-wrap content-start justify-center gap-1', aba === 'cor' ? 'max-w-[480px]' : 'max-w-[440px]')}>
+        {aba === 'forma' && ROSTOS.map((r) => (
+          <button key={r} title={ROSTO_NOME[r]} onClick={() => onChange({ ...v, rosto: r })} className={opt(atual === r)}>
+            <AgentFace name={nome} rosto={r} cor={cor} humor={humor} size={34} />
           </button>
         ))}
-      </div>
-      <div className="flex items-center gap-1.5">
-        {CORES.map((c) => (
-          <button key={c} title={c} onClick={() => onCor(c)}
-            className={cn('size-5 rounded-full transition-transform hover:scale-110', corAtual === c && 'ring-2 ring-text ring-offset-2 ring-offset-canvas')}
-            style={{ background: c }} />
+        {aba === 'cor' && CORES.map((c) => (
+          <button key={c.hex} title={c.nome} onClick={() => onChange({ ...v, cor: c.hex })} className={opt(corAtual.toLowerCase() === c.hex)}>
+            <AgentFace name={nome} rosto={rosto} cor={c.hex} humor={humor} size={34} />
+          </button>
         ))}
-        {(rosto || cor) && (
-          <button onClick={() => { onRosto(undefined); onCor(undefined); }} className="ml-1 text-xs text-text-muted hover:text-text">Automático</button>
-        )}
+        {aba === 'humor' && HUMORES.map((h) => (
+          <button key={h.id} title={h.nome} onClick={() => onChange({ ...v, humor: h.id })} className={opt(humorAtual === h.id)}>
+            <AgentFace name={nome} rosto={rosto} cor={cor} humor={h.id} size={34} />
+          </button>
+        ))}
       </div>
     </div>
   );

@@ -3,7 +3,7 @@ import { AlertCircle, FolderOpen, Loader2 } from 'lucide-react';
 import type { ConfigRepo } from '../../../shared/api';
 import { errMsg } from '@/lib/utils';
 import { Field, Input } from './ui/input';
-import { OrcaMark } from './Sidebar';
+import logo from '../assets/orca-logo.png';
 
 /** Primeira vez: pede a URL do repositório da equipe e clona numa pasta local. */
 export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
@@ -47,7 +47,7 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
       <div className="drag h-[var(--titlebar)] shrink-0" />
       <div className="flex flex-1 items-center justify-center p-8 pb-20">
         <div className="fade-up flex w-full max-w-[420px] flex-col items-center">
-          <OrcaMark size={56} />
+          <img src={logo} alt="orca" className="h-12 w-auto select-none" draggable={false} />
           <h1 className="mt-5 text-center text-[24px] font-semibold leading-8 tracking-tight">Conecte o repositório da equipe</h1>
           <p className="mt-2 text-center text-sm text-text-muted">
             Agentes, skills e workflows ficam num repositório Git do time. O Orca clona aqui, e o botão Carregar traz as novidades.

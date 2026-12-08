@@ -7,6 +7,7 @@ import type { LoadResult, RepoStatus } from '../core/git.ts';
 import type { RunEvent } from '../core/runner.ts';
 import type { EngineName } from '../engine/types.ts';
 import type { ModelInfo } from '../engine/models.ts';
+import type { UsageInfo } from '../engine/usage.ts';
 
 export type { Agent, AgentInput, Config, Skill, Workflow, WorkflowStep, ConfigChanges } from '../core/config.ts';
 export type { AnswerField, AnswerValue, FieldType } from '../core/workflow.ts';
@@ -15,6 +16,7 @@ export type { LoadResult, RepoStatus } from '../core/git.ts';
 export type { RunEvent } from '../core/runner.ts';
 export type { EngineName } from '../engine/types.ts';
 export type { ModelInfo } from '../engine/models.ts';
+export type { UsageInfo, UsageWindow } from '../engine/usage.ts';
 
 export interface ConfigRepo {
   url?: string;
@@ -105,6 +107,8 @@ export interface OrcaApi {
   engines(): Promise<EnginesInfo>;
   /** Catálogo de modelos de cada motor (versão e esforços), da conta padrão. `atualizar` ignora o cache. */
   models(atualizar?: boolean): Promise<Record<EngineName, ModelInfo[]>>;
+  /** Limites de uso da conta padrão de cada motor (5 horas, semanal...). Guardado por 2 minutos; `atualizar` ignora. */
+  usage(atualizar?: boolean): Promise<Record<EngineName, UsageInfo>>;
 
   // Sistema
   pickFolder(titulo?: string): Promise<string | null>;

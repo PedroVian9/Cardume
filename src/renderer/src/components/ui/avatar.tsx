@@ -39,7 +39,7 @@ export function Avatar({ name, size = 40, kind = 'agent', state, live, follow, c
 
 export function Tag({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <span className={cn('inline-flex h-[18px] shrink-0 items-center rounded-xs border border-border bg-white/6 px-1 text-xs text-text-faint', className)}>
+    <span className={cn('inline-flex h-[18px] shrink-0 items-center rounded-xs bg-white/6 px-1 text-xs text-text-faint', className)}>
       {children}
     </span>
   );

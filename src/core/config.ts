@@ -16,9 +16,10 @@ export interface Agent {
   modelo?: string;
   /** Esforço (low, medium, high, xhigh, max...). Sem valor, o padrão do CLI. */
   esforco?: string;
-  /** Rosto do avatar (forma) e cor. Sem valor, sai do nome. */
+  /** Rosto do avatar: forma, cor e humor (expressão). Sem valor, sai do nome. */
   rosto?: string;
   cor?: string;
+  humor?: string;
   skills: string[];
   instrucoes: string;
   /** Caminho relativo ao repositório. */
@@ -104,6 +105,7 @@ export function parseAgent(text: string, arquivo: string): Agent {
     ...(str(data.esforco) ? { esforco: str(data.esforco) } : {}),
     ...(str(data.rosto) ? { rosto: str(data.rosto) } : {}),
     ...(str(data.cor) ? { cor: str(data.cor) } : {}),
+    ...(str(data.humor) ? { humor: str(data.humor) } : {}),
     skills: list(data.skills),
     instrucoes: body.trim(),
     arquivo,
@@ -116,6 +118,7 @@ export function serializeAgent(a: AgentInput): string {
   if (a.esforco?.trim()) lines.push(`esforco: ${yamlScalar(a.esforco.trim())}`);
   if (a.rosto?.trim()) lines.push(`rosto: ${yamlScalar(a.rosto.trim())}`);
   if (a.cor?.trim()) lines.push(`cor: ${yamlScalar(a.cor.trim())}`);
+  if (a.humor?.trim()) lines.push(`humor: ${yamlScalar(a.humor.trim())}`);
   lines.push(`skills: [${a.skills.map(yamlScalar).join(', ')}]`);
   lines.push('---', '');
   return lines.join('\n') + a.instrucoes.trim() + '\n';
@@ -259,6 +262,7 @@ export interface AgentInput {
   esforco?: string;
   rosto?: string;
   cor?: string;
+  humor?: string;
   skills: string[];
   instrucoes: string;
 }
@@ -320,7 +324,7 @@ function diffBy<T extends { nome: string }>(a: T[], b: T[], key: (x: T) => strin
 /** O que mudou entre duas leituras do repositório. */
 export function diffConfig(a: Config, b: Config): ConfigChanges {
   return {
-    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.skills, x.instrucoes])),
+    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.humor, x.skills, x.instrucoes])),
     skills: diffBy(a.skills, b.skills, (x) => JSON.stringify([x.descricao, x.conteudo])),
     workflows: diffBy(a.workflows, b.workflows, (x) => JSON.stringify([x.descricao, x.passos])),
   };

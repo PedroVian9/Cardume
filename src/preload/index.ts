@@ -9,7 +9,7 @@ const METODOS = [
   'projects', 'addProject', 'renameProject', 'deleteProject',
   'chats', 'createChat', 'updateChat', 'deleteChat', 'messages', 'send', 'cancel', 'running',
   'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
-  'cliVersions', 'updateCli', 'engines', 'models',
+  'cliVersions', 'updateCli', 'engines', 'models', 'usage',
   'pickFolder', 'openPath',
 ] as const;
 

@@ -10,11 +10,11 @@ import { Store } from '../core/db.ts';
 import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
 import {
-  accountStatus, addAccount, listModels, loadAccounts, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
+  accountStatus, addAccount, listModels, loadAccounts, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
 import type { LoginRun } from '../engine/login.ts';
 import { findOnPath, isWin, killTree, spawnable } from '../engine/platform.ts';
-import type { AccountInfo, CliVersionInfo, ConfigRepo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
+import type { AccountInfo, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
 
 // Um app aberto pelo Finder/menu não herda o PATH do terminal: acrescenta onde os CLIs costumam ficar.
 function widenPath(): void {
@@ -62,6 +62,17 @@ function modelsFor(motor: EngineName, dir: string | undefined, atualizar: boolea
       return list;
     });
   modelCache.set(key, p);
+  return p;
+}
+
+// Limites de uso: cada leitura abre o CLI, então guarda por 2 minutos (e não lê duas vezes ao mesmo tempo).
+const usageCache = new Map<string, { em: number; p: Promise<UsageInfo> }>();
+function usageFor(motor: EngineName, dir: string | undefined, atualizar: boolean): Promise<UsageInfo> {
+  const key = `${motor}:${dir ?? ''}`;
+  const hit = usageCache.get(key);
+  if (hit && (!atualizar || Date.now() - hit.em < 10_000) && Date.now() - hit.em < 120_000) return hit.p;
+  const p = readUsage(motor, dir);
+  usageCache.set(key, { em: Date.now(), p });
   return p;
 }
 
@@ -239,6 +250,7 @@ const handlers: Record<string, Handler> = {
       await run.done;
       // Conta nova logada: o catálogo de modelos pode ter mudado.
       for (const k of [...modelCache.keys()]) if (k.startsWith(`modelos:${motor}:`)) modelCache.delete(k);
+      usageCache.clear();
     } finally {
       if (logins.get(key) === run) logins.delete(key);
     }
@@ -269,6 +281,7 @@ const handlers: Record<string, Handler> = {
       : await capture(npmBin(), ['install', '-g', `${NPM_PACKAGE.codex}@latest`], 5 * 60_000);
     if (r.code !== 0) throw new Error(r.out.trim().split('\n').slice(-3).join('\n') || `Falhou (código ${r.code}).`);
     modelCache.clear();
+    usageCache.clear();
     return cliVersion(motor);
   },
   models: async (atualizar?: boolean) => {
@@ -276,6 +289,12 @@ const handlers: Record<string, Handler> = {
     const dir = (m: EngineName) => { try { return resolveAccountDir(data, m); } catch { return undefined; } };
     const [claude, codex] = await Promise.all([modelsFor('claude', dir('claude'), !!atualizar), modelsFor('codex', dir('codex'), !!atualizar)]);
     return { claude, codex };
+  },
+  usage: async (atualizar?: boolean) => {
+    const data = await loadAccounts();
+    const dir = (m: EngineName) => { try { return resolveAccountDir(data, m); } catch { return undefined; } };
+    const [claude, codex] = await Promise.all((['claude', 'codex'] as EngineName[]).map((m) => usageFor(m, dir(m), !!atualizar)));
+    return { claude: claude!, codex: codex! };
   },
   engines: () => ({ claude: !!findOnPath('claude'), codex: !!findOnPath('codex') }),
 
@@ -311,6 +330,8 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#0d0d0d',
     title: 'Orca',
+    // Ícone da janela e da barra de tarefas (no macOS quem manda é o pacote do app).
+    icon: join(import.meta.dirname, '../../resources', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     autoHideMenuBar: true,
     // Moldura própria: a barra de título vira parte da interface (área de arrastar no topo).
     titleBarStyle: 'hidden',

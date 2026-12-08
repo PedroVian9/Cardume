@@ -108,7 +108,7 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
             'flex min-w-0 items-center gap-1.5 text-xs font-[470] transition-colors disabled:opacity-50',
             variant === 'pill' ? 'rounded-md' : 'rounded-full',
             variant === 'pill'
-              ? 'h-7 pl-2 pr-[9px] text-text-secondary hover:bg-surface-hover data-[state=open]:bg-surface-hover'
+              ? 'h-7 pl-2 pr-[9px] leading-[18px] text-text-secondary hover:bg-surface-hover data-[state=open]:bg-surface-hover'
               : 'h-8 border border-border-strong bg-black/10 px-3 text-text hover:bg-surface-hover data-[state=open]:bg-surface-hover',
             className,
           )}

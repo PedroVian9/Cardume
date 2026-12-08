@@ -39,11 +39,12 @@ test('esforço vai para o CLI', () => {
   assert.ok(x.args.includes('model_reasoning_effort="xhigh"'));
 });
 
-test('agente guarda esforço, rosto e cor; passo guarda esforço', () => {
-  const a = parseAgent(serializeAgent({ nome: 'qa', motor: 'claude', modelo: 'opus', esforco: 'high', rosto: 'fantasma', cor: '#3b8cff', skills: [], instrucoes: 'x' }), 'agents/qa.md');
+test('agente guarda esforço, rosto, cor e humor; passo guarda esforço', () => {
+  const a = parseAgent(serializeAgent({ nome: 'qa', motor: 'claude', modelo: 'opus', esforco: 'high', rosto: 'fantasma', cor: '#3b8cff', humor: 'curieux', skills: [], instrucoes: 'x' }), 'agents/qa.md');
   assert.equal(a.esforco, 'high');
   assert.equal(a.rosto, 'fantasma');
   assert.equal(a.cor, '#3b8cff');
+  assert.equal(a.humor, 'curieux');
   const w = parseWorkflow(serializeWorkflow({ nome: 'w', passos: [{ agente: 'qa', esforco: 'low' }, { agente: 'qa', modelo: '' }] }), 'workflows/w.yaml');
   assert.deepEqual(w.passos, [{ agente: 'qa', esforco: 'low' }, { agente: 'qa' }]);
 });

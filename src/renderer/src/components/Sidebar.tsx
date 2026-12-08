@@ -6,8 +6,10 @@ import {
 import type { Chat, Config, ConfigRepo, Project, RepoStatus } from '../../../shared/api';
 import { cn, timeLabel } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
+import type { FaceState } from './ui/face';
 import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
+import { UsageRings } from './UsageRings';
 
 export type Tab = 'projetos' | 'agentes' | 'workflows';
 
@@ -29,6 +31,8 @@ interface Props {
   projects: Project[];
   chats: Record<string, Chat[]>;
   running: Set<string>;
+  unread: Set<string>;
+  failed: Set<string>;
   status: RepoStatus | null;
   checking: boolean;
   loading: boolean;
@@ -48,13 +52,20 @@ const isMac = navigator.userAgent.includes('Mac');
 
 const PANEL_TITLE: Record<Tab, string> = { projetos: 'Projetos', agentes: 'Agentes', workflows: 'Workflows' };
 
-/** Barra lateral em duas colunas, como no VS Code: trilho de ícones + lista da seção escolhida. */
-export function Sidebar(p: Props) {
+/**
+ * Moldura do app, no desenho do OpenBot: trilho de ícones sobre o fundo escuro e, ao lado, um
+ * cartão arredondado que junta a lista da seção e o conteúdo (que entra como children).
+ */
+export function Sidebar({ children, ...p }: Props & { children: ReactNode }) {
   return (
-    <div className="flex h-full shrink-0">
+    <>
       <Rail {...p} />
-      <ListPanel {...p} />
-    </div>
+      <div className="relative flex min-w-0 flex-1">
+        <div aria-hidden className="pointer-events-none absolute bottom-1 left-0 right-1 top-[37px] rounded-[14px] border border-border bg-canvas" />
+        <ListPanel {...p} />
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -70,14 +81,16 @@ function Rail(p: Props) {
     { id: 'workflows', icon: <WorkflowIcon />, count: p.config?.workflows.length },
   ];
   return (
-    <nav className={cn('flex w-[52px] flex-col items-center gap-1 bg-frame pb-2.5', isMac ? 'pt-[44px]' : 'pt-0')}>
-      {!isMac && <div className="drag flex h-[var(--titlebar)] w-full shrink-0 items-center justify-center"><OrcaMark size={22} /></div>}
+    <nav className={cn('flex w-[52px] shrink-0 flex-col items-center gap-1.5 pb-2', isMac ? 'pt-[42px]' : 'pt-0')}>
+      {!isMac && <div className="drag -mb-1.5 flex h-[42px] w-full shrink-0 items-center justify-center pb-1"><OrcaMark size={22} className="text-text" /></div>}
       {items.map((it) => (
         <RailButton key={it.id} title={PANEL_TITLE[it.id]} active={sel.tab === it.id} onClick={() => switchTab(it.id)}>
           {it.icon}
         </RailButton>
       ))}
-      <div className="mt-auto flex flex-col items-center gap-1">
+      <div className="mt-auto flex flex-col items-center gap-1.5">
+        <UsageRings onOpen={p.onAccounts} />
+        <div className="my-1 h-px w-5 bg-border-strong" />
         <RailButton title="Contas do Claude Code e do Codex" onClick={p.onAccounts}><KeyRound /></RailButton>
       </div>
     </nav>
@@ -91,11 +104,10 @@ function RailButton({ children, title, active, onClick }: { children: ReactNode;
       aria-label={title}
       onClick={onClick}
       className={cn(
-        'relative flex size-9 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[19px]',
-        active ? 'bg-surface text-text' : 'text-text-muted hover:bg-white/[0.04] hover:text-text',
+        'relative flex size-9 items-center justify-center rounded-xl transition-colors [&_svg]:size-[18px]',
+        active ? 'bg-surface-hover text-text' : 'text-text-muted hover:bg-white/[0.04] hover:text-text',
       )}
     >
-      {active && <span className="absolute -left-2 top-2 h-5 w-[3px] rounded-r-full bg-text" />}
       {children}
     </button>
   );
@@ -115,14 +127,16 @@ function ListPanel(p: Props) {
   };
 
   return (
-    <aside className="flex w-[272px] flex-col overflow-hidden rounded-tl-[12px] border-l border-t border-border-strong bg-sidebar">
-      {/* Cabeçalho: título da seção (também arrasta a janela) */}
-      <div className={cn('drag flex h-[var(--titlebar)] shrink-0 items-center gap-2 pr-2', isMac ? 'pl-[34px]' : 'pl-3.5')}>
-        <span className="text-md font-semibold tracking-tight">{PANEL_TITLE[sel.tab]}</span>
+    <aside className="relative z-[1] flex w-[280px] shrink-0 flex-col pb-[5px]">
+      {/* Divisória entre a lista e o conteúdo, só dentro do cartão */}
+      <span aria-hidden className="absolute bottom-[5px] right-0 top-[38px] w-px bg-border" />
+      {/* Faixa de cima, fora do cartão: título da seção (também arrasta a janela) */}
+      <div className={cn('drag flex h-[var(--titlebar)] shrink-0 items-center gap-2 pr-3 pt-0.5', isMac ? 'pl-[34px]' : 'pl-3')}>
+        <span className="text-[13px] font-semibold leading-[18px] text-text-secondary">{PANEL_TITLE[sel.tab]}</span>
       </div>
 
       {/* Busca + novo */}
-      <div className="flex items-center gap-1.5 px-2 pb-2">
+      <div className="flex h-[53px] shrink-0 items-center gap-1.5 px-2">
         <div className="flex h-8 flex-1 items-center gap-2 rounded-full bg-surface pl-3 pr-1.5 focus-within:ring-1 focus-within:ring-border-strong">
           <Search className="size-4 shrink-0 text-text-muted" />
           <input
@@ -130,7 +144,7 @@ function ListPanel(p: Props) {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
             placeholder="Buscar"
-            className="h-full min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-text-muted"
+            className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-text outline-none placeholder:text-text-muted"
           />
           {query && (
             <button onClick={() => setQuery('')} className="flex size-5 items-center justify-center rounded-full text-text-muted hover:text-text"><X className="size-3.5" /></button>
@@ -146,7 +160,7 @@ function ListPanel(p: Props) {
       </div>
 
       {/* Lista */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 pt-2">
         {sel.tab === 'projetos' && (
           <>
             {!p.projects.length && (
@@ -161,11 +175,10 @@ function ListPanel(p: Props) {
               const closed = collapsed.has(proj.id) && !q;
               const toggle = () => setCollapsed((s) => { const n = new Set(s); if (n.has(proj.id)) n.delete(proj.id); else n.add(proj.id); return n; });
               return (
-                <div key={proj.id} className="mb-0.5">
-                  <div className="group flex h-8 items-center rounded-md pr-1 hover:bg-white/[0.04]">
-                    <button onClick={toggle} title={proj.pasta} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left">
-                      {closed ? <Folder className="size-4 shrink-0 text-text-muted" /> : <FolderOpen className="size-4 shrink-0 text-text-muted" />}
-                      <span className="truncate text-sm font-medium text-text-secondary">{proj.nome}</span>
+                <section key={proj.id} className="mb-1">
+                  <div className="group flex h-8 items-center gap-0.5 rounded-md pr-[7px]">
+                    <button onClick={toggle} title={proj.pasta} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-[7px] text-left">
+                      <span className="truncate text-xs font-semibold text-text">{proj.nome}</span>
                     </button>
                     <MenuRoot>
                       <MenuTrigger asChild>
@@ -183,23 +196,32 @@ function ListPanel(p: Props) {
                       className="flex size-6 items-center justify-center rounded-md text-text-muted opacity-0 hover:bg-surface-hover hover:text-text group-hover:opacity-100">
                       <SquarePen className="size-[15px]" />
                     </button>
+                    <button onClick={toggle} title={closed ? 'Abrir pasta' : 'Fechar pasta'} className="ml-0.5 flex size-4 items-center justify-center text-text-muted hover:text-text">
+                      {closed ? <Folder className="size-4" /> : <FolderOpen className="size-4" />}
+                    </button>
                   </div>
                   {!closed && list.map((c) => (
-                    <ChatRow
+                    <ListRow
                       key={c.id}
-                      chat={c}
                       active={sel.chatId === c.id}
-                      busy={p.running.has(c.id)}
+                      // Agente e workflow mostram o estado no rosto; o modo direto, no selo.
+                      busy={c.alvo.tipo === 'direto' && p.running.has(c.id)}
                       onClick={() => onSelect({ tab: 'projetos', projectId: proj.id, chatId: c.id })}
-                      onDelete={() => p.onDeleteChat(c)}
+                      avatar={<TargetAvatar alvo={c.alvo} config={p.config}
+                        state={p.running.has(c.id) ? 'working' : p.failed.has(c.id) ? 'failed' : p.unread.has(c.id) ? 'notify' : 'idle'} />}
+                      title={c.titulo}
+                      tag={c.alvo.tipo === 'direto' ? ENGINE_LABEL[c.alvo.motor] : c.alvo.nome}
+                      time={timeLabel(c.atualizadoEm)}
+                      preview={c.previa?.replace(/\s+/g, ' ').trim() || 'Sem mensagens'}
+                      menu={<MenuItem icon={<Trash2 />} danger onSelect={() => p.onDeleteChat(c)}>Apagar conversa</MenuItem>}
                     />
                   ))}
                   {!closed && !list.length && !q && (
-                    <button onClick={() => p.onNewChat(proj.id)} className="flex h-8 w-full items-center gap-1.5 rounded-md pl-8 text-sm text-text-dim hover:bg-white/[0.04] hover:text-text">
-                      Nova conversa
+                    <button onClick={() => p.onNewChat(proj.id)} className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[13px] font-medium text-text-dim hover:bg-white/[0.03] hover:text-text">
+                      <SquarePen className="size-4" /> Nova conversa
                     </button>
                   )}
-                </div>
+                </section>
               );
             })}
           </>
@@ -248,34 +270,12 @@ function ListPanel(p: Props) {
   );
 }
 
-/** Conversa dentro da pasta: só o título, como no Claude Code. */
-function ChatRow({ chat, active, busy, onClick, onDelete }: { chat: Chat; active: boolean; busy: boolean; onClick: () => void; onDelete: () => void }) {
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onClick}
-      onKeyDown={(e) => e.key === 'Enter' && onClick()}
-      title={chat.titulo}
-      className={cn('group flex h-8 items-center gap-2 rounded-md pl-8 pr-1 text-sm transition-colors', active ? 'bg-surface text-text' : 'text-text-muted hover:bg-white/[0.04] hover:text-text')}
-    >
-      <span className="min-w-0 flex-1 truncate">{chat.titulo}</span>
-      {busy
-        ? <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-text" />
-        : <span className="shrink-0 pr-1 text-xs text-text-dim group-hover:hidden">{timeLabel(chat.atualizadoEm)}</span>}
-      <MenuRoot>
-        <MenuTrigger asChild>
-          <button onClick={(e) => e.stopPropagation()} title="Opções da conversa"
-            className="hidden size-6 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text group-hover:flex data-[state=open]:flex">
-            <MoreHorizontal className="size-4" />
-          </button>
-        </MenuTrigger>
-        <MenuContent align="end">
-          <MenuItem icon={<Trash2 />} danger onSelect={onDelete}>Apagar conversa</MenuItem>
-        </MenuContent>
-      </MenuRoot>
-    </div>
-  );
+/** Rosto de quem responde na conversa: o agente, os agentes do workflow ou o motor. */
+function TargetAvatar({ alvo, config, state }: { alvo: Chat['alvo']; config: Config | null; state: FaceState }) {
+  if (alvo.tipo === 'agente') return <Avatar name={alvo.nome} size={46} state={state} />;
+  if (alvo.tipo === 'direto') return <Avatar name={alvo.motor} size={46} kind="engine" />;
+  const wf = config?.workflows.find((w) => w.nome === alvo.nome);
+  return <StepsAvatar names={wf?.passos.map((x) => x.agente) ?? [alvo.nome]} state={state} />;
 }
 
 function ListRow({ active, onClick, avatar, busy, title, tag, time, preview, menu }: {
@@ -287,29 +287,31 @@ function ListRow({ active, onClick, avatar, busy, title, tag, time, preview, men
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => e.key === 'Enter' && onClick()}
-      className={cn('group relative flex h-[62px] items-center gap-2.5 rounded-md p-2 transition-colors', active ? 'bg-surface' : 'hover:bg-white/[0.03]')}
+      className={cn('group relative flex h-[62px] items-center gap-2 rounded-md p-2 transition-colors', active ? 'bg-surface' : 'hover:bg-white/[0.03]')}
     >
-      <span className="relative">
+      <span className="relative shrink-0">
         {avatar}
         {busy && (
-          <span className="absolute -bottom-0.5 -right-0.5 flex size-[18px] items-center justify-center rounded-full bg-sidebar">
+          <span className="absolute -bottom-0.5 -right-0.5 flex size-[18px] items-center justify-center rounded-full bg-canvas">
             <Loader2 className="size-3.5 animate-spin text-accent-text" />
           </span>
         )}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-[5px]">
-          <strong className="truncate text-md font-medium">{title}</strong>
-          {tag && <Tag className="max-w-[90px] truncate">{tag}</Tag>}
-          {time && <span className="ml-auto shrink-0 pl-1 text-xs font-medium text-text-faint">{time}</span>}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex h-5 min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-[5px]">
+            <strong className="truncate text-md font-medium leading-5">{title}</strong>
+            {tag && <Tag className="max-w-[96px] truncate">{tag}</Tag>}
+          </span>
+          {time && <span className={cn('ml-auto shrink-0 text-xs font-medium text-text-faint', menu && 'group-hover:invisible')}>{time}</span>}
         </span>
         <span className="truncate text-sm font-medium text-text-muted">{preview}</span>
       </span>
       {menu && (
         <MenuRoot>
           <MenuTrigger asChild>
-            <button onClick={(e) => e.stopPropagation()}
-              className="absolute right-2 top-2 flex size-6 items-center justify-center rounded-md text-text-muted opacity-0 hover:bg-surface-hover hover:text-text group-hover:opacity-100 data-[state=open]:opacity-100">
+            <button onClick={(e) => e.stopPropagation()} title="Opções"
+              className="absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-md text-text-muted opacity-0 hover:bg-surface-hover hover:text-text group-hover:opacity-100 data-[state=open]:opacity-100">
               <MoreHorizontal className="size-4" />
             </button>
           </MenuTrigger>
@@ -320,12 +322,19 @@ function ListRow({ active, onClick, avatar, busy, title, tag, time, preview, men
   );
 }
 
-function StepsAvatar({ names }: { names: string[] }) {
+function StepsAvatar({ names, state = 'idle' }: { names: string[]; state?: FaceState }) {
   const n = names.slice(0, 4);
-  if (n.length < 2) return <Avatar name={names[0] ?? 'workflow'} size={46} />;
+  if (n.length < 2) return <Avatar name={names[0] ?? 'workflow'} size={46} state={state} />;
+  // Como o grupo do OpenBot: até quatro rostos de 25 px, encavalados num quadrado de 46.
+  const pos = [[2, 2], [19, 2], [2, 19], [19, 19]];
   return (
-    <span className="grid size-[46px] shrink-0 grid-cols-2 gap-[3px]">
-      {n.map((x, i) => <Avatar key={i} name={x} size={21} className="text-[0px]" />)}
+    <span className="relative block size-[46px] shrink-0">
+      {n.map((x, i) => (
+        <span key={i} className="absolute" style={{ left: pos[i]![0], top: pos[i]![1], zIndex: n.length - i }}>
+          {/* O estado vai no primeiro rosto. */}
+          <Avatar name={x} size={25} state={i === 0 ? state : 'idle'} />
+        </span>
+      ))}
     </span>
   );
 }
@@ -407,13 +416,11 @@ function Empty({ children, tone }: { children: ReactNode; tone?: 'danger' }) {
   return <div className={cn('px-2 py-3 text-sm leading-[19px]', tone === 'danger' ? 'text-danger-text' : 'text-text-muted')}>{children}</div>;
 }
 
-export function OrcaMark({ size = 20 }: { size?: number }) {
+/** Marca do Orca: a barbatana (vetorizada da logo). Herda a cor do texto. */
+export function OrcaMark({ size = 20, className }: { size?: number; className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden>
-      <rect width="24" height="24" rx="7" fill="#f0f0f0" />
-      <path d="M4.6 14.6c2.3-4.8 7.8-6.8 12.9-4.5.9.4 1.5 1.3 1.5 2.2 0 2.7-3.2 4.9-7.2 4.9-3.1 0-5.8-1-7.2-2.6Z" fill="#141414" />
-      <ellipse cx="14.8" cy="12.3" rx="1.6" ry=".9" fill="#f0f0f0" />
-      <path d="M10 9.5 11.3 5.4 13 9.3" fill="#141414" />
+    <svg viewBox="0 3 24 18" width={size} height={size * 0.75} className={className} fill="currentColor" aria-hidden>
+      <path d="M8.43 6.08C8.66 6.06 9.01 6.01 9.52 6.05C10.04 6.09 10.95 6.20 11.52 6.32C12.09 6.43 12.50 6.58 12.93 6.73C13.36 6.88 13.61 6.95 14.09 7.22C14.57 7.50 15.23 7.89 15.83 8.36C16.43 8.84 17.05 9.69 17.69 10.09C18.34 10.49 19.09 10.50 19.69 10.75C20.29 11.01 20.85 11.32 21.30 11.62C21.75 11.92 22.04 12.18 22.39 12.55C22.73 12.92 23.14 13.47 23.39 13.83C23.63 14.20 23.78 14.55 23.85 14.73C23.91 14.92 24.34 15.11 23.77 14.94C23.19 14.76 21.38 14.00 20.40 13.68C19.42 13.36 18.79 13.19 17.89 13.01C16.99 12.83 15.87 12.68 14.99 12.61C14.11 12.54 13.50 12.53 12.61 12.60C11.72 12.67 10.68 12.78 9.65 13.01C8.62 13.25 7.45 13.62 6.43 14.03C5.42 14.43 4.59 14.82 3.54 15.44C2.49 16.05 0.47 17.69 0.15 17.73C-0.18 17.77 0.96 16.40 1.59 15.70C2.22 15.00 3.11 14.17 3.92 13.52C4.74 12.88 5.60 12.33 6.50 11.84C7.40 11.36 8.79 10.87 9.33 10.60C9.87 10.34 9.63 10.44 9.76 10.23C9.90 10.02 10.10 9.62 10.15 9.33C10.20 9.04 10.19 8.82 10.07 8.49C9.95 8.17 9.75 7.77 9.44 7.40C9.12 7.03 8.37 6.47 8.16 6.26C7.95 6.05 8.12 6.16 8.16 6.13C8.20 6.10 8.20 6.09 8.43 6.08Z" />
     </svg>
   );
 }

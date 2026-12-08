@@ -30,7 +30,16 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [chats, setChats] = useState<Record<string, Chat[]>>({});
   const [running, setRunning] = useState<Set<string>>(new Set());
+  // Rosto na lista: terminou sem você ver (avisando) ou a última resposta foi erro (falhou).
+  const [unread, setUnread] = useState<Set<string>>(new Set());
+  const [failed, setFailed] = useState<Set<string>>(new Set());
   const [sel, setSel] = useState<Selection>({ tab: 'projetos' });
+  const selChatRef = useRef(sel.chatId);
+  selChatRef.current = sel.chatId;
+  useEffect(() => {
+    const id = sel.chatId;
+    if (id) setUnread((s) => without(s, id));
+  }, [sel.chatId]);
 
   const reloadConfig = useCallback(async () => {
     try {
@@ -95,7 +104,13 @@ export function App() {
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
   useEffect(() => window.orca.onRunEvent((ev) => {
-    if (ev.tipo === 'inicio') setRunning((s) => new Set(s).add(ev.chatId));
+    if (ev.tipo === 'inicio') {
+      setRunning((s) => new Set(s).add(ev.chatId));
+      setFailed((s) => without(s, ev.chatId));
+      setUnread((s) => without(s, ev.chatId));
+    }
+    if (ev.tipo === 'mensagem' && ev.mensagem.papel === 'error') setFailed((s) => new Set(s).add(ev.chatId));
+    if (ev.tipo === 'fim' && ev.chatId !== selChatRef.current) setUnread((s) => new Set(s).add(ev.chatId));
     if (ev.tipo === 'fim') {
       setRunning((s) => {
         const n = new Set(s);
@@ -239,6 +254,8 @@ export function App() {
         projects={projects}
         chats={chats}
         running={running}
+        unread={unread}
+        failed={failed}
         status={status}
         checking={checking}
         loading={loading}
@@ -272,8 +289,9 @@ export function App() {
           setStatus(null);
           setRepo(null);
         }}
-      />
-      <main className="flex min-w-0 flex-1 flex-col border-l border-t border-border-strong bg-canvas">{content}</main>
+      >
+        <main className="relative z-[1] flex min-w-0 flex-1 flex-col pb-[5px] pr-[5px]">{content}</main>
+      </Sidebar>
 
       <AccountsDialog open={accountsOpen} onOpenChange={setAccountsOpen} />
       <LoadResultDialog result={loadResult} onClose={() => setLoadResult(null)} />
@@ -290,4 +308,11 @@ export function App() {
 function defaultTarget(config: Config | null) {
   const first = config?.agents[0];
   return first ? ({ tipo: 'agente', nome: first.nome } as const) : ({ tipo: 'direto', motor: 'claude' } as const);
+}
+
+function without(s: Set<string>, id: string): Set<string> {
+  if (!s.has(id)) return s;
+  const n = new Set(s);
+  n.delete(id);
+  return n;
 }
