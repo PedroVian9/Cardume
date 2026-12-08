@@ -89,6 +89,8 @@ export interface Message {
   pergunta?: Question;
   proposta?: Proposal;
   respostaPara?: string;
+  /** Agente chamado com `@nome` nesta mensagem do usuário (responde só ela). */
+  chamado?: string;
   /** Tipo do aviso (papel 'info'): passo pulado, refazer a partir de um passo, troca de conta. */
   evento?: 'pulado' | 'refazer' | 'conta' | 'encerrado';
   /** Arquivos que o agente mexeu neste turno (pasta do projeto no Git). */

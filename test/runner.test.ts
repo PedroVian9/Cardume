@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/core/db.ts';
 import { extractQuestion } from '../src/core/question.ts';
-import { Runner, buildInstructions } from '../src/core/runner.ts';
+import { Runner, buildInstructions, mentionedAgent } from '../src/core/runner.ts';
 import type { RunEvent } from '../src/core/runner.ts';
 import type { Config } from '../src/core/config.ts';
 import type { EngineEvent, RunOptions } from '../src/engine/types.ts';
@@ -486,5 +486,91 @@ test('conta escolhida no chat chega ao accountDir e fica salva', async () => {
   store.updateChat(chat.id, { conta: '' });
   await runner.send(chat.id, 'de novo');
   assert.deepEqual(seen, ['conta-2', undefined]);
+  store.close();
+});
+
+test('mentionedAgent acha o primeiro @nome que existe, sem pegar e-mail', () => {
+  assert.equal(mentionedAgent('@QA confere isso', config.agents)?.nome, 'qa');
+  assert.equal(mentionedAgent('pede pro @ninguem e depois @backend, valeu', config.agents)?.nome, 'backend');
+  assert.equal(mentionedAgent('manda para fulano@backend.com', config.agents), undefined);
+  assert.equal(mentionedAgent('sem menção', config.agents), undefined);
+});
+
+test('@agente responde só aquela mensagem, com a última resposta como contexto', async () => {
+  const seen: (string | undefined)[] = [];
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async (_m, _p, escolhida) => { seen.push(escolhida); return '/c'; }, emit: () => {},
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', sessionId: `s${calls.length}`, text: `resposta ${calls.length}` } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  store.updateChat(chat.id, { conta: 'conta-2', modelo: 'sonnet' });
+  await runner.send(chat.id, 'corrige a rota');
+  await runner.send(chat.id, '@qa testa a correção');
+  await runner.send(chat.id, 'e agora?');
+
+  assert.deepEqual(calls.map((c) => c.engine), ['claude', 'codex', 'claude']);
+  assert.equal(calls[1]!.model, 'gpt-5', 'o agente chamado usa o próprio modelo');
+  assert.match(calls[1]!.prompt, /## Pedido\n@qa testa a correção[\s\S]*## Última resposta na conversa \(backend\)\nresposta 1/);
+  assert.match(calls[1]!.instructions!, /Teste\./);
+  assert.deepEqual(seen, ['conta-2', undefined, 'conta-2'], 'a conta do chat só vale para o mesmo motor');
+  assert.equal(calls[2]!.sessionId, 's1', 'a conversa volta para a sessão do agente dela');
+  assert.deepEqual(store.getChat(chat.id)?.alvo, { tipo: 'agente', nome: 'backend' });
+  assert.deepEqual(store.listMessages(chat.id).filter((m) => m.papel === 'assistant').map((m) => m.autor), ['backend', 'qa', 'backend']);
+  store.close();
+});
+
+test('@agente numa conversa de workflow roda só o agente; menção ao próprio agente segue normal', async () => {
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', text: 'ok' } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const wf = store.createChat(proj.id, { tipo: 'workflow', nome: 'corrigir' });
+  await runner.send(wf.id, '@backend só olha o log');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.prompt, '@backend só olha o log');
+  const solo = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(solo.id, '@backend oi');
+  assert.equal(calls[1]!.prompt, '@backend oi');
+  store.close();
+});
+
+test('@agente no workflow não vira o último pedido: o rerun usa o pedido original', async () => {
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', text: `saída ${calls.length}` } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'corrigir' });
+  await runner.send(chat.id, 'corrige o login');
+  await runner.send(chat.id, '@qa olha o log');
+  assert.equal(store.listMessages(chat.id).findLast((m) => m.papel === 'user')?.chamado, 'qa');
+  await runner.rerun(chat.id, 2);
+  const refeito = calls.at(-1)!;
+  assert.match(refeito.prompt, /## Pedido original\ncorrige o login/);
+  assert.match(refeito.prompt, /## Saída do passo anterior \(agente backend\)\nsaída 1/);
+  store.close();
+});
+
+test('@agente no Planejar roda só em leitura', async () => {
+  const calls: RunOptions[] = [];
+  const store = new Store(':memory:');
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {}, permissionCeiling: () => 'total',
+    runTurn: async function* (opts) { calls.push(opts); yield { type: 'done', text: 'ok' } as EngineEvent; },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'planejar', motor: 'claude' });
+  await runner.send(chat.id, '@backend vê a estrutura');
+  assert.equal(calls[0]!.engine, 'claude');
+  assert.equal(calls[0]!.permission, 'leitura');
+  assert.equal(store.listMessages(chat.id).at(-1)?.autor, 'backend');
   store.close();
 });

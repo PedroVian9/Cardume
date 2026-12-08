@@ -16,6 +16,7 @@ const steps = [
 const questions = [
   ['Como atualizo os agentes e workflows da equipe?', 'Clique em Carregar. O Cardume atualiza o clone do repositório da equipe e recarrega agentes, skills e workflows.'],
   ['Como uso uma skill no chat?', 'Digite / no campo de mensagem e escolha uma skill da lista. O agente selecionado também recebe as skills vinculadas a ele.'],
+  ['Como chamo outro agente no meio da conversa?', 'Digite @ no campo de mensagem e escolha um agente. Ele responde só aquela mensagem, com a última resposta da conversa como contexto. A conversa continua com quem foi escolhido em Quem responde.'],
   ['Por que o agente parou no meio do workflow?', 'Confira se o chat mostra uma pergunta ou um pedido de aprovação. Responda no cartão para continuar. Você também pode conferir o resultado e a situação de cada passo no chat.'],
   ['Por que o agente não consegue editar ou executar um comando?', 'Abra Contas e confira o nível de permissão da máquina. Esse nível vale para os chats e workflows. Se aparecer um pedido de aprovação, confira o comando antes de decidir.'],
   ['Onde ficam minhas conversas e contas?', 'As conversas ficam no banco local do Cardume. As contas usam os logins oficiais do Claude Code e do Codex nesta máquina. O repositório da equipe guarda a configuração compartilhada de agentes, skills e workflows.'],

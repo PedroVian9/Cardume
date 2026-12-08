@@ -203,3 +203,11 @@ declare global {
 /** Separa mensagens que o motor mandou em sequência no mesmo turno (cada uma vira uma bolha no chat). */
 export const MESSAGE_BREAK = '\n\n\u2063\n\n';
 export const splitMessages = (texto: string): string[] => texto.split(MESSAGE_BREAK).filter((t) => t.trim());
+
+/**
+ * Mensagem que conta como pedido (do workflow): do usuário, sem ser resposta a uma pergunta
+ * nem chamada de um agente com `@`.
+ */
+export function isRequest(m: Pick<Message, 'papel' | 'respostaPara' | 'chamado'>): boolean {
+  return m.papel === 'user' && !m.respostaPara && !m.chamado;
+}

@@ -16,6 +16,7 @@ import { confirmProposal, extractProposal, plannerInstructions, type Proposal } 
 import { workflowProblems, type Agent, type Config, type Skill } from './config.ts';
 import { answersInstruction, describeCondition, evalCondition, extractAnswers, formatValue, RECEBE_PADRAO, type AnswerField, type Recebe, type Vars } from './workflow.ts';
 import type { Chat, Message, Pause, Store, TaskItem, ToolUse } from './db.ts';
+import { isRequest } from '../shared/api.ts';
 import type { FileChange, Snapshot } from './changes.ts';
 import { minPermission, type EngineEvent, type EngineName, type PermissionLevel, type RunOptions, type SubagentActivity } from '../engine/types.ts';
 
@@ -126,6 +127,25 @@ export function mentionedSkills(texto: string, skills: Skill[], jaTem: string[])
   const nomes = new Set<string>();
   for (const m of texto.matchAll(/(?:^|\s)\/([\w.:-]+)/g)) nomes.add(m[1]!.toLowerCase());
   return skills.filter((s) => nomes.has(s.nome.toLowerCase()) && !jaTem.includes(s.nome));
+}
+
+/** Agente chamado no texto com `@nome`: o primeiro mencionado que existe no catálogo. */
+export function mentionedAgent<A extends Pick<Agent, 'nome'>>(texto: string, agents: A[]): A | undefined {
+  for (const m of texto.matchAll(/(?:^|\s)@([\w-]+)/g)) {
+    const nome = m[1]!.toLowerCase();
+    const agent = agents.find((a) => a.nome.toLowerCase() === nome);
+    if (agent) return agent;
+  }
+  return undefined;
+}
+
+/**
+ * Prompt do agente chamado com `@nome`. A sessão dele na conversa é separada, então ele recebe
+ * a última resposta de outro autor como contexto.
+ */
+export function mentionPrompt(texto: string, ultima: { autor?: string; texto: string } | undefined): string {
+  if (!ultima?.texto.trim()) return texto;
+  return [['## Pedido', texto].join('\n'), [`## Última resposta na conversa (${ultima.autor ?? 'outro agente'})`, ultima.texto].join('\n')].join('\n\n');
 }
 
 export function extraSkillsInstructions(texto: string, skills: Skill[], jaTem: string[]): string {
@@ -408,7 +428,9 @@ export class Runner {
     this.running.set(chatId, ctrl);
     try {
       const pause = store.getPause(chatId);
-      emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'user', texto, respostaPara: pause?.mensagemId }) });
+      // Uma pergunta pendente vem antes do `@`: a mensagem é a resposta a ela.
+      const chamado = pause ? undefined : this.mentionTarget(chat, texto);
+      emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'user', texto, respostaPara: pause?.mensagemId, chamado: chamado?.nome }) });
       if (chat.titulo === 'Nova conversa') store.updateChat(chatId, { titulo: titleFrom(texto) });
 
       const alvo = chat.alvo;
@@ -418,6 +440,9 @@ export class Runner {
           { desde: passo, vars, anterior, resposta: { pause, texto } });
       } else if (pause) {
         await this.resumeTurn(chat, cwd, ctrl.signal, pause, texto);
+      } else if (chamado) {
+        // `@agente` no texto: o agente chamado responde esta mensagem; quem responde a conversa não muda.
+        await this.runMention(chat, cwd, texto, chamado, ctrl.signal);
       } else if (alvo.tipo === 'workflow') await this.runWorkflow(chat, cwd, alvo.nome, texto, ctrl.signal);
       else await this.runChatTurn(chat, cwd, texto, ctrl.signal);
     } finally {
@@ -447,7 +472,7 @@ export class Runner {
     if (chat.alvo.tipo !== 'workflow') throw new Error('Só dá para refazer passos de um workflow.');
     const cwd = this.chatDir(chat);
     const msgs = store.listMessages(chatId);
-    const ultimo = msgs.findLastIndex((m) => m.papel === 'user' && !m.respostaPara);
+    const ultimo = msgs.findLastIndex(isRequest);
     if (ultimo < 0) throw new Error('Nenhum pedido para refazer.');
     const original = msgs[ultimo]!.texto;
     const nome = chat.alvo.nome;
@@ -485,6 +510,36 @@ export class Runner {
       emit({ tipo: 'fim', chatId });
       this.drain(chatId, ctrl.signal.aborted);
     }
+  }
+
+  /**
+   * Agente chamado com `@nome` nesta mensagem. Fica de fora a conversa de um agente só (repositório)
+   * e a menção ao próprio agente da conversa: nesses casos a mensagem segue o caminho normal.
+   */
+  private mentionTarget(chat: Chat, texto: string): Agent | undefined {
+    if (chat.repoAgente) return undefined;
+    const agent = mentionedAgent(texto, this.deps.config().agents);
+    if (!agent || (chat.alvo.tipo === 'agente' && chat.alvo.nome === agent.nome)) return undefined;
+    return agent;
+  }
+
+  private async runMention(chat: Chat, cwd: string, texto: string, agent: Agent, signal: AbortSignal): Promise<void> {
+    const cfg = this.deps.config();
+    const alvo = chat.alvo;
+    // A conta escolhida no chat é de um motor; só vale se o agente chamado usa o mesmo.
+    const motorDoChat = 'motor' in alvo ? alvo.motor
+      : alvo.tipo === 'agente' ? cfg.agents.find((a) => a.nome === alvo.nome)?.motor : undefined;
+    const msgs = this.deps.store.listMessages(chat.id);
+    const ultima = msgs.slice(0, -1).findLast((m) => m.papel === 'assistant' && m.autor !== agent.nome);
+    await this.turn({
+      chatId: chat.id, cwd, prompt: mentionPrompt(texto, ultima), signal,
+      conta: motorDoChat === agent.motor ? chat.conta : undefined,
+      motor: agent.motor, modelo: agent.modelo, esforco: agent.esforco,
+      instructions: [buildInstructions(agent, cfg.skills), extraSkillsInstructions(texto, cfg.skills, agent.skills), QUESTION_INSTRUCTION, FILES_INSTRUCTION].filter(Boolean).join('\n\n'),
+      autor: agent.nome, chave: `agente:${agent.nome}`, pedido: texto,
+      // O Planejar só lê: o agente chamado nele também.
+      permissao: alvo.tipo === 'planejar' ? 'leitura' : this.permission(),
+    });
   }
 
   private async runChatTurn(chat: Chat, cwd: string, texto: string, signal: AbortSignal): Promise<void> {
