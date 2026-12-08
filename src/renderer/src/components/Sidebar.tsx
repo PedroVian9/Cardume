@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  ArrowDownToLine, CircleArrowUp, Bot, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
+  ArrowDownToLine, CircleArrowUp, Bot, CircleHelp, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
   Search, Sparkles, Upload, Workflow as WorkflowIcon, X,
 } from 'lucide-react';
 import type { AppUpdateInfo, Chat, Config, ConfigRepo, MessageHit, Project, RepoStatus } from '../../../shared/api';
@@ -52,6 +52,8 @@ interface Props {
   onLoad: () => void;
   onCheck: () => void;
   onPush: () => void;
+  helpOpen: boolean;
+  onHelp: () => void;
   onAccounts: () => void;
   onAddProject: () => void;
   onNewSession: (projetoId?: string) => void;
@@ -75,7 +77,7 @@ export function Sidebar({ children, ...p }: Props & { children: ReactNode }) {
       <Rail {...p} />
       <div className="relative flex min-w-0 flex-1">
         <div aria-hidden className="pointer-events-none absolute bottom-1 left-0 right-1 top-[37px] rounded-[14px] border border-border bg-canvas" />
-        <ListPanel {...p} />
+        <div className={p.helpOpen ? 'hidden' : 'contents'}><ListPanel {...p} /></div>
         {children}
       </div>
     </>
@@ -85,7 +87,10 @@ export function Sidebar({ children, ...p }: Props & { children: ReactNode }) {
 function Rail(p: Props) {
   const { sel, onSelect } = p;
   const switchTab = (tab: Tab) => {
-    if (tab === sel.tab) return;
+    if (tab === sel.tab) {
+      if (p.helpOpen) p.onHelp();
+      return;
+    }
     onSelect({ tab });
   };
   const items: { id: Tab; icon: ReactNode; count?: number }[] = [
@@ -98,13 +103,14 @@ function Rail(p: Props) {
     <nav className={cn('flex w-[52px] shrink-0 flex-col items-center gap-1.5 pb-2', isMac ? 'pt-[42px]' : 'pt-0')}>
       {!isMac && <div className="drag -mb-1.5 flex h-[42px] w-full shrink-0 items-center justify-center pb-1"><CardumeMark size={30} /></div>}
       {items.map((it) => (
-        <RailButton key={it.id} title={PANEL_TITLE[it.id]} active={sel.tab === it.id} onClick={() => switchTab(it.id)}>
+        <RailButton key={it.id} title={PANEL_TITLE[it.id]} active={!p.helpOpen && sel.tab === it.id} onClick={() => switchTab(it.id)}>
           {it.icon}
         </RailButton>
       ))}
       <div className="mt-auto flex flex-col items-center gap-1.5">
         <UsageRings onOpen={p.onAccounts} />
         <div className="my-1 h-px w-5 bg-border-strong" />
+        <RailButton title="Ajuda" active={p.helpOpen} onClick={p.onHelp}><CircleHelp /></RailButton>
         <RailButton title="Contas do Claude Code e do Codex" onClick={p.onAccounts}><KeyRound /></RailButton>
       </div>
     </nav>

@@ -8,6 +8,7 @@ import { WorkflowEditor } from './components/WorkflowEditor';
 import { RepoSetup } from './components/RepoSetup';
 import { NewSession } from './components/NewSession';
 import { AccountsDialog } from './components/AccountsDialog';
+import { HelpPage } from './components/HelpPage';
 import { CommandPalette } from './components/CommandPalette';
 import { FirstRun, FIRST_RUN_KEY } from './components/FirstRun';
 import { LoadResultDialog, PushDialog } from './components/RepoDialogs';
@@ -54,6 +55,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
+        setHelpOpen(false);
         const current = selRef.current;
         setSel(current.tab === 'agentes' && current.agentName && !current.agentFile
           ? { tab: 'agentes', agentName: current.agentName, novo: true }
@@ -70,11 +72,15 @@ export function App() {
   }, []);
 
   // Clique numa notificação do sistema: abre a conversa que terminou.
-  useEffect(() => window.cardume.onOpenChat((ev) => setSel(chatSelection(ev))), []);
+  useEffect(() => window.cardume.onOpenChat((ev) => {
+    setHelpOpen(false);
+    setSel(chatSelection(ev));
+  }), []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Primeiro uso: confere se claude e codex estão instalados e logados.
   const [firstRunOpen, setFirstRunOpen] = useState(() => !localStorage.getItem(FIRST_RUN_KEY));
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const reloadConfig = useCallback(async () => {
     try {
@@ -207,6 +213,7 @@ export function App() {
   const chat = (sel.projectId ? chats[sel.projectId] : agentChats)?.find((c) => c.id === sel.chatId);
 
   const select = (next: Selection) => {
+    setHelpOpen(false);
     if (next.tab === 'agentes' && next.agentName && !next.chatId && !next.agentFile && !next.novo) {
       if (sel.agentName === next.agentName) {
         if (sel.agentFile) setSel({ ...sel, agentFile: undefined });
@@ -364,6 +371,8 @@ export function App() {
         onLoad={onLoad}
         onCheck={() => void checkStatus(true)}
         onPush={() => setPushOpen(true)}
+        helpOpen={helpOpen}
+        onHelp={() => setHelpOpen((open) => !open)}
         onAccounts={() => setAccountsOpen(true)}
         onAddProject={addProject}
         onNewSession={(projetoId) => setSel({ tab: 'projetos', projectId: projetoId, novo: true })}
@@ -385,7 +394,10 @@ export function App() {
           setRepo(null);
         }}
       >
-        <main className="relative z-[1] flex min-w-0 flex-1 flex-col pb-[5px] pr-[5px]">{content}</main>
+        <main className="relative z-[1] flex min-w-0 flex-1 flex-col pb-[5px] pr-[5px]">
+          <div className={helpOpen ? 'hidden' : 'contents'}>{content}</div>
+          {helpOpen && <HelpPage onBack={() => setHelpOpen(false)} />}
+        </main>
       </Sidebar>
 
       <AccountsDialog open={accountsOpen} onOpenChange={setAccountsOpen} />

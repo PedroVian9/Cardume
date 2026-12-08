@@ -2,6 +2,7 @@
 
 App desktop para times trabalharem com agentes de IA versionados no Git.
 As decisões de produto e arquitetura estão no [CLAUDE.md](CLAUDE.md).
+As notas de versão ficam no [CHANGELOG.md](CHANGELOG.md) e na tela de Ajuda do app.
 
 > Este repositório tem só o código do Cardume. Agentes, skills e workflows ficam no repositório de cada equipe.
 
