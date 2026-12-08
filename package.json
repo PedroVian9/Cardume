@@ -1,6 +1,6 @@
 {
   "name": "cardume",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "App desktop para times trabalharem com agentes de IA versionados no Git.",
