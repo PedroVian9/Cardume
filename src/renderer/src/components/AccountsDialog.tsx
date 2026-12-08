@@ -122,6 +122,22 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             logins={logins}
             onCheck={check}
             onAdd={(nome, pasta) => act(() => window.cardume.addAccount(motor, nome, pasta))}
+            onQuickAdd={async () => {
+              // Um clique: nome automático, pasta nova e já abre o login no navegador.
+              const taken = new Set(accounts.filter((a) => a.motor === motor).map((a) => a.nome));
+              let n = 1;
+              while (taken.has(`conta-${n}`)) n++;
+              const nome = `conta-${n}`;
+              setError(undefined);
+              try {
+                await window.cardume.addAccount(motor, nome);
+                await reload();
+              } catch (err) {
+                setError(errMsg(err));
+                return;
+              }
+              void login({ motor, nome, pasta: '', padrao: false });
+            }}
             onLogin={login}
             onSubmitCode={(a, code) => void window.cardume.loginSubmit(a.motor, a.nome, code)}
             onCancelLogin={(a) => void window.cardume.loginCancel(a.motor, a.nome)}
@@ -252,7 +268,7 @@ function AutoSwitchSection() {
   );
 }
 
-function EngineSection({ motor, version, updating, onUpdate, accounts, status, logins, onCheck, onAdd, onLogin, onSubmitCode, onCancelLogin, onLogout, onDefault, onRemove }: {
+function EngineSection({ motor, version, updating, onUpdate, accounts, status, logins, onCheck, onAdd, onQuickAdd, onLogin, onSubmitCode, onCancelLogin, onLogout, onDefault, onRemove }: {
   motor: EngineName;
   version?: CliVersionInfo;
   updating: boolean;
@@ -262,6 +278,7 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
   logins: Record<string, LoginState>;
   onCheck: (a: AccountInfo) => void;
   onAdd: (nome: string, pasta?: string) => Promise<void>;
+  onQuickAdd: () => Promise<void>;
   onLogin: (a: AccountInfo, dispositivo?: boolean) => void;
   onSubmitCode: (a: AccountInfo, code: string) => void;
   onCancelLogin: (a: AccountInfo) => void;
@@ -283,8 +300,11 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
           {version?.versao && (
             <span className="font-mono text-[11px] text-text-dim" title={version.ultima ? `Última versão: ${version.ultima}` : undefined}>v{version.versao}</span>
           )}
-          <button onClick={() => setAdding(!adding)} className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+          <button onClick={() => void onQuickAdd()} title="Cria a conta e abre o login no navegador" className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
             <Plus className="size-3.5" /> Conta
+          </button>
+          <button onClick={() => setAdding(!adding)} title="Escolher nome e pasta (ex.: reaproveitar um login existente)" className="h-6 rounded-md px-1.5 text-xs text-text-dim hover:bg-surface-hover hover:text-text">
+            avançado
           </button>
         </div>
       }

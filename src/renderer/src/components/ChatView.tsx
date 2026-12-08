@@ -319,7 +319,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               ))}
             </span>
           )}
-          {teto && alvo.tipo !== 'workflow' && (() => {
+          {teto && (() => {
             const nivel = alvo.tipo === 'planejar' ? 'leitura' : teto;
             return (
               <span title={`Permissão: ${PERMISSION_LABEL[nivel]}. ${PERMISSION_HINT[nivel]}`}
