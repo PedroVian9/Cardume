@@ -21,13 +21,13 @@ test('cadastra duas contas do Claude e uma do Codex, cada uma na sua pasta', asy
   const { home, file } = sandbox();
   await addAccount('claude', 'conta-1', undefined, file);
   await addAccount('claude', 'conta-2', undefined, file);
-  await addAccount('codex', 'pessoal', '/existente/.codex', file);
+  await addAccount('codex', 'pessoal', join(home, 'existente', '.codex'), file);
 
   const data = await loadAccounts(file);
   assert.equal(data.claude!.default, 'conta-1');
   assert.equal(data.claude!.accounts['conta-2'], join(home, 'accounts', 'claude', 'conta-2'));
   assert.ok(existsSync(join(home, 'accounts', 'claude', 'conta-2')));
-  assert.equal(data.codex!.accounts.pessoal, '/existente/.codex');
+  assert.equal(data.codex!.accounts.pessoal, join(home, 'existente', '.codex'));
 
   await assert.rejects(addAccount('claude', 'conta-1', undefined, file), /já existe/);
   await assert.rejects(addAccount('claude', 'Conta Ruim', undefined, file), /inválido/);
