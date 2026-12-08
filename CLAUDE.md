@@ -4,6 +4,19 @@ App desktop local para um time de devs trabalhar com agentes de IA versionados n
 Cada dev roda o Cardume na própria máquina, usando as próprias contas do Claude Code e do Codex.
 Os agentes, as skills e os workflows ficam num repositório compartilhado: um `git pull` e todo mundo está com a mesma versão.
 
+## Padrão obrigatório para toda mudança
+
+Regras completas e checklist de pronto: [`docs/padroes.md`](docs/padroes.md). Toda mudança inclui, por padrão:
+
+1. **Teste** em `test/*.test.ts`, offline, com os CLIs falsos de `test/fixtures`. `npm run typecheck` e `npm test` passando.
+2. **CHANGELOG**: mudança que quem usa percebe ganha uma linha em `## Próxima versão`, escrita para o usuário
+   (ela aparece em Ajuda → Histórico de versões). Refatoração, teste e CI não entram.
+3. **Documentação no mesmo PR**: este arquivo, o README, a tela de Ajuda e o `NOTICE` acompanham o comportamento.
+4. **Dados antigos continuam valendo**: banco só muda de forma aditiva; formato antigo de agente e workflow continua sendo lido.
+5. **Português** na interface, nos comentários, na documentação e nos commits; nomes de código em inglês,
+   exceto os campos que espelham os arquivos da equipe.
+6. **Fora do escopo, pare e pergunte** (ver "Escopo" abaixo).
+
 ## Escopo
 
 Dentro:
