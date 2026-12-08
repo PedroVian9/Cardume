@@ -3,7 +3,7 @@ import {
   ArrowDownToLine, CircleArrowUp, Bot, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
   Search, Sparkles, Upload, Workflow as WorkflowIcon, X,
 } from 'lucide-react';
-import type { AppUpdateInfo, Chat, Config, ConfigRepo, Project, RepoStatus } from '../../../shared/api';
+import type { AppUpdateInfo, Chat, Config, ConfigRepo, MessageHit, Project, RepoStatus } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
 import { agentTitle, type FaceState } from './ui/face';
@@ -22,9 +22,16 @@ export interface Selection {
   novo?: boolean;
   /** Arquivo do agente selecionado, ou 'novo'. */
   agentFile?: string;
+  agentName?: string;
   workflowFile?: string;
   /** SKILL.md da skill selecionada, ou 'novo'. */
   skillFile?: string;
+}
+
+export function chatSelection({ chatId, projetoId, alvo }: Pick<MessageHit, 'chatId' | 'projetoId' | 'alvo'>): Selection {
+  return !projetoId && alvo.tipo === 'agente'
+    ? { tab: 'agentes', agentName: alvo.nome, chatId }
+    : { tab: 'projetos', projectId: projetoId, chatId };
 }
 
 interface Props {
@@ -79,7 +86,7 @@ function Rail(p: Props) {
   const { sel, onSelect } = p;
   const switchTab = (tab: Tab) => {
     if (tab === sel.tab) return;
-    onSelect(tab === 'projetos' ? { tab, projectId: sel.projectId, chatId: sel.chatId, novo: sel.novo } : { tab });
+    onSelect({ tab });
   };
   const items: { id: Tab; icon: ReactNode; count?: number }[] = [
     { id: 'projetos', icon: <Folders /> },
@@ -126,6 +133,12 @@ function ListPanel(p: Props) {
   const [groupBy, setGroupBy] = useGroupBy();
   const q = query.trim().toLowerCase();
   const match = (...xs: (string | undefined)[]) => !q || xs.some((x) => x?.toLowerCase().includes(q));
+  const sessionProps = {
+    projects: p.projects, chats: p.chats, config: p.config, query, groupBy,
+    activeChatId: sel.novo ? undefined : sel.chatId,
+    running: p.running, unread: p.unread, failed: p.failed,
+    onNewSession: p.onNewSession, onUpdate: p.onUpdateChat, onDelete: p.onDeleteChat, onRemoveProject: p.onRemoveProject,
+  };
 
   const onPlus = () => {
     if (sel.tab === 'projetos') p.onNewSession(sel.projectId);
@@ -171,22 +184,7 @@ function ListPanel(p: Props) {
       {/* Lista */}
       <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 pt-2">
         {sel.tab === 'projetos' && (
-          <SessionList
-            projects={p.projects}
-            chats={p.chats}
-            config={p.config}
-            query={query}
-            groupBy={groupBy}
-            activeChatId={sel.novo ? undefined : sel.chatId}
-            running={p.running}
-            unread={p.unread}
-            failed={p.failed}
-            onOpen={(c) => onSelect({ tab: 'projetos', projectId: c.projetoId, chatId: c.id })}
-            onNewSession={p.onNewSession}
-            onUpdate={p.onUpdateChat}
-            onDelete={p.onDeleteChat}
-            onRemoveProject={p.onRemoveProject}
-          />
+          <SessionList {...sessionProps} onOpen={(c) => onSelect(chatSelection({ ...c, chatId: c.id }))} />
         )}
 
         {sel.tab === 'agentes' && (
@@ -196,8 +194,8 @@ function ListPanel(p: Props) {
             {p.config?.agents.filter((a) => match(a.nome, a.titulo, a.instrucoes)).map((a) => (
               <ListRow
                 key={a.arquivo}
-                active={sel.agentFile === a.arquivo}
-                onClick={() => onSelect({ tab: 'agentes', agentFile: a.arquivo })}
+                active={sel.agentName === a.nome || sel.agentFile === a.arquivo}
+                onClick={() => onSelect({ tab: 'agentes', agentName: a.nome })}
                 avatar={<Avatar name={a.nome} size={46} />}
                 title={a.titulo ?? a.nome}
                 tag={ENGINE_LABEL[a.motor]}

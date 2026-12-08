@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brain, Dices, ShieldCheck, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
+import { ArrowLeft, Brain, Dices, ShieldCheck, FileText, Sparkles, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Agent, Config, EngineName, PermissionLevel } from '../../../shared/api';
 import { PERMISSIONS, PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
 import { cn, errMsg } from '@/lib/utils';
@@ -9,11 +9,12 @@ import { Group, Row, Section, Switch } from './ui/settings';
 import { ModelPicker } from './Pickers';
 import { FormShell } from './FormShell';
 
-export function AgentForm({ agent, config, onSaved, onDeleted }: {
+export function AgentForm({ agent, config, onSaved, onDeleted, onBack }: {
   agent?: Agent;
   config: Config | null;
-  onSaved: (arquivo: string) => void;
+  onSaved: (arquivo: string, nome: string) => void | Promise<void>;
   onDeleted: () => void;
+  onBack?: () => void;
 }) {
   const [nome, setNome] = useState(agent?.nome ?? '');
   const [titulo, setTitulo] = useState(agent?.titulo ?? '');
@@ -46,7 +47,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
       const arquivo = await window.cardume.saveAgent({ nome: nome.trim(), titulo: titulo.trim() || undefined, motor, modelo: modelo?.trim() || undefined, esforco, permissao, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
-      onSaved(arquivo);
+      await onSaved(arquivo, nome.trim());
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -77,11 +78,15 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
       saved={saved}
       canSave={!!nome.trim()}
       onSave={save}
-      extra={agent && (
-        <button onClick={remove} title="Apagar agente" className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-danger-text">
+      extra={<>
+        {onBack && <button type="button" onClick={onBack} disabled={saving} title="Voltar ao chat"
+          className="no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-text-secondary hover:bg-surface-hover hover:text-text disabled:opacity-50">
+          <ArrowLeft className="size-4" /> Voltar ao chat
+        </button>}
+        {agent && <button onClick={remove} title="Apagar agente" aria-label="Apagar agente" className="no-drag flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-danger-text">
           <Trash2 className="size-4" />
-        </button>
-      )}
+        </button>}
+      </>}
     >
       <FacePicker nome={nome || 'novo'} rosto={rosto} cor={cor} humor={humor}
         onChange={(v) => { setRosto(v.rosto); setCor(v.cor); setHumor(v.humor); }} />

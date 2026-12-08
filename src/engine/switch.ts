@@ -24,6 +24,8 @@ export interface AccountChoice {
 export function shortWindowPct(u: UsageInfo | undefined): number | undefined {
   if (!u || u.erro || !u.janelas.length) return undefined;
   const w = u.janelas.find((j) => j.minutos === 300) ?? u.janelas[0]!;
+  // Leitura guardada de uma janela que já renovou não diz mais nada.
+  if (w.renovaEm !== undefined && w.renovaEm <= Date.now()) return undefined;
   return w.usadoPct;
 }
 
@@ -62,8 +64,10 @@ export async function chooseAccount(
   const outras = nomes.filter((n) => n !== padrao);
   // A conta em que a conversa já está vem primeiro: evita trocar de sessão de novo.
   outras.sort((a, b) => Number(dirOf(b) === opts.preferir) - Number(dirOf(a) === opts.preferir));
-  for (const n of outras) {
-    const pct = shortWindowPct(await usage(dirOf(n)));
+  // As leituras de uso abrem o CLI e demoram: as outras contas são lidas ao mesmo tempo.
+  const leituras = await Promise.all(outras.map((n) => usage(dirOf(n))));
+  for (const [i, n] of outras.entries()) {
+    const pct = shortWindowPct(leituras[i]);
     if (pct === undefined || pct >= limite) continue;
     const jaEstava = dirOf(n) === opts.preferir;
     return {

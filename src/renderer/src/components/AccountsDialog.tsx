@@ -131,6 +131,7 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           />
         ))}
         <PermissionSection />
+        <ApprovalSection />
         <AutoSwitchSection />
       </div>
     </Dialog>
@@ -166,6 +167,47 @@ function PermissionSection() {
         ))}
       </Group>
       <p className="px-1 text-xs text-text-dim">É o máximo. Um agente pode pedir menos no arquivo dele (campo permissao); vale o menor.</p>
+    </Section>
+  );
+}
+
+function ApprovalSection() {
+  const [saved, setSaved] = useState<string>();
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    void window.cardume.approvalCommands().then((commands) => {
+      const text = commands.join('\n');
+      setSaved(text);
+      setDraft(text);
+    }).catch((err) => setError(errMsg(err)));
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      const commands = await window.cardume.setApprovalCommands(draft.split('\n').map((line) => line.trim()).filter(Boolean));
+      const text = commands.join('\n');
+      setSaved(text);
+      setDraft(text);
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Section title="Aprovação de comandos">
+      <p className="px-1 text-xs text-text-muted">No nível Comandos, cada execução com um desses prefixos pede sua aprovação. A lista vale nesta máquina.</p>
+      <textarea aria-label="Prefixos de comando que pedem aprovação" rows={3} value={draft}
+        placeholder="Um prefixo por linha" disabled={saved === undefined || saving} onChange={(e) => setDraft(e.target.value)}
+        className="w-full rounded-md border border-border-strong bg-canvas px-3 py-2 font-mono text-sm text-text" />
+      {error && <p role="alert" className="px-1 text-xs text-danger-text">{error}</p>}
+      <button onClick={() => void save()} disabled={saving || saved === undefined || draft === saved}
+        className="ml-auto block rounded-md border border-border-strong px-3 py-1.5 text-sm hover:bg-surface-hover disabled:opacity-50">Salvar prefixos</button>
     </Section>
   );
 }

@@ -5,18 +5,20 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MESSAGE_BREAK } from '../shared/api.ts';
+import { claudeApprovalSettings } from './approvals.ts';
 import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions } from './types.ts';
 
 /** Grava o texto num arquivo temporário (nome pelo conteúdo: o mesmo texto reaproveita o arquivo). */
-function textFile(text: string): string {
+function textFile(text: string, ext = 'md'): string {
   const dir = join(tmpdir(), 'cardume-prompts');
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${createHash('sha1').update(text).digest('hex').slice(0, 16)}.md`);
+  const file = join(dir, `${createHash('sha1').update(text).digest('hex').slice(0, 16)}.${ext}`);
   writeFileSync(file, text, 'utf8');
   return file;
 }
 
-/** No modo -p não há pergunta: o que o nível não libera é negado na hora. */
+/** Permissões básicas do turno. Os prefixos de aprovação são aplicados à parte. */
 export function claudePermissionArgs(level: PermissionLevel): string[] {
   switch (level) {
     case 'leitura': return ['--permission-mode', 'plan'];
@@ -33,14 +35,26 @@ export const claudeAdapter: EngineAdapter = {
 
   buildCommand(opts: RunOptions) {
     // Prompt longo vai pela entrada padrão (`claude -p` lê o stdin quando não recebe o texto).
+    const guarded = !!opts.approvalCommands?.length && opts.permission !== 'total';
+    const interactive = guarded && opts.permission === 'comandos';
     const longPrompt = opts.prompt.length > MAX_ARG_CHARS;
+    // Com mensagens no meio do turno, o prompt vai como JSON na entrada padrão, que fica aberta.
+    const streamIn = interactive || !!opts.steer;
     const args = [
-      '-p', ...(longPrompt ? [] : [opts.prompt]),
+      '-p', ...(longPrompt || streamIn ? [] : [opts.prompt]),
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
       ...claudePermissionArgs(opts.permission ?? 'editar'),
     ];
+    if (guarded) {
+      const settings = claudeApprovalSettings(opts.approvalCommands!, interactive);
+      args.push('--settings', settings.length > MAX_ARG_CHARS ? textFile(settings, 'json') : settings);
+    }
+    if (streamIn) args.push('--input-format', 'stream-json');
+    if (interactive) args.push('--permission-prompts', 'host');
+    // O CLI repete cada mensagem quando a lê: assim se sabe se a do meio do turno já entrou.
+    if (opts.steer) args.push('--replay-user-messages');
     if (opts.sessionId) args.push('--resume', opts.sessionId);
     if (opts.model) args.push('--model', opts.model);
     if (opts.effort) args.push('--effort', opts.effort);
@@ -53,7 +67,7 @@ export const claudeAdapter: EngineAdapter = {
     const env: Record<string, string> = {};
     if (opts.accountDir) env.CLAUDE_CONFIG_DIR = opts.accountDir;
 
-    return { bin: opts.bin ?? 'claude', args, env, ...(longPrompt ? { stdin: opts.prompt } : {}) };
+    return { bin: opts.bin ?? 'claude', args, env, ...(longPrompt && !streamIn ? { stdin: opts.prompt } : {}) };
   },
 
   parse(line, state) {
@@ -69,9 +83,18 @@ export const claudeAdapter: EngineAdapter = {
     // Pedaços de texto em tempo real (--include-partial-messages).
     if (type === 'stream_event') {
       const ev = line.event as Record<string, any> | undefined;
+      // A ação aparece assim que começa; o detalhe (arquivo, comando) vem na mensagem completa.
+      if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+        events.push({ type: 'tool', id: String(ev.content_block.id ?? ''), name: String(ev.content_block.name) });
+        return events;
+      }
+      // Um novo bloco de texto depois de ações ou de outro texto é outra mensagem: vira outra bolha.
+      const st = state as { text: string; novaMensagem?: boolean };
+      if (ev?.type === 'content_block_start' && ev.content_block?.type === 'text' && state.text) st.novaMensagem = true;
       if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
-        const text = String(ev.delta.text ?? '');
+        let text = String(ev.delta.text ?? '');
         if (text) {
+          if (st.novaMensagem) { text = MESSAGE_BREAK + text; st.novaMensagem = false; }
           state.text += text;
           events.push({ type: 'text', text });
         }
@@ -86,7 +109,7 @@ export const claudeAdapter: EngineAdapter = {
       if (Array.isArray(content)) {
         for (const block of content) {
           if (block?.type === 'tool_use') {
-            events.push({ type: 'tool', name: String(block.name), input: block.input });
+            events.push({ type: 'tool', id: typeof block.id === 'string' ? block.id : undefined, name: String(block.name), input: block.input });
           }
         }
       }
@@ -101,7 +124,8 @@ export const claudeAdapter: EngineAdapter = {
         return events;
       }
       const usage = line.usage as Record<string, number> | undefined;
-      const finalText = typeof line.result === 'string' ? line.result : state.text;
+      // `result` só traz a última mensagem; com várias no turno, vale o texto inteiro.
+      const finalText = typeof line.result === 'string' && !state.text.includes(MESSAGE_BREAK) ? line.result : state.text;
       events.push({
         type: 'done',
         sessionId: state.sessionId,

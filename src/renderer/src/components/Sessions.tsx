@@ -38,24 +38,32 @@ export function GroupMenu({ value, onChange }: { value: GroupBy; onChange: (g: G
   );
 }
 
-export interface SessionListProps {
-  projects: Project[];
-  chats: Record<string, Chat[]>;
+interface SessionRowsProps {
   config: Config | null;
   query: string;
-  groupBy: GroupBy;
   activeChatId?: string;
   running: Set<string>;
   unread: Set<string>;
   failed: Set<string>;
   onOpen: (c: Chat) => void;
-  onNewSession: (projetoId?: string) => void;
   onUpdate: (c: Chat, patch: { titulo?: string; fixado?: boolean }) => void;
   onDelete: (c: Chat) => void;
+}
+
+export interface AgentSessionListProps extends SessionRowsProps {
+  agentChats: Chat[];
+}
+
+interface ProjectSessionListProps extends SessionRowsProps {
+  agentChats?: never;
+  projects: Project[];
+  chats: Record<string, Chat[]>;
+  groupBy: GroupBy;
+  onNewSession: (projetoId?: string) => void;
   onRemoveProject: (p: Project) => void;
 }
 
-export function SessionList(p: SessionListProps) {
+export function SessionList(p: AgentSessionListProps | ProjectSessionListProps) {
   const [closed, setClosed] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]') as string[]));
   const [editing, setEditing] = useState<string>();
   const q = p.query.trim().toLowerCase();
@@ -69,10 +77,9 @@ export function SessionList(p: SessionListProps) {
     }, 200);
     return () => { vivo = false; clearTimeout(t); };
   }, [q]);
-  const byId = new Map(p.projects.map((x) => [x.id, x]));
-  const all = Object.values(p.chats).flat()
-    .filter((c) => byId.has(c.projetoId))
-    .filter((c) => !q || c.titulo.toLowerCase().includes(q) || byId.get(c.projetoId)!.nome.toLowerCase().includes(q) || hits.has(c.id))
+  const byId = new Map(p.agentChats ? [] : p.projects.map((x) => [x.id, x] as const));
+  const all = (p.agentChats ?? Object.values(p.chats).flat().filter((c) => c.projetoId && byId.has(c.projetoId)))
+    .filter((c) => !q || c.titulo.toLowerCase().includes(q) || (c.projetoId && byId.get(c.projetoId)?.nome.toLowerCase().includes(q)) || hits.has(c.id))
     .sort((a, b) => b.atualizadoEm - a.atualizadoEm);
 
   const toggle = (key: string) => setClosed((s) => {
@@ -87,7 +94,7 @@ export function SessionList(p: SessionListProps) {
       key={c.id}
       chat={c}
       config={p.config}
-      folder={showFolder ? byId.get(c.projetoId)?.nome : undefined}
+      folder={showFolder && c.projetoId ? byId.get(c.projetoId)?.nome : undefined}
       hit={q ? hits.get(c.id) : undefined}
       active={p.activeChatId === c.id}
       state={p.running.has(c.id) ? 'working' : p.failed.has(c.id) ? 'failed' : p.unread.has(c.id) ? 'notify' : 'idle'}
@@ -100,7 +107,7 @@ export function SessionList(p: SessionListProps) {
     />
   );
 
-  if (!p.projects.length) {
+  if (!p.agentChats && !p.projects.length) {
     return (
       <div className="px-2 py-3 text-sm leading-[19px] text-text-muted">
         Cada sessão trabalha numa pasta do seu computador.
@@ -120,7 +127,7 @@ export function SessionList(p: SessionListProps) {
         </Group>
       )}
 
-      {p.groupBy === 'pasta'
+      {p.agentChats ? rest.map((c) => row(c, false)) : p.groupBy === 'pasta'
         ? p.projects
           .map((proj) => ({ proj, list: rest.filter((c) => c.projetoId === proj.id) }))
           .filter(({ proj, list }) => !q || list.length || proj.nome.toLowerCase().includes(q))
@@ -196,8 +203,15 @@ function SessionRow({ chat, config, folder, hit, active, state, editing, onOpen,
     <div
       role="button"
       tabIndex={0}
-      onClick={editing ? undefined : onOpen}
-      onKeyDown={(e) => !editing && e.key === 'Enter' && onOpen()}
+      onClick={editing ? undefined : (e) => {
+        if (e.currentTarget.contains(e.target as Node)) onOpen();
+      }}
+      onKeyDown={(e) => {
+        if (!editing && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
       title={hit ? `Na conversa: ${hit}` : undefined}
       className={cn('group relative flex h-8 items-center gap-2 rounded-md pl-2 pr-1.5 transition-colors', active ? 'bg-surface' : 'hover:bg-white/[0.03]')}
     >
@@ -220,7 +234,8 @@ function SessionRow({ chat, config, folder, hit, active, state, editing, onOpen,
         </span>
       )}
       {!editing && (
-        <span className="flex shrink-0 items-center gap-1.5 text-xs text-text-dim group-hover:hidden group-has-[[data-state=open]]:hidden">
+        <span className={cn('flex shrink-0 items-center gap-1.5 text-xs text-text-dim', !chat.repoAgente && 'group-hover:hidden group-has-[[data-state=open]]:hidden')}>
+          {chat.aguardando && <span className="text-warning">Aguardando você</span>}
           {folder && <span className="max-w-[80px] truncate">{folder}</span>}
           <span>{ago(chat.atualizadoEm)}</span>
         </span>
@@ -228,8 +243,8 @@ function SessionRow({ chat, config, folder, hit, active, state, editing, onOpen,
       {!editing && (
         <MenuRoot>
           <MenuTrigger asChild>
-            <button onClick={(e) => e.stopPropagation()} title="Opções"
-              className="hidden size-6 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text group-hover:flex data-[state=open]:flex">
+            <button onClick={(e) => e.stopPropagation()} title={`Opções de ${chat.titulo}`}
+              className={cn('size-6 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text', chat.repoAgente ? 'flex' : 'hidden group-hover:flex group-focus-within:flex data-[state=open]:flex')}>
               <MoreHorizontal className="size-4" />
             </button>
           </MenuTrigger>
@@ -248,7 +263,7 @@ function SessionRow({ chat, config, folder, hit, active, state, editing, onOpen,
 /** Estado à esquerda: o rosto do agente (que já mostra trabalhando, avisando, falhou) ou o ícone do motor. */
 function StatusIcon({ chat, config, state }: { chat: Chat; config: Config | null; state: FaceState }) {
   const alvo = chat.alvo;
-  if (alvo.tipo === 'direto') {
+  if ('motor' in alvo) {
     if (state === 'working') return <Loader2 className="size-4 shrink-0 animate-spin text-accent-text" />;
     if (state === 'failed') return <AlertCircle className="size-4 shrink-0 text-danger-text" />;
     return (

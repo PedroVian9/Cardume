@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, ChevronDown, Folder, FolderPlus, Loader2, Workflow as WorkflowIcon } from 'lucide-react';
-import type { Chat, ChatTarget, Config, EngineName, Project } from '../../../shared/api';
-import { errMsg } from '@/lib/utils';
+import type { Agent, Chat, ChatTarget, Config, EngineName, Project } from '../../../shared/api';
+import { cn, errMsg } from '@/lib/utils';
+import { ChatIntro } from './ChatView';
 import { Avatar } from './ui/avatar';
 import { agentTitle } from './ui/face';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { ModelPicker, TargetMenu } from './Pickers';
-import { ViewHeader } from './ViewHeader';
+import { HeaderTab, ViewHeader } from './ViewHeader';
 
 // Nova sessão, como na aba Code do Claude: primeiro a pasta e quem trabalha, depois o pedido.
 // A sessão só passa a existir quando o primeiro pedido é enviado.
@@ -15,12 +16,14 @@ import { ViewHeader } from './ViewHeader';
 const LAST_TARGET = 'cardume.sessoes.ultimoAlvo';
 const LAST_FOLDER = 'cardume.sessoes.ultimaPasta';
 
-export function NewSession({ projects, chats, config, projectId, onCreated, onProjectAdded }: {
+export function NewSession({ projects, chats, config, projectId, fixedAgent, onCreated, onProjectAdded, headerActions }: {
   projects: Project[];
   chats: Record<string, Chat[]>;
   config: Config | null;
   /** Pasta já escolhida (veio do "+" de uma pasta ou de uma sessão aberta). */
   projectId?: string;
+  fixedAgent?: Agent;
+  headerActions?: ReactNode;
   onCreated: (c: Chat) => void;
   /** Pasta nova entrou: o app relê a lista de projetos. */
   onProjectAdded: () => Promise<void>;
@@ -40,7 +43,8 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
   }, [projects]); // eslint-disable-line react-hooks/exhaustive-deps
   const project = projects.find((p) => p.id === pasta);
 
-  const [alvo, setAlvo] = useState<ChatTarget>(() => initialTarget(config));
+  const [target, setAlvo] = useState<ChatTarget>(() => initialTarget(config));
+  const alvo: ChatTarget = fixedAgent ? { tipo: 'agente', nome: fixedAgent.nome } : target;
   const [modelo, setModelo] = useState<{ modelo?: string; esforco?: string }>({});
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,19 +54,19 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
 
   // A configuração pode chegar depois: troca um alvo que não existe pelo padrão.
   useEffect(() => {
-    if (!config) return;
+    if (!config || fixedAgent) return;
     // Sem escolha guardada, o padrão é o primeiro agente (a configuração chega depois da tela).
     if (!localStorage.getItem(LAST_TARGET)) { setAlvo(initialTarget(config)); return; }
-    const ok = alvo.tipo === 'direto'
+    const ok = 'motor' in alvo
       || (alvo.tipo === 'agente' && config.agents.some((a) => a.nome === alvo.nome))
       || (alvo.tipo === 'workflow' && config.workflows.some((w) => w.nome === alvo.nome));
     if (!ok) setAlvo(initialTarget(config));
-  }, [config]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [config, fixedAgent]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const agent = alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined;
+  const agent = fixedAgent ?? (alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined);
   const workflow = alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined;
-  const motor: EngineName | undefined = alvo.tipo === 'direto' ? alvo.motor : agent?.motor;
-  const alvoNome = alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
+  const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : agent?.motor;
+  const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {
     const dir = await window.cardume.pickFolder('Pasta da sessão');
@@ -90,6 +94,12 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
     setBusy(true);
     setError(undefined);
     try {
+      if (fixedAgent) {
+        const chat = await window.cardume.createAgentChat(fixedAgent.nome, modelo.modelo, modelo.esforco);
+        await window.cardume.send(chat.id, texto);
+        onCreated(chat);
+        return;
+      }
       const proj = project ?? (await pickFolder());
       if (!proj) return;
       localStorage.setItem(LAST_FOLDER, proj.id);
@@ -104,17 +114,35 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
     }
   };
 
+  const modelPicker = motor && alvo.tipo !== 'workflow' && (
+    <ModelPicker variant="pill" motor={motor} value={modelo}
+      fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
+      onChange={setModelo}
+      onMotorChange={'motor' in alvo ? (m, v) => { changeTarget({ tipo: alvo.tipo, motor: m }); setModelo(v); } : undefined} />
+  );
+
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader />
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-[12vh]">
-        <div className="fade-up flex w-full max-w-[680px] flex-col">
-          <h1 className="mb-6 text-center text-[26px] font-semibold leading-8 tracking-tight">O que vamos fazer?</h1>
+      <ViewHeader>
+        {fixedAgent && <>
+          <HeaderTab title={alvoNome} icon={<Avatar name={fixedAgent.nome} size={18} />} />
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">{modelPicker}{headerActions}</div>
+        </>}
+      </ViewHeader>
+      {fixedAgent && <div className="min-h-0 flex-1 overflow-y-auto px-3">
+        <ChatIntro avatar={<Avatar name={fixedAgent.nome} size={88} live follow />} nome={alvoNome} alvo={alvo}
+          desc={fixedAgent.instrucoes} skills={fixedAgent.skills} />
+      </div>}
+      <div className={cn('flex flex-col', fixedAgent ? 'shrink-0 px-1.5 pb-1.5' : 'min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 pb-[12vh]')}>
+        <div className={cn('flex w-full flex-col', !fixedAgent && 'fade-up max-w-[680px]')}>
+          {!fixedAgent && <h1 className="mb-6 text-center text-[26px] font-semibold leading-8 tracking-tight">O que vamos fazer?</h1>}
 
-          <div className="flex flex-col rounded-[24px] border border-white/[0.043] bg-surface px-3 pb-2 pt-3 transition-colors focus-within:border-text-dim focus-within:bg-surface-raised">
+          {fixedAgent && error && <p role="alert" className="mb-2 px-2 text-sm text-danger-text">{error}</p>}
+          <div className={cn('flex rounded-[24px] border border-white/[0.043] bg-surface transition-colors focus-within:border-text-dim focus-within:bg-surface-raised',
+            fixedAgent ? 'items-end gap-2 px-2.5 py-2' : 'flex-col px-3 pb-2 pt-3')}>
             <textarea
               ref={input}
-              rows={3}
+              rows={fixedAgent ? 1 : 3}
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
@@ -128,34 +156,26 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
                   void start();
                 }
               }}
-              placeholder={alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Pedido para ${alvoNome}`}
-              className="max-h-[280px] min-h-[60px] resize-none bg-transparent px-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
+              placeholder={fixedAgent ? `Mensagem para ${alvoNome}` : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Pedido para ${alvoNome}`}
+              className={cn('max-h-[280px] resize-none bg-transparent px-1 text-md leading-5 text-text outline-none placeholder:text-text-muted',
+                fixedAgent ? 'min-h-7 min-w-0 flex-1 py-1' : 'min-h-[60px]')}
             />
-            <div className="mt-2 flex items-center gap-1">
-              <TargetMenu config={config} value={alvo} onChange={changeTarget} side="bottom">
+            <div className={cn('flex items-center gap-1', !fixedAgent && 'mt-2')}>
+              {!fixedAgent && <TargetMenu config={config} value={alvo} onChange={changeTarget} side="bottom">
                 <button title="Quem trabalha nesta sessão"
                   className="flex h-7 min-w-0 items-center gap-1.5 rounded-full bg-white/[0.06] pl-1 pr-2.5 text-xs font-medium text-text-secondary hover:bg-white/[0.1] hover:text-text data-[state=open]:bg-white/[0.1]">
                   {alvo.tipo === 'workflow'
                     ? <span className="flex size-5 items-center justify-center"><WorkflowIcon className="size-3.5" /></span>
-                    : <Avatar name={alvo.tipo === 'direto' ? alvo.motor : alvo.nome} size={20} kind={alvo.tipo === 'direto' ? 'engine' : 'agent'} />}
+                    : <Avatar name={'motor' in alvo ? alvo.motor : alvo.nome} size={20} kind={'motor' in alvo ? 'engine' : 'agent'} />}
                   <span className="truncate">{alvoNome}</span>
                   {workflow && <span className="text-text-muted">· {workflow.passos.length} passos</span>}
                   <ChevronDown className="size-3.5 shrink-0 text-text-muted" />
                 </button>
-              </TargetMenu>
+              </TargetMenu>}
               <div className="ml-auto flex items-center gap-1">
-                {motor && alvo.tipo !== 'workflow' && (
-                  <ModelPicker
-                    variant="pill"
-                    motor={motor}
-                    value={modelo}
-                    fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
-                    onChange={setModelo}
-                    onMotorChange={alvo.tipo === 'direto' ? (m, v) => { changeTarget({ tipo: 'direto', motor: m }); setModelo(v); } : undefined}
-                  />
-                )}
-                <button title="Começar (Enter)" disabled={!draft.trim() || busy} onClick={() => void start()}
-                  className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35">
+                {!fixedAgent && modelPicker}
+                <button title={fixedAgent ? 'Enviar (Enter)' : 'Começar (Enter)'} disabled={!draft.trim() || busy} onClick={() => void start()}
+                  className={cn('flex shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35', fixedAgent ? 'size-7' : 'size-8')}>
                   {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" strokeWidth={2.4} />}
                 </button>
               </div>
@@ -163,7 +183,7 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
           </div>
 
           {/* Pasta onde a sessão trabalha */}
-          <div className="mt-2.5 flex items-center gap-2 px-2">
+          {!fixedAgent && <div className="mt-2.5 flex items-center gap-2 px-2">
             <MenuRoot>
               <MenuTrigger asChild>
                 <button title={project?.pasta ?? 'Escolher a pasta'}
@@ -186,9 +206,9 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
                 <MenuItem icon={<FolderPlus />} onSelect={() => void pickFolder()}>Escolher outra pasta…</MenuItem>
               </MenuContent>
             </MenuRoot>
-          </div>
+          </div>}
 
-          {error && <p className="mt-3 px-2 text-sm text-danger-text">{error}</p>}
+          {!fixedAgent && error && <p className="mt-3 px-2 text-sm text-danger-text">{error}</p>}
         </div>
       </div>
     </div>
@@ -198,7 +218,7 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
 function initialTarget(config: Config | null): ChatTarget {
   try {
     const saved = JSON.parse(localStorage.getItem(LAST_TARGET) ?? 'null') as ChatTarget | null;
-    if (saved && (saved.tipo === 'direto' || !config
+    if (saved && ('motor' in saved || !config
       || (saved.tipo === 'agente' && config.agents.some((a) => a.nome === saved.nome))
       || (saved.tipo === 'workflow' && config.workflows.some((w) => w.nome === saved.nome)))) return saved;
   } catch { /* valor velho */ }

@@ -156,6 +156,7 @@ Regras:
 - Mapeamento motor → conta, por máquina (ex.: `claude → conta-1`).
 - Projetos: nome + caminho da pasta.
 - Chats: mensagens no SQLite + ID da sessão do CLI, para continuar a conversa depois.
+- Perguntas pendentes ficam em `pausas`, uma por chat. A pausa guarda a sessão, o motor, a conta e, em workflows, a definição e o contexto da execução.
 
 ## Regras de execução
 
@@ -166,6 +167,16 @@ Regras:
   Um passo com `se` falso é pulado; fora isso, sem desvios nem laços: a fila é sempre a mesma.
 - Dá para refazer o último pedido a partir de um passo: os passos anteriores valem como estão.
 - Os agentes rodam na pasta do projeto do chat.
+- Agentes e passos podem encerrar o turno com um bloco `pergunta` contendo JSON com `pergunta` e `opcoes` opcionais. O app mostra o cartão e deixa a fila aguardando. A resposta retoma a sessão e a conta da pausa. Se a sessão se perdeu, recomeça o passo com o pedido, a pergunta e a resposta. As `respostas` estruturadas só entram nas variáveis quando o passo termina.
+- O modo **Planejar** em **Quem responde** usa Claude ou Codex em leitura na pasta do projeto, com o catálogo e o caminho local do repositório da equipe. Um bloco `proposta` pode indicar um workflow ou propor um novo usando os agentes do catálogo. O clique em **Usar este** ou **Criar e usar** revalida a proposta, grava o YAML novo sem commit quando necessário e roda o workflow com o resumo editado.
+
+## Aprovação de comandos
+
+- Em **Contas → Aprovação de comandos**, os prefixos locais começam com `git push`, `gh pr create` e `az repos pr create`. No nível **Comandos**, o CLI interrompe o comando que corresponde a uma regra e o chat mostra o comando inteiro e a pasta de trabalho.
+- **Aprovar** libera uma tentativa. **Negar**, cancelar, fechar a janela ou deixar passar dois minutos envia uma negativa. Os níveis **Só leitura** e **Editar arquivos** bloqueiam comandos que correspondem à lista. No nível **Total**, o Cardume executa sem suas regras de aprovação.
+- O Claude recebe regras `ask` ou `deny` para Bash e PowerShell, e conversa com o host em streaming no nível **Comandos**. O Codex usa `app-server` com a categoria de aprovação de regras habilitada. O Cardume cria um arquivo `cardume-*.rules` na pasta `rules` da conta durante o carregamento da sessão e o remove em seguida.
+- Uma aprovação do Codex pode liberar o comando fora do sandbox. O cartão aceita comandos simples. Envie uma publicação por vez e use `--body-file` para textos de PR com várias linhas. Regras de prefixo cobrem invocações que o CLI reconhece. A garantia contra publicações indiretas depende de permissões no servidor Git e de credenciais de publicação controladas por uma pessoa.
+- Para testar com CLIs autenticados, rode `node scripts/try-approvals.ts claude` e `node scripts/try-approvals.ts codex`. O teste usa `git push -h` em uma pasta temporária e nega todos os pedidos.
 
 ## Ordem de construção
 

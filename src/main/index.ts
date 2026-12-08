@@ -13,11 +13,12 @@ import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
 import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
 import { appUpdate, installUpdate, startUpdater } from './updater.ts';
 import {
-  accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
+  accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, createUsageGate, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
 import type { LoginRun } from '../engine/login.ts';
 import { chooseAccount, LIMITE_TROCA } from '../engine/switch.ts';
 import { isPermissionLevel, type PermissionLevel } from '../engine/types.ts';
+import { DEFAULT_APPROVAL_COMMANDS, parseApprovalCommands } from '../engine/approvals.ts';
 import { findOnPath, isWin, killTree, spawnable } from '../engine/platform.ts';
 import type { AccountInfo, AutoSwitchConfig, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
 
@@ -59,6 +60,10 @@ let runner: Runner;
 
 const REPO_KEY = 'configRepo';
 const repo = (): ConfigRepo | null => store.getSetting<ConfigRepo>(REPO_KEY) ?? null;
+const agentRepo = (): string | undefined => {
+  const r = repo();
+  return r?.url || r?.pasta;
+};
 const repoDir = (): string => {
   const r = repo();
   if (!r) throw new Error('Configure o repositório da equipe primeiro.');
@@ -78,19 +83,23 @@ const runFailed = new Set<string>();
 function trackForNotification(ev: RunEvent): void {
   if (ev.tipo === 'inicio' && !runStarted.has(ev.chatId)) runStarted.set(ev.chatId, Date.now());
   if (ev.tipo === 'mensagem' && ev.mensagem.papel === 'error') runFailed.add(ev.chatId);
-  if (ev.tipo !== 'fim') return;
+  const pergunta = ev.tipo === 'mensagem' ? ev.mensagem.pergunta?.pergunta : undefined;
+  const aprovar = ev.tipo === 'approval' && !!ev.pedido;
+  if (ev.tipo !== 'fim' && !pergunta && !aprovar) return;
   const inicio = runStarted.get(ev.chatId);
   const falhou = runFailed.has(ev.chatId);
-  runStarted.delete(ev.chatId);
-  runFailed.delete(ev.chatId);
-  if (!inicio || Date.now() - inicio < NOTIFY_AFTER_MS || !Notification.isSupported()) return;
-  if (win && !win.isDestroyed() && win.isFocused()) return;
+  if (!aprovar) {
+    runStarted.delete(ev.chatId);
+    runFailed.delete(ev.chatId);
+  }
+  if ((!pergunta && !aprovar && (!inicio || Date.now() - inicio < NOTIFY_AFTER_MS || store.getPause(ev.chatId))) || !Notification.isSupported()) return;
+  if (!pergunta && !aprovar && win && !win.isDestroyed() && win.isFocused()) return;
   const chat = store.getChat(ev.chatId);
   if (!chat) return;
   const quem = chat.alvo.tipo === 'workflow' ? `Workflow ${chat.alvo.nome}` : chat.alvo.tipo === 'agente' ? chat.alvo.nome : chat.alvo.motor;
   const n = new Notification({
-    title: falhou ? `${quem}: terminou com erro` : `${quem} terminou`,
-    body: chat.titulo,
+    title: aprovar ? `${quem} aguarda aprovação` : pergunta ? `${quem} precisa de você` : falhou ? `${quem}: terminou com erro` : `${quem} terminou`,
+    body: pergunta ?? chat.titulo,
     icon: join(import.meta.dirname, '../../resources/icon.png'),
   });
   n.on('click', () => {
@@ -98,7 +107,10 @@ function trackForNotification(ev: RunEvent): void {
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    win.webContents.send('open-chat', { chatId: chat.id, projetoId: chat.projetoId });
+    const current = store.getChat(chat.id);
+    if (current && (!current.repoAgente || current.repoAgente === agentRepo())) {
+      win.webContents.send('open-chat', { chatId: current.id, projetoId: current.projetoId, alvo: current.alvo });
+    }
   });
   n.show();
 }
@@ -120,19 +132,16 @@ function modelsFor(motor: EngineName, dir: string | undefined, atualizar: boolea
   return p;
 }
 
-// Limites de uso: cada leitura abre o CLI, então guarda por 2 minutos (e não lê duas vezes ao mesmo tempo).
-const usageCache = new Map<string, { em: number; p: Promise<UsageInfo> }>();
+// Limites de uso: o ritmo das leituras e a última boa ficam no usage-gate.
+const usageGate = createUsageGate();
 function usageFor(motor: EngineName, dir: string | undefined, atualizar: boolean): Promise<UsageInfo> {
-  const key = `${motor}:${dir ?? ''}`;
-  const hit = usageCache.get(key);
-  if (hit && (!atualizar || Date.now() - hit.em < 10_000) && Date.now() - hit.em < 120_000) return hit.p;
-  const p = readUsage(motor, dir);
-  usageCache.set(key, { em: Date.now(), p });
-  return p;
+  return usageGate.get(`${motor}:${dir ?? ''}`, () => readUsage(motor, dir), atualizar);
 }
 
 // Teto de permissão dos agentes nesta máquina (nunca vai para o Git). Padrão: editar.
 const PERM_KEY = 'permissaoMaxima';
+const APPROVAL_COMMANDS_KEY = 'comandosComAprovacao';
+const approvalCommands = () => store.getSetting<string[]>(APPROVAL_COMMANDS_KEY) ?? [...DEFAULT_APPROVAL_COMMANDS];
 const permissionCeiling = (): PermissionLevel => {
   const v = store.getSetting<string>(PERM_KEY);
   return isPermissionLevel(v) ? v : 'editar';
@@ -259,7 +268,13 @@ const handlers: Record<string, Handler> = {
     if (staged) await git(dir, ['commit', '-m', mensagem.trim() || 'Atualiza agentes e workflows']);
     await git(dir, ['push'], 300_000);
   },
-  saveAgent: (a, antigo?: string) => saveAgent(repoDir(), a, antigo),
+  saveAgent: (a, antigo?: string) => {
+    const dir = repoDir();
+    const anterior = antigo ? readConfig(dir).agents.find((agent) => agent.arquivo === antigo) : undefined;
+    const arquivo = saveAgent(dir, a, antigo);
+    if (anterior && anterior.nome !== a.nome) store.renameChatAgent(agentRepo()!, anterior.nome, a.nome);
+    return arquivo;
+  },
   saveWorkflow: (w, antigo?: string) => saveWorkflow(repoDir(), w, antigo),
   deleteConfigFile: (arquivo: string) => deleteFile(repoDir(), arquivo),
   saveSkill: (k, antigo?: string) => saveSkill(repoDir(), k, antigo),
@@ -279,14 +294,31 @@ const handlers: Record<string, Handler> = {
     store.deleteProject(id);
   },
   chats: (projetoId: string) => store.listChats(projetoId),
+  agentChats: () => {
+    const key = agentRepo();
+    return key ? store.listAgentChats(key) : [];
+  },
   createChat: (projetoId: string, alvo, modelo?: string) => store.createChat(projetoId, alvo, modelo),
-  updateChat: (id: string, patch) => store.updateChat(id, patch),
+  createAgentChat: (nome: string, modelo?: string, esforco?: string) => {
+    if (!readConfig(repoDir()).agents.some((a) => a.nome === nome)) throw new Error('Agente não encontrado.');
+    return store.createAgentChat(agentRepo()!, nome, modelo, esforco);
+  },
+  updateChat: (id: string, patch, descartarPausa) => {
+    if (patch.alvo && JSON.stringify(store.getChat(id)?.alvo) !== JSON.stringify(patch.alvo)) {
+      if (runner.isRunning(id)) throw new Error('Esta conversa já está rodando.');
+      const pausa = store.getPause(id);
+      if (pausa && pausa.mensagemId !== descartarPausa) throw new Error('Confirme o descarte da pergunta pendente.');
+      if (pausa) runner.discardPause(id);
+    }
+    return store.updateChat(id, patch);
+  },
   deleteChat: (id: string) => {
+    if (store.getChat(id)?.repoAgente && runner.isRunning(id)) throw new Error('Pare a conversa antes de apagar.');
     runner.cancel(id);
     store.deleteChat(id);
   },
   messages: (chatId: string) => store.listMessages(chatId),
-  searchMessages: (termo: string) => store.searchMessages(String(termo ?? '')),
+  searchMessages: (termo: string) => store.searchMessages(String(termo ?? ''), 40, agentRepo()),
   fileDiff: async (projetoId: string, caminho: string) => {
     const p = store.getProject(projetoId);
     if (!p) throw new Error('Projeto não encontrado.');
@@ -294,22 +326,43 @@ const handlers: Record<string, Handler> = {
     return fileDiff(git, p.pasta, caminho);
   },
   send: (chatId: string, texto: string) => {
-    if (runner.isRunning(chatId)) throw new Error('Esta conversa já está rodando.');
-    // Não espera a resposta: ela chega em streaming pelos eventos.
-    void runner.send(chatId, texto).catch((err) => {
+    // Rodando: a mensagem vai para a fila. Não espera a resposta: ela chega em streaming pelos eventos.
+    void runner.submit(chatId, texto).catch((err) => {
       emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
       emit({ tipo: 'fim', chatId });
     });
   },
-  rerun: (chatId: string, passo: number) => {
+  rerun: (chatId: string, passo: number, descartarPausa?: string) => {
     if (runner.isRunning(chatId)) throw new Error('Esta conversa já está rodando.');
+    const pausa = store.getPause(chatId);
+    if (pausa && pausa.mensagemId !== descartarPausa) throw new Error('Confirme o descarte da pergunta pendente.');
     void runner.rerun(chatId, passo).catch((err) => {
       emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
       emit({ tipo: 'fim', chatId });
     });
   },
+  pause: (chatId: string) => {
+    const pausa = store.getPause(chatId);
+    if (!pausa) return;
+    const wf = pausa.workflow;
+    return { mensagemId: pausa.mensagemId, workflow: wf && { definicao: wf.definicao, passo: wf.passo } };
+  },
+  discardPause: (chatId: string) => runner.discardPause(chatId),
+  confirmProposal: (chatId: string, mensagemId: string, resumo: string) => {
+    const { chat, execucao } = runner.confirmProposal(chatId, repoDir(), mensagemId, resumo);
+    void execucao.catch((err) => {
+      emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
+    });
+    return chat;
+  },
   cancel: (chatId: string) => runner.cancel(chatId),
   running: () => runner.runningChats(),
+  pendingApproval: (chatId: string) => runner.pendingApproval(chatId) ?? null,
+  answerApproval: (chatId: string, id: string, approved: boolean) => runner.answerApproval(chatId, id, approved === true),
+  liveState: (chatId: string) => runner.liveState(chatId) ?? null,
+  queue: (chatId: string) => runner.queue(chatId),
+  unqueue: (chatId: string, id: string) => runner.unqueue(chatId, id),
+  steerNow: (chatId: string, id: string) => runner.steerNow(chatId, id),
 
   // Contas -----------------------------------------------------------------------
   accounts: async () => {
@@ -350,7 +403,7 @@ const handlers: Record<string, Handler> = {
       await run.done;
       // Conta nova logada: o catálogo de modelos pode ter mudado.
       for (const k of [...modelCache.keys()]) if (k.startsWith(`modelos:${motor}:`)) modelCache.delete(k);
-      usageCache.clear();
+      usageGate.clear();
     } finally {
       if (logins.get(key) === run) logins.delete(key);
     }
@@ -369,6 +422,7 @@ const handlers: Record<string, Handler> = {
       if (dir) env[motor === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
       spawn(target.file, target.args, { env, windowsHide: true, stdio: 'ignore' }).on('close', () => resolve()).on('error', () => resolve());
     });
+    usageGate.clear();
   },
   cliVersions: async () => {
     const [claude, codex] = await Promise.all([cliVersion('claude'), cliVersion('codex')]);
@@ -381,7 +435,7 @@ const handlers: Record<string, Handler> = {
       : await capture(npmBin(), ['install', '-g', `${NPM_PACKAGE.codex}@latest`], 5 * 60_000);
     if (r.code !== 0) throw new Error(r.out.trim().split('\n').slice(-3).join('\n') || `Falhou (código ${r.code}).`);
     modelCache.clear();
-    usageCache.clear();
+    usageGate.clear();
     return cliVersion(motor);
   },
   models: async (atualizar?: boolean) => {
@@ -397,6 +451,12 @@ const handlers: Record<string, Handler> = {
     return { claude: claude!, codex: codex! };
   },
   permissionCeiling: () => permissionCeiling(),
+  approvalCommands,
+  setApprovalCommands: (value: unknown) => {
+    const commands = parseApprovalCommands(value);
+    store.setSetting(APPROVAL_COMMANDS_KEY, commands);
+    return commands;
+  },
   setPermissionCeiling: (nivel: string) => {
     if (!isPermissionLevel(nivel)) throw new Error('Nível de permissão inválido.');
     store.setSetting(PERM_KEY, nivel);
@@ -467,6 +527,11 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win?.show());
+  win.on('closed', () => {
+    win = null;
+    runner.denyApprovals();
+  });
+  win.webContents.on('render-process-gone', () => runner.denyApprovals());
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
@@ -487,10 +552,22 @@ app.whenReady().then(() => {
   }
   runner = new Runner({
     store,
+    agentChatDir: (chat) => {
+      if (chat.repoAgente !== agentRepo()) throw new Error('Esta conversa pertence a outro repositório de configuração.');
+      const pasta = join(app.getPath('userData'), 'agent-chats', chat.id);
+      mkdirSync(pasta, { recursive: true });
+      return pasta;
+    },
     config: () => readConfig(repoDir()),
+    plannerConfig: () => {
+      const pasta = repo()?.pasta;
+      return { config: pasta ? readConfig(pasta) : { agents: [], skills: [], workflows: [], problemas: [] }, repo: pasta };
+    },
     runTurn,
     accountDir: turnAccount,
     permissionCeiling,
+    approvalCommands,
+    canApprove: () => !!win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed(),
     changes: {
       snapshot: (cwd) => snapshot(git, cwd),
       since: (cwd, antes) => changesSince(git, cwd, antes),

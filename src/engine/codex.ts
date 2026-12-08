@@ -1,5 +1,6 @@
 // Adaptador do Codex (`codex exec --json`).
 
+import { MESSAGE_BREAK } from '../shared/api.ts';
 import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLevel, type RunOptions } from './types.ts';
 
 /**
@@ -51,7 +52,7 @@ export const codexAdapter: EngineAdapter = {
     if (type === 'item.completed') {
       const item = line.item as Record<string, any> | undefined;
       if (item?.type === 'agent_message' && typeof item.text === 'string') {
-        const text = state.text ? `\n\n${item.text}` : item.text;
+        const text = state.text ? `${MESSAGE_BREAK}${item.text}` : item.text;
         state.text += text;
         events.push({ type: 'text', text });
       } else if (item?.type === 'command_execution') {

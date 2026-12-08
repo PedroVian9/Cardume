@@ -10,9 +10,12 @@
 // - Os agentes rodam na pasta do projeto do chat.
 
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { extractQuestion, QUESTION_INSTRUCTION } from './question.ts';
+import { confirmProposal, extractProposal, plannerInstructions, type Proposal } from './planner.ts';
 import { workflowProblems, type Agent, type Config, type Skill } from './config.ts';
 import { answersInstruction, describeCondition, evalCondition, extractAnswers, formatValue, RECEBE_PADRAO, type AnswerField, type Recebe, type Vars } from './workflow.ts';
-import type { Chat, Message, Store, ToolUse } from './db.ts';
+import type { Chat, Message, Pause, Store, ToolUse } from './db.ts';
 import type { FileChange, Snapshot } from './changes.ts';
 import { minPermission, type EngineEvent, type EngineName, type PermissionLevel, type RunOptions } from '../engine/types.ts';
 
@@ -21,13 +24,48 @@ export type RunTurn = (opts: RunOptions) => AsyncIterable<EngineEvent>;
 export type RunEvent =
   | { tipo: 'inicio'; chatId: string; autor: string; modelo?: string; esforco?: string; permissao?: PermissionLevel; passo?: number; totalPassos?: number; workflow?: string }
   | { tipo: 'texto'; chatId: string; texto: string }
-  | { tipo: 'ferramenta'; chatId: string; ferramenta: ToolUse }
+  /** `indice`: posição na lista de ações do turno (uma ação já listada pode ser atualizada, ex.: ganha o detalhe). */
+  | { tipo: 'ferramenta'; chatId: string; ferramenta: ToolUse; indice: number }
+  /** O que o Cardume está fazendo antes do CLI responder ("Escolhendo a conta…"). Texto vazio limpa. */
+  | { tipo: 'status'; chatId: string; texto: string }
+  | { tipo: 'approval'; chatId: string; pedido: PendingApproval | null }
   | { tipo: 'mensagem'; chatId: string; mensagem: Message }
+  /** Fila de mensagens da conversa. `agora`: o turno em andamento aceita mensagem no meio. */
+  | { tipo: 'fila'; chatId: string; fila: QueuedMessage[]; agora: boolean }
   | { tipo: 'fim'; chatId: string };
+
+/** Mensagem enviada com a conversa rodando: sai quando o turno acaba, ou no meio dele ("Enviar agora"). */
+export interface QueuedMessage {
+  id: string;
+  texto: string;
+}
+
+/** O turno em andamento de uma conversa: quem abre a conversa no meio do turno recupera daqui. */
+export interface LiveState {
+  autor: string;
+  modelo?: string;
+  esforco?: string;
+  permissao?: PermissionLevel;
+  passo?: number;
+  totalPassos?: number;
+  workflow?: string;
+  texto: string;
+  ferramentas: ToolUse[];
+  status?: string;
+}
+
+export interface PendingApproval {
+  id: string;
+  comando: string;
+  pasta: string;
+  expiraEm: number;
+}
 
 export interface RunnerDeps {
   store: Store;
+  agentChatDir?: (chat: Chat) => string;
   config: () => Config;
+  plannerConfig?: () => { config: Config; repo?: string };
   runTurn: RunTurn;
   /**
    * Conta do turno: a pasta ('' / undefined = login padrão do CLI), ou a escolha com um aviso
@@ -37,6 +75,9 @@ export interface RunnerDeps {
   emit: (ev: RunEvent) => void;
   /** Teto de permissão desta máquina (ajuste local). Sem isso: editar. */
   permissionCeiling?: () => PermissionLevel;
+  approvalCommands?: () => readonly string[];
+  canApprove?: () => boolean;
+  approvalTimeoutMs?: number;
   /** Resumo do que o agente mexeu (Git da pasta do projeto). Sem isso, as mensagens não trazem arquivos. */
   changes?: {
     snapshot: (cwd: string) => Promise<Snapshot | undefined>;
@@ -107,14 +148,126 @@ export function toolDetail(input: unknown): string | undefined {
   return undefined;
 }
 
-const SESSAO_PERDIDA = /no conversation found|session.*not found|could not find session|thread.*not found|no rollout found/i;
+/** Ler o Git da pasta não pode segurar o turno: passou do limite, o turno segue sem o resumo de arquivos. */
+const SNAPSHOT_MS = 5_000;
+
+async function comLimite<T>(p: Promise<T> | undefined, ms: number): Promise<T | undefined> {
+  if (!p) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const SESSAO_PERDIDA = /no (?:saved )?(?:conversation|session|thread|rollout) found|(?:session|thread).*not found|could not find (?:session|thread)/i;
 
 export class Runner {
   private running = new Map<string, AbortController>();
   private readonly deps: RunnerDeps;
+  private lives = new Map<string, LiveState>();
+  private approvals = new Map<string, { pedido: PendingApproval; resolve: (approved: boolean) => void }>();
+  private queues = new Map<string, QueuedMessage[]>();
+  /** Entrega de mensagens no meio do turno, ligada pelo motor enquanto o turno aceita. */
+  private steerers = new Map<string, (texto: string) => boolean>();
 
   constructor(deps: RunnerDeps) {
-    this.deps = deps;
+    // Todo evento passa por aqui para manter o estado vivo de cada conversa.
+    this.deps = { ...deps, emit: (ev) => { this.track(ev); deps.emit(ev); } };
+  }
+
+  /** Estado do turno em andamento (undefined se a conversa não está rodando um turno). */
+  liveState(chatId: string): LiveState | undefined {
+    const l = this.lives.get(chatId);
+    return l && { ...l, ferramentas: [...l.ferramentas] };
+  }
+
+  private track(ev: RunEvent): void {
+    if (ev.tipo === 'inicio') {
+      const { tipo: _t, chatId: _c, ...resto } = ev;
+      this.lives.set(ev.chatId, { ...resto, texto: '', ferramentas: [] });
+      return;
+    }
+    if (ev.tipo === 'fim') { this.lives.delete(ev.chatId); return; }
+    if (ev.tipo === 'mensagem') {
+      if (ev.mensagem.papel === 'assistant' || ev.mensagem.papel === 'error') this.lives.delete(ev.chatId);
+      return;
+    }
+    const l = this.lives.get(ev.chatId);
+    if (!l) return;
+    if (ev.tipo === 'texto') l.texto += ev.texto;
+    else if (ev.tipo === 'ferramenta') l.ferramentas[ev.indice] = ev.ferramenta;
+    else if (ev.tipo === 'status') l.status = ev.texto || undefined;
+  }
+
+  /** Fila da conversa e se dá para mandar no meio do turno agora. */
+  queue(chatId: string): { fila: QueuedMessage[]; agora: boolean } {
+    return { fila: [...(this.queues.get(chatId) ?? [])], agora: this.steerers.has(chatId) };
+  }
+
+  private emitQueue(chatId: string): void {
+    this.deps.emit({ tipo: 'fila', chatId, ...this.queue(chatId) });
+  }
+
+  /** Com a conversa rodando, a mensagem espera na fila; parada, sai na hora. */
+  submit(chatId: string, texto: string): Promise<void> {
+    if (!this.running.has(chatId)) return this.send(chatId, texto);
+    if (!texto.trim()) return Promise.resolve();
+    const fila = this.queues.get(chatId) ?? [];
+    fila.push({ id: randomUUID(), texto });
+    this.queues.set(chatId, fila);
+    this.emitQueue(chatId);
+    return Promise.resolve();
+  }
+
+  unqueue(chatId: string, id: string): void {
+    const fila = this.queues.get(chatId);
+    if (!fila) return;
+    this.queues.set(chatId, fila.filter((q) => q.id !== id));
+    this.emitQueue(chatId);
+  }
+
+  /**
+   * "Enviar agora": no meio do turno, se o motor aceita; com a conversa parada, vira o próximo pedido.
+   * False: o turno não aceita agora (a mensagem continua na fila e sai quando ele acabar).
+   */
+  steerNow(chatId: string, id: string): boolean {
+    const fila = this.queues.get(chatId);
+    const item = fila?.find((q) => q.id === id);
+    if (!fila || !item) return false;
+    if (!this.running.has(chatId)) {
+      this.queues.set(chatId, fila.filter((q) => q !== item));
+      this.emitQueue(chatId);
+      void this.send(chatId, item.texto).catch((err) => this.sendFailed(chatId, err));
+      return true;
+    }
+    if (!this.steerers.get(chatId)?.(item.texto)) return false;
+    this.queues.set(chatId, fila.filter((q) => q !== item));
+    this.emitQueue(chatId);
+    this.deps.emit({ tipo: 'mensagem', chatId, mensagem: this.deps.store.addMessage({ chatId, papel: 'user', texto: item.texto }) });
+    return true;
+  }
+
+  private setSteer(chatId: string, deliver: ((texto: string) => boolean) | undefined): void {
+    if (deliver) this.steerers.set(chatId, deliver);
+    else this.steerers.delete(chatId);
+    if (this.queues.get(chatId)?.length) this.emitQueue(chatId);
+  }
+
+  /** Turno acabou (sem ser parado): a próxima da fila sai sozinha. Parado, a fila espera o usuário. */
+  private drain(chatId: string, parado: boolean): void {
+    const fila = this.queues.get(chatId);
+    if (parado || !fila?.length || this.running.has(chatId)) return;
+    const next = fila.shift()!;
+    this.emitQueue(chatId);
+    void this.send(chatId, next.texto).catch((err) => this.sendFailed(chatId, err));
+  }
+
+  private sendFailed(chatId: string, err: unknown): void {
+    const { store, emit } = this.deps;
+    emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
+    emit({ tipo: 'fim', chatId });
   }
 
   isRunning(chatId: string): boolean {
@@ -130,7 +283,64 @@ export class Runner {
   }
 
   cancelAll(): void {
+    this.denyApprovals();
     for (const c of this.running.values()) c.abort();
+  }
+
+  pendingApproval(chatId: string): PendingApproval | undefined {
+    return this.approvals.get(chatId)?.pedido;
+  }
+
+  answerApproval(chatId: string, id: string, approved: boolean): boolean {
+    const pending = this.approvals.get(chatId);
+    if (!pending || pending.pedido.id !== id) return false;
+    const allowed = minPermission('comandos', this.permission()) === 'comandos';
+    pending.resolve(approved === true && allowed && this.deps.canApprove?.() !== false);
+    return true;
+  }
+
+  denyApprovals(): void {
+    for (const pending of this.approvals.values()) pending.resolve(false);
+  }
+
+  private waitForApproval(chatId: string, ev: Extract<EngineEvent, { type: 'approval' }>, turnSignal: AbortSignal): Promise<boolean> {
+    const signal = AbortSignal.any([ev.signal, turnSignal]);
+    if (signal.aborted || this.deps.canApprove?.() === false) return Promise.resolve(false);
+    const timeout = this.deps.approvalTimeoutMs ?? 120_000;
+    const pedido = { id: randomUUID(), comando: ev.command, pasta: ev.cwd, expiraEm: Date.now() + timeout };
+    return new Promise((resolve) => {
+      const finish = (approved: boolean) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        this.approvals.delete(chatId);
+        resolve(approved && !signal.aborted && Date.now() < pedido.expiraEm);
+        this.deps.emit({ tipo: 'approval', chatId, pedido: null });
+      };
+      const onAbort = () => finish(false);
+      const timer = setTimeout(onAbort, timeout);
+      this.approvals.set(chatId, { pedido, resolve: finish });
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.deps.emit({ tipo: 'approval', chatId, pedido });
+    });
+  }
+
+  discardPause(chatId: string): void {
+    if (this.isRunning(chatId)) throw new Error('Esta conversa já está rodando.');
+    const { store, emit } = this.deps;
+    const pause = store.getPause(chatId);
+    if (!pause) return;
+    if (pause.chave) store.clearSession(chatId, pause.chave);
+    emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({
+      chatId, papel: 'info', evento: 'encerrado', texto: pause.workflow ? 'Workflow encerrado.' : 'Pergunta descartada.',
+      workflow: pause.workflow?.definicao.nome, passo: pause.workflow?.passo, totalPassos: pause.workflow?.definicao.passos.length,
+    }, null) });
+  }
+
+  confirmProposal(chatId: string, repo: string, mensagemId: string, resumo: string): { chat: Chat; execucao: Promise<void> } {
+    const { store } = this.deps;
+    if (this.isRunning(chatId) || store.getPause(chatId)) throw new Error('A conversa está ocupada.');
+    const chat = confirmProposal(store, repo, chatId, mensagemId, resumo);
+    return { chat, execucao: this.send(chatId, resumo.trim()) };
   }
 
   /** Grava a mensagem do usuário e roda a resposta. Resolve quando tudo termina. */
@@ -139,24 +349,38 @@ export class Runner {
     if (this.running.has(chatId)) throw new Error('Esta conversa já está rodando.');
     const chat = store.getChat(chatId);
     if (!chat) throw new Error('Chat não encontrado.');
-    const project = store.getProject(chat.projetoId);
-    if (!project) throw new Error('Projeto não encontrado.');
-    if (!existsSync(project.pasta)) throw new Error(`A pasta do projeto não existe: ${project.pasta}`);
     if (!texto.trim()) return;
+    const cwd = this.chatDir(chat);
 
     const ctrl = new AbortController();
     this.running.set(chatId, ctrl);
     try {
-      emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'user', texto }) });
+      const pause = store.getPause(chatId);
+      emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'user', texto, respostaPara: pause?.mensagemId }) });
       if (chat.titulo === 'Nova conversa') store.updateChat(chatId, { titulo: titleFrom(texto) });
 
       const alvo = chat.alvo;
-      if (alvo.tipo === 'workflow') await this.runWorkflow(chat, project.pasta, alvo.nome, texto, ctrl.signal);
-      else await this.runChatTurn(chat, project.pasta, texto, ctrl.signal);
+      if (pause?.workflow) {
+        const { definicao, passo, vars, anterior } = pause.workflow;
+        await this.runWorkflow(chat, cwd, definicao.nome, pause.pedido, ctrl.signal,
+          { desde: passo, vars, anterior, resposta: { pause, texto } });
+      } else if (pause) {
+        await this.resumeTurn(chat, cwd, ctrl.signal, pause, texto);
+      } else if (alvo.tipo === 'workflow') await this.runWorkflow(chat, cwd, alvo.nome, texto, ctrl.signal);
+      else await this.runChatTurn(chat, cwd, texto, ctrl.signal);
     } finally {
       this.running.delete(chatId);
       emit({ tipo: 'fim', chatId });
+      this.drain(chatId, ctrl.signal.aborted);
     }
+  }
+
+  private chatDir(chat: Chat): string {
+    if (chat.repoAgente && this.deps.agentChatDir) return this.deps.agentChatDir(chat);
+    const project = chat.projetoId ? this.deps.store.getProject(chat.projetoId) : undefined;
+    if (!project) throw new Error('Projeto não encontrado.');
+    if (!existsSync(project.pasta)) throw new Error(`A pasta do projeto não existe: ${project.pasta}`);
+    return project.pasta;
   }
 
   /**
@@ -169,11 +393,9 @@ export class Runner {
     const chat = store.getChat(chatId);
     if (!chat) throw new Error('Chat não encontrado.');
     if (chat.alvo.tipo !== 'workflow') throw new Error('Só dá para refazer passos de um workflow.');
-    const project = store.getProject(chat.projetoId);
-    if (!project) throw new Error('Projeto não encontrado.');
-    if (!existsSync(project.pasta)) throw new Error(`A pasta do projeto não existe: ${project.pasta}`);
+    const cwd = this.chatDir(chat);
     const msgs = store.listMessages(chatId);
-    const ultimo = msgs.findLastIndex((m) => m.papel === 'user');
+    const ultimo = msgs.findLastIndex((m) => m.papel === 'user' && !m.respostaPara);
     if (ultimo < 0) throw new Error('Nenhum pedido para refazer.');
     const original = msgs[ultimo]!.texto;
     const nome = chat.alvo.nome;
@@ -184,7 +406,7 @@ export class Runner {
       if (m.workflow !== nome || !m.passo) continue;
       if (m.evento === 'refazer') {
         for (const k of [...porPasso.keys()]) if (k >= m.passo) porPasso.delete(k);
-      } else if (m.papel === 'assistant') {
+      } else if (m.papel === 'assistant' && !m.pergunta) {
         porPasso.set(m.passo, m);
       }
     }
@@ -198,16 +420,18 @@ export class Runner {
     }
 
     const ctrl = new AbortController();
+    this.discardPause(chatId);
     this.running.set(chatId, ctrl);
     try {
       const total = this.deps.config().workflows.find((w) => w.nome === nome)?.passos.length;
       emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({
         chatId, papel: 'info', evento: 'refazer', texto: `Refazendo a partir do passo ${desde}.`, passo: desde, totalPassos: total, workflow: nome,
       }) });
-      await this.runWorkflow(chat, project.pasta, nome, original, ctrl.signal, { desde, vars, anterior });
+      await this.runWorkflow(chat, cwd, nome, original, ctrl.signal, { desde, vars, anterior });
     } finally {
       this.running.delete(chatId);
       emit({ tipo: 'fim', chatId });
+      this.drain(chatId, ctrl.signal.aborted);
     }
   }
 
@@ -222,10 +446,18 @@ export class Runner {
         motor: agent.motor,
         modelo: chat.modelo || agent.modelo,
         esforco: chat.esforco || agent.esforco,
-        instructions: buildInstructions(agent, cfg.skills),
+        instructions: [buildInstructions(agent, cfg.skills), QUESTION_INSTRUCTION].join('\n\n'),
         autor: agent.nome,
         permissao: this.permission(agent),
-        chave: `agente:${agent.nome}`,
+        chave: chat.repoAgente ? 'agente' : `agente:${agent.nome}`,
+        pedido: texto,
+      });
+    } else if (alvo.tipo === 'planejar') {
+      const { config, repo } = this.deps.plannerConfig?.() ?? { config: this.deps.config(), repo: undefined };
+      await this.turn({
+        chatId: chat.id, cwd, prompt: texto, signal, motor: alvo.motor, modelo: chat.modelo, esforco: chat.esforco,
+        instructions: [plannerInstructions(config, repo), QUESTION_INSTRUCTION].join('\n\n'),
+        autor: 'Planejar', permissao: 'leitura', chave: `planejar:${alvo.motor}`, pedido: texto, planner: config,
       });
     } else if (alvo.tipo === 'direto') {
       await this.turn({
@@ -235,21 +467,37 @@ export class Runner {
     }
   }
 
+  private resumeTurn(chat: Chat, cwd: string, signal: AbortSignal, pause: Pause, texto: string) {
+    const wf = pause.workflow;
+    return this.turn({
+      chatId: chat.id, cwd, signal, prompt: texto, motor: pause.sessao.motor,
+      autor: pause.autor, chave: pause.chave, modelo: pause.modelo, esforco: pause.esforco, instructions: pause.instrucoes,
+      permissao: chat.alvo.tipo === 'planejar' ? 'leitura' : minPermission(pause.permissao, this.permission()),
+      pedido: pause.pedido, pausa: pause, passo: wf?.passo, totalPassos: wf?.definicao.passos.length,
+      workflow: wf?.definicao.nome, estado: wf, respostas: wf?.definicao.passos[wf.passo - 1]?.respostas,
+      planner: chat.alvo.tipo === 'planejar' ? (this.deps.plannerConfig?.().config ?? this.deps.config()) : undefined,
+    });
+  }
+
   private async runWorkflow(
     chat: Chat, cwd: string, nome: string, original: string, signal: AbortSignal,
-    retomar?: { desde: number; vars: Vars; anterior?: { agente: string; saida: string } },
+    retomar?: { desde: number; vars: Vars; anterior?: { agente: string; saida: string }; resposta?: { pause: Pause; texto: string } },
   ): Promise<void> {
-    const cfg = this.deps.config();
-    const wf = cfg.workflows.find((w) => w.nome === nome);
+    const paused = retomar?.resposta?.pause.workflow;
+    const cfg = paused ? undefined : this.deps.config();
+    const wf = paused?.definicao ?? cfg?.workflows.find((w) => w.nome === nome);
     if (!wf) return this.fail(chat.id, `O workflow "${nome}" não existe mais no repositório de configuração.`);
     if (!wf.passos.length) return this.fail(chat.id, `O workflow "${nome}" não tem passos.`);
-    const faltando = wf.passos.map((p) => p.agente).filter((n) => !cfg.agents.some((a) => a.nome === n));
-    if (faltando.length) return this.fail(chat.id, `O workflow "${nome}" usa agentes que não existem: ${[...new Set(faltando)].join(', ')}.`);
     // Valida antes de rodar: um erro no meio do caminho gastaria os passos anteriores à toa.
-    const problemas = workflowProblems(wf, cfg.agents);
+    const problemas = cfg ? workflowProblems(wf, cfg.agents) : [];
     if (problemas.length) return this.fail(chat.id, [`O workflow "${nome}" tem problemas; corrija antes de rodar:`, ...problemas.map((p) => `- ${p}`)].join('\n'));
 
     if (retomar && (retomar.desde < 1 || retomar.desde > wf.passos.length)) return this.fail(chat.id, `O workflow "${nome}" não tem o passo ${retomar.desde}.`);
+    const agentes = paused?.agentes ?? cfg!.agents.filter((a) => wf.passos.some((s) => s.agente === a.nome))
+      .map((a) => ({
+        nome: a.nome, motor: a.motor, modelo: a.modelo, esforco: a.esforco, permissao: a.permissao,
+        instrucoes: [buildInstructions(a, cfg!.skills), QUESTION_INSTRUCTION].join('\n\n'),
+      }));
 
     let anterior = retomar?.anterior;
     // Variáveis do workflow: o pedido, a saída anterior e as respostas de cada passo (a mais nova vale).
@@ -257,35 +505,40 @@ export class Runner {
     for (const [i, passo] of wf.passos.entries()) {
       if (retomar && i + 1 < retomar.desde) continue;
       if (signal.aborted) return;
-      const agent = cfg.agents.find((a) => a.nome === passo.agente)!;
-      if (passo.se) {
+      const resposta = retomar?.desde === i + 1 ? retomar.resposta : undefined;
+      const agent = agentes.find((a) => a.nome === passo.agente);
+      if (!resposta && !agent) return this.fail(chat.id, `O agente "${passo.agente}" não existe mais.`);
+      if (!resposta && passo.se) {
         const c = evalCondition(passo.se, vars);
         if (!c.ok) {
           const falta = c.faltando.length ? ` (sem resposta para ${c.faltando.join(', ')})` : '';
           this.deps.emit({ tipo: 'mensagem', chatId: chat.id, mensagem: this.deps.store.addMessage({
-            chatId: chat.id, papel: 'info', autor: agent.nome, evento: 'pulado',
+            chatId: chat.id, papel: 'info', autor: passo.agente, evento: 'pulado',
             texto: `Passo ${i + 1} pulado: a condição (${describeCondition(passo.se)}) deu falso${falta}.`,
             passo: i + 1, totalPassos: wf.passos.length, workflow: wf.nome,
           }) });
           continue;
         }
       }
-      const saida = await this.turn({
+      const saida = resposta ? await this.resumeTurn(chat, cwd, signal, resposta.pause, resposta.texto) : await this.turn({
         chatId: chat.id, cwd, signal,
         prompt: stepTask(passo, original, anterior, vars),
         respostas: passo.respostas,
-        motor: agent.motor,
-        modelo: passo.modelo || agent.modelo,
-        esforco: passo.esforco || agent.esforco,
-        instructions: buildInstructions(agent, cfg.skills),
-        autor: agent.nome,
+        motor: agent!.motor,
+        modelo: passo.modelo || agent!.modelo,
+        esforco: passo.esforco || agent!.esforco,
+        instructions: agent!.instrucoes,
+        autor: passo.agente,
         permissao: this.permission(agent),
         passo: i + 1,
         totalPassos: wf.passos.length,
         workflow: wf.nome,
+        pedido: original,
+        estado: { definicao: wf, agentes, passo: i + 1, vars, anterior },
       });
       if (saida === undefined) return; // erro ou cancelado: o workflow para aqui
-      anterior = { agente: agent.nome, saida: saida.texto };
+      if (saida.pergunta) return;
+      anterior = { agente: passo.agente, saida: saida.texto };
       vars.anterior = saida.texto;
       Object.assign(vars, saida.respostas);
     }
@@ -300,14 +553,21 @@ export class Runner {
     passo?: number; totalPassos?: number; workflow?: string;
     /** Campos que o agente devolve num bloco JSON no fim (passo de workflow). */
     respostas?: AnswerField[];
-  }): Promise<{ texto: string; respostas: Vars } | undefined> {
+    pedido?: string;
+    pausa?: Pause;
+    estado?: Pause['workflow'];
+    planner?: Config;
+  }): Promise<{ texto: string; respostas: Vars; pergunta?: Pause['pergunta'] } | undefined> {
     const { store, emit } = this.deps;
     const meta = { passo: t.passo, totalPassos: t.totalPassos, workflow: t.workflow, modelo: t.modelo, esforco: t.esforco, permissao: t.permissao };
-    let saved = t.chave ? store.getSession(t.chatId, t.chave) : undefined;
+    // A tela passa a mostrar o turno já aqui: escolher a conta e ler o Git podem demorar.
+    emit({ tipo: 'inicio', chatId: t.chatId, autor: t.autor, ...meta });
+    emit({ tipo: 'status', chatId: t.chatId, texto: 'Escolhendo a conta…' });
+    let saved = t.pausa ? t.pausa.sessao : t.chave ? store.getSession(t.chatId, t.chave) : undefined;
     let conta: string;
     let aviso: string | undefined;
     try {
-      const r = await this.deps.accountDir(t.motor, saved?.motor === t.motor ? saved.conta : undefined);
+      const r = t.pausa ? t.pausa.sessao.conta : await this.deps.accountDir(t.motor, saved?.motor === t.motor ? saved.conta : undefined);
       if (r && typeof r === 'object') {
         conta = r.dir ?? '';
         aviso = r.aviso;
@@ -326,23 +586,37 @@ export class Runner {
     }
 
     // Estado dos arquivos antes do turno, para dizer no fim o que o agente mexeu.
-    const antes = await this.deps.changes?.snapshot(t.cwd).catch(() => undefined);
+    emit({ tipo: 'status', chatId: t.chatId, texto: 'Lendo o estado da pasta…' });
+    const antes = await comLimite(this.deps.changes?.snapshot(t.cwd), SNAPSHOT_MS);
+    emit({ tipo: 'status', chatId: t.chatId, texto: `Iniciando o ${t.motor === 'claude' ? 'Claude Code' : 'Codex'}…` });
     const arquivosDoTurno = async (): Promise<{ arquivos?: FileChange[] }> => {
       if (!antes || !this.deps.changes) return {};
       const arquivos = await this.deps.changes.since(t.cwd, antes).catch(() => []);
       return arquivos.length ? { arquivos } : {};
     };
 
-    for (let tentativa = 0; tentativa < 2; tentativa++) {
-      emit({ tipo: 'inicio', chatId: t.chatId, autor: t.autor, ...meta });
+    const fallbackPrompt = () => t.pausa
+      ? [`## Pedido original\n${t.pausa.pedido}`, `## Contexto do turno\n${t.pausa.prompt}`,
+          `## Pergunta\n${t.pausa.pergunta.pergunta}`, `## Resposta do usuário\n${t.prompt}`].join('\n\n')
+      : t.prompt;
+    let prompt = t.pausa && !saved?.sessionId ? fallbackPrompt() : t.prompt;
+    let retried = false;
+    let corrected = false;
+    let primeira = true;
+    for (;;) {
+      if (!primeira) emit({ tipo: 'inicio', chatId: t.chatId, autor: t.autor, ...meta });
+      primeira = false;
       const ferramentas: ToolUse[] = [];
+      const idsFerramenta = new Map<string, number>();
       let texto = '';
       let erro: string | undefined;
       let sessionId: string | undefined;
       try {
         for await (const ev of this.deps.runTurn({
-          engine: t.motor, prompt: t.prompt, cwd: t.cwd, model: t.modelo || undefined, effort: t.esforco || undefined, permission: t.permissao,
+          engine: t.motor, prompt, cwd: t.cwd, model: t.modelo || undefined, effort: t.esforco || undefined, permission: t.permissao,
           instructions: t.instructions, sessionId: saved?.sessionId, accountDir: conta || undefined, signal: t.signal,
+          approvalCommands: this.deps.approvalCommands?.(),
+          steer: (deliver) => this.setSteer(t.chatId, deliver),
         })) {
           if (ev.type === 'session') sessionId = ev.sessionId;
           else if (ev.type === 'text') {
@@ -350,8 +624,21 @@ export class Runner {
             emit({ tipo: 'texto', chatId: t.chatId, texto: ev.text });
           } else if (ev.type === 'tool') {
             const f = { name: ev.name, detail: toolDetail(ev.input) };
-            ferramentas.push(f);
-            emit({ tipo: 'ferramenta', chatId: t.chatId, ferramenta: f });
+            // O Claude avisa quando a ação começa (sem detalhe) e repete com o detalhe: mesma ação, mesmo id.
+            const conhecida = ev.id ? idsFerramenta.get(ev.id) : undefined;
+            if (conhecida !== undefined) ferramentas[conhecida] = f;
+            else {
+              if (ev.id) idsFerramenta.set(ev.id, ferramentas.length);
+              ferramentas.push(f);
+            }
+            emit({ tipo: 'ferramenta', chatId: t.chatId, ferramenta: f, indice: conhecida ?? ferramentas.length - 1 });
+          } else if (ev.type === 'approval') {
+            ev.respond(t.permissao === 'comandos' && await this.waitForApproval(t.chatId, ev, t.signal));
+          } else if (ev.type === 'steer-failed') {
+            // O CLI recusou a mensagem do meio do turno: ela volta para o início da fila.
+            this.queues.set(t.chatId, [{ id: randomUUID(), texto: ev.text }, ...(this.queues.get(t.chatId) ?? [])]);
+            emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'info', texto: 'A mensagem não entrou no turno: ela sai em seguida.' }) });
+            this.emitQueue(t.chatId);
           } else if (ev.type === 'done') {
             texto = ev.text || texto;
             sessionId = ev.sessionId ?? sessionId;
@@ -369,21 +656,51 @@ export class Runner {
       }
       if (erro !== undefined) {
         // Sessão sumiu do disco (CLI limpou, outra máquina): começa uma nova uma vez.
-        if (saved && tentativa === 0 && SESSAO_PERDIDA.test(erro) && t.chave) {
-          store.clearSession(t.chatId, t.chave);
+        if (saved?.sessionId && !retried && SESSAO_PERDIDA.test(erro)) {
+          if (t.chave) store.clearSession(t.chatId, t.chave);
           saved = undefined;
+          retried = true;
+          prompt = fallbackPrompt();
           continue;
         }
         emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'error', autor: t.autor, texto: erro, ferramentas, ...meta, ...(await arquivosDoTurno()) }) });
         return undefined;
       }
       if (t.chave && sessionId) store.setSession(t.chatId, t.chave, { sessionId, motor: t.motor, conta });
-      const r = extractAnswers(texto, t.respostas ?? []);
+      const answers = extractAnswers(texto, t.respostas ?? []);
+      const question = t.pedido !== undefined ? extractQuestion(answers.texto) : { texto: answers.texto };
+      let proposta: Proposal | undefined;
+      if (t.planner && !question.pergunta) {
+        try {
+          ({ texto, proposta } = extractProposal(texto, t.planner));
+        } catch (err) {
+          if (!corrected) {
+            corrected = true;
+            const session = sessionId ?? saved?.sessionId;
+            saved = { sessionId: session, motor: t.motor, conta };
+            prompt = `Corrija a proposta para o pedido a seguir.\nPedido: ${fallbackPrompt()}\nErro de validação: ${(err as Error).message}\nProposta anterior:\n${texto}`;
+            continue;
+          }
+          this.fail(t.chatId, `Proposta inválida: ${(err as Error).message}`);
+          return;
+        }
+      }
+      if (question.pergunta) {
+        const pause: Omit<Pause, 'mensagemId'> = {
+          pergunta: question.pergunta, sessao: { sessionId: sessionId ?? saved?.sessionId, motor: t.motor, conta },
+          pedido: t.pedido!, prompt: t.pausa?.prompt ?? t.prompt, autor: t.autor, chave: t.chave, modelo: t.modelo,
+          esforco: t.esforco, instrucoes: t.instructions, permissao: t.permissao, workflow: t.estado,
+        };
+        emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({
+          chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: question.texto, ferramentas, pergunta: question.pergunta, ...meta, ...(await arquivosDoTurno()),
+        }, pause) });
+        return { texto: question.texto, respostas: {}, pergunta: question.pergunta };
+      }
+      const r = t.planner ? { texto, respostas: answers.respostas } : answers;
       const respostas = Object.keys(r.respostas).length ? r.respostas as Record<string, string | number | boolean> : undefined;
-      emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: r.texto, ferramentas, respostas, ...meta, ...(await arquivosDoTurno()) }) });
+      emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'assistant', autor: t.autor, texto: r.texto, ferramentas, respostas, proposta, ...meta, ...(await arquivosDoTurno()) }, t.pausa ? null : undefined) });
       return r;
     }
-    return undefined;
   }
 
   /** Nível do turno: o que o agente pede, limitado pelo teto da máquina. Sem pedido, o próprio teto. */

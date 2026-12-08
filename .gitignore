@@ -8,3 +8,6 @@ out/
 # Agentes, skills e workflows ficam no repositório de cada equipe, nunca aqui.
 cardume-config/
 orca-config/
+
+# Dump temporário dos tipos do protocolo do Codex
+.cardume-protocolo-tmp/

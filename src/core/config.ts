@@ -435,7 +435,7 @@ export function saveWorkflow(root: string, w: { nome: string; descricao?: string
   const arquivo = `workflows/${w.nome}.yaml`;
   if (arquivo !== antigo && existsSync(join(root, arquivo))) throw new Error(`Já existe um workflow "${w.nome}".`);
   mkdirSync(join(root, 'workflows'), { recursive: true });
-  writeFileSync(join(root, arquivo), serializeWorkflow(w), 'utf8');
+  writeFileSync(join(root, arquivo), serializeWorkflow(w), { encoding: 'utf8', flag: arquivo === antigo ? 'w' : 'wx' });
   if (antigo && antigo !== arquivo) rmSync(join(root, antigo), { force: true });
   return arquivo;
 }

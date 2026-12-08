@@ -6,7 +6,7 @@
 // argumentos: aqui um shim que não for do npm é recusado com mensagem clara.
 // Acrescentado: scripts .js/.mjs rodam com o Node atual (usado pelos testes).
 
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 
@@ -90,7 +90,9 @@ export function spawnable(bin: string, args: string[]): Spawnable {
 /** Para o processo e os filhos. No Windows não há sinais: o taskkill leva a árvore toda. */
 export function killTree(pid: number): void {
   if (isWin) {
-    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+    const task = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    task.once('error', () => { try { process.kill(pid); } catch { /* já saiu */ } });
+    task.unref();
     return;
   }
   try {

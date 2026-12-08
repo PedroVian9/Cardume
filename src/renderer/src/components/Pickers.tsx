@@ -8,7 +8,7 @@ import { Avatar } from './ui/avatar';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { EngineIcon, ENGINE_LABEL } from './EngineDot';
 
-export const targetKey = (t: ChatTarget) => (t.tipo === 'direto' ? `direto:${t.motor}` : `${t.tipo}:${t.nome}`);
+export const targetKey = (t: ChatTarget) => `${t.tipo}:${'motor' in t ? t.motor : t.nome}`;
 
 /** Menu de quem responde no chat: agentes, workflows ou o CLI direto. */
 export function TargetMenu({ config, value, onChange, children, align = 'start', side }: {
@@ -33,6 +33,12 @@ export function TargetMenu({ config, value, onChange, children, align = 'start',
         {config?.workflows.map((w) => (
           <MenuItem key={w.nome} icon={<WorkflowIcon />} hint={`${w.passos.length} passos`} checked={cur === `workflow:${w.nome}`}
             onSelect={() => onChange({ tipo: 'workflow', nome: w.nome })}>{w.nome}</MenuItem>
+        ))}
+        <MenuSeparator />
+        <MenuLabel>Planejar</MenuLabel>
+        {ENGINES.map((m) => (
+          <MenuItem key={m} icon={<EngineIcon motor={m} />} checked={cur === `planejar:${m}`}
+            onSelect={() => onChange({ tipo: 'planejar', motor: m })}>Planejar com {ENGINE_LABEL[m]}</MenuItem>
         ))}
         <MenuSeparator />
         <MenuLabel>Sem agente</MenuLabel>

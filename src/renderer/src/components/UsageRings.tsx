@@ -16,7 +16,7 @@ let cache: Partial<Record<EngineName, UsageInfo>> = {};
 const listeners = new Set<() => void>();
 let loading: Promise<void> | null = null;
 
-/** Lê os limites (o processo principal guarda por 2 minutos). */
+/** Lê os limites (o processo principal controla o ritmo e guarda a última leitura boa). */
 export function loadUsage(atualizar = false): Promise<void> {
   if (loading && !atualizar) return loading;
   loading = window.cardume.usage(atualizar).then((u) => {
@@ -32,10 +32,13 @@ function useUsage() {
     const l = () => force((n) => n + 1);
     listeners.add(l);
     void loadUsage();
-    const timer = setInterval(() => void loadUsage(), REFRESH_MS);
-    // Depois de cada resposta o uso muda: relê (o cache do processo principal segura o ritmo).
-    const off = window.cardume.onRunEvent((ev) => { if (ev.tipo === 'fim') void loadUsage(); });
-    return () => { listeners.delete(l); clearInterval(timer); off(); };
+    // Com a janela escondida não consulta; ao voltar, atualiza.
+    const refresh = () => { if (!document.hidden) void loadUsage(); };
+    const timer = setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    // Depois de cada resposta o uso muda: relê (o processo principal segura o ritmo).
+    const off = window.cardume.onRunEvent((ev) => { if (ev.tipo === 'fim') refresh(); });
+    return () => { listeners.delete(l); clearInterval(timer); document.removeEventListener('visibilitychange', refresh); off(); };
   }, []);
   return cache;
 }

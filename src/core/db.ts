@@ -7,6 +7,10 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { EngineName, PermissionLevel } from '../engine/types.ts';
 import type { FileChange } from './changes.ts';
+import type { Question } from './question.ts';
+import type { Proposal } from './planner.ts';
+import type { Agent, Workflow } from './config.ts';
+import type { Vars } from './workflow.ts';
 
 export interface Project {
   id: string;
@@ -18,11 +22,14 @@ export interface Project {
 export type ChatTarget =
   | { tipo: 'agente'; nome: string }
   | { tipo: 'workflow'; nome: string }
-  | { tipo: 'direto'; motor: EngineName };
+  | { tipo: 'direto'; motor: EngineName }
+  | { tipo: 'planejar'; motor: EngineName };
 
 export interface Chat {
   id: string;
-  projetoId: string;
+  projetoId?: string;
+  /** Repositório de configuração do agente em uma conversa sem projeto. */
+  repoAgente?: string;
   titulo: string;
   alvo: ChatTarget;
   /** Modelo escolhido no chat (vale para agente chamado direto e para o modo direto). */
@@ -35,6 +42,7 @@ export interface Chat {
   previa?: string;
   /** Fixada no topo da lista. */
   fixado?: boolean;
+  aguardando?: boolean;
 }
 
 /** info: aviso do Cardume na conversa (ex.: passo de workflow pulado). */
@@ -63,17 +71,19 @@ export interface Message {
   ferramentas?: ToolUse[];
   /** Respostas estruturadas que o passo devolveu (campo → valor). */
   respostas?: Record<string, string | number | boolean>;
+  pergunta?: Question;
+  proposta?: Proposal;
+  respostaPara?: string;
   /** Tipo do aviso (papel 'info'): passo pulado, refazer a partir de um passo, troca de conta. */
-  evento?: 'pulado' | 'refazer' | 'conta';
+  evento?: 'pulado' | 'refazer' | 'conta' | 'encerrado';
   /** Arquivos que o agente mexeu neste turno (pasta do projeto no Git). */
   arquivos?: FileChange[];
   criadoEm: number;
 }
 
 /** Mensagem encontrada na busca: o chat e um trecho em volta do termo. */
-export interface MessageHit {
+export interface MessageHit extends Pick<Chat, 'projetoId' | 'alvo'> {
   chatId: string;
-  projetoId: string;
   titulo: string;
   trecho: string;
   criadoEm: number;
@@ -85,23 +95,48 @@ export interface SessionRow {
   conta: string;
 }
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS projects (
-  id TEXT PRIMARY KEY, nome TEXT NOT NULL, pasta TEXT NOT NULL, criado_em INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS chats (
+export interface Pause {
+  mensagemId: string;
+  pergunta: Question;
+  sessao: Omit<SessionRow, 'sessionId'> & { sessionId?: string };
+  pedido: string;
+  prompt: string;
+  autor: string;
+  chave?: string;
+  modelo?: string;
+  esforco?: string;
+  instrucoes?: string;
+  permissao: PermissionLevel;
+  workflow?: {
+    definicao: Workflow;
+    agentes: Pick<Agent, 'nome' | 'motor' | 'modelo' | 'esforco' | 'permissao' | 'instrucoes'>[];
+    passo: number;
+    vars: Vars;
+    anterior?: { agente: string; saida: string };
+  };
+}
+
+const CHAT_COLUMNS = `(
   id TEXT PRIMARY KEY,
-  projeto_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  projeto_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  repo_agente TEXT,
   titulo TEXT NOT NULL,
   alvo TEXT NOT NULL,
   modelo TEXT,
   esforco TEXT,
   fixado INTEGER NOT NULL DEFAULT 0,
   criado_em INTEGER NOT NULL,
-  atualizado_em INTEGER NOT NULL
+  atualizado_em INTEGER NOT NULL,
+  CHECK ((projeto_id IS NOT NULL AND repo_agente IS NULL) OR
+    (projeto_id IS NULL AND repo_agente IS NOT NULL AND json_extract(alvo, '$.tipo') IS 'agente'))
+)`;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, nome TEXT NOT NULL, pasta TEXT NOT NULL, criado_em INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS chats_projeto ON chats(projeto_id, atualizado_em DESC);
+CREATE TABLE IF NOT EXISTS chats ${CHAT_COLUMNS};
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -122,6 +157,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   atualizado_em INTEGER NOT NULL,
   PRIMARY KEY (chat_id, chave)
 );
+CREATE TABLE IF NOT EXISTS pausas (
+  chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+  dados TEXT NOT NULL
+);
 `;
 
 type Row = Record<string, unknown>;
@@ -139,12 +178,33 @@ export class Store {
     const cols = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name));
     if (!cols.includes('esforco')) this.db.exec('ALTER TABLE chats ADD COLUMN esforco TEXT');
     if (!cols.includes('fixado')) this.db.exec('ALTER TABLE chats ADD COLUMN fixado INTEGER NOT NULL DEFAULT 0');
+    if (!cols.includes('repo_agente')) this.migrateChats();
+    this.db.exec(`CREATE INDEX IF NOT EXISTS chats_projeto ON chats(projeto_id, atualizado_em DESC);
+      CREATE INDEX IF NOT EXISTS chats_repo_agente ON chats(repo_agente, atualizado_em DESC) WHERE repo_agente IS NOT NULL;`);
     const r = this.db.prepare('SELECT MAX(seq) AS s FROM messages').get() as Row | undefined;
     this.seq = Number(r?.s ?? 0);
   }
 
   close(): void {
     this.db.close();
+  }
+
+  private migrateChats(): void {
+    // Filhos continuam referenciando `chats`. Desligar as FKs evita a cascata durante a troca da tabela.
+    this.db.exec('PRAGMA foreign_keys = OFF; BEGIN;');
+    try {
+      const cols = 'id, projeto_id, titulo, alvo, modelo, esforco, fixado, criado_em, atualizado_em';
+      this.db.exec(`CREATE TABLE chats_new ${CHAT_COLUMNS};
+        INSERT INTO chats_new (${cols}) SELECT ${cols} FROM chats;
+        DROP TABLE chats;
+        ALTER TABLE chats_new RENAME TO chats;
+        COMMIT;`);
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
 
   // Ajustes ------------------------------------------------------------------
@@ -197,8 +257,18 @@ export class Store {
   // Chats --------------------------------------------------------------------
 
   listChats(projetoId: string): Chat[] {
-    return (this.db.prepare(`SELECT c.*, (SELECT substr(m.texto, 1, 160) FROM messages m WHERE m.chat_id = c.id ORDER BY m.seq DESC LIMIT 1) AS previa
-      FROM chats c WHERE c.projeto_id = ? ORDER BY c.atualizado_em DESC`).all(projetoId) as Row[]).map(toChat);
+    return this.listChatsBy('projeto_id', projetoId);
+  }
+
+  listAgentChats(repoAgente: string): Chat[] {
+    return this.listChatsBy('repo_agente', repoAgente);
+  }
+
+  private listChatsBy(col: 'projeto_id' | 'repo_agente', id: string): Chat[] {
+    return (this.db.prepare(`SELECT c.*,
+      (SELECT substr(m.texto, 1, 160) FROM messages m WHERE m.chat_id = c.id ORDER BY m.seq DESC LIMIT 1) AS previa,
+      EXISTS(SELECT 1 FROM pausas p WHERE p.chat_id = c.id) AS aguardando
+      FROM chats c WHERE c.${col} = ? ORDER BY c.atualizado_em DESC`).all(id) as Row[]).map(toChat);
   }
 
   getChat(id: string): Chat | undefined {
@@ -207,16 +277,30 @@ export class Store {
   }
 
   createChat(projetoId: string, alvo: ChatTarget, modelo?: string): Chat {
+    return this.insertChat({ projetoId, alvo, modelo });
+  }
+
+  createAgentChat(repoAgente: string, nome: string, modelo?: string, esforco?: string): Chat {
+    return this.insertChat({ repoAgente, alvo: { tipo: 'agente', nome }, modelo, esforco });
+  }
+
+  renameChatAgent(repoAgente: string, de: string, para: string): void {
+    this.db.prepare(`UPDATE chats SET alvo = json_set(alvo, '$.nome', ?)
+      WHERE repo_agente = ? AND json_extract(alvo, '$.nome') = ?`).run(para, repoAgente, de);
+  }
+
+  private insertChat(fields: Pick<Chat, 'projetoId' | 'repoAgente' | 'alvo' | 'modelo' | 'esforco'>): Chat {
     const now = Date.now();
-    const c: Chat = { id: randomUUID(), projetoId, titulo: 'Nova conversa', alvo, modelo, criadoEm: now, atualizadoEm: now };
-    this.db.prepare('INSERT INTO chats (id, projeto_id, titulo, alvo, modelo, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(c.id, projetoId, c.titulo, JSON.stringify(alvo), modelo ?? null, now, now);
+    const c: Chat = { ...fields, id: randomUUID(), titulo: 'Nova conversa', criadoEm: now, atualizadoEm: now };
+    this.db.prepare('INSERT INTO chats (id, projeto_id, repo_agente, titulo, alvo, modelo, esforco, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.id, c.projetoId ?? null, c.repoAgente ?? null, c.titulo, JSON.stringify(c.alvo), c.modelo ?? null, c.esforco ?? null, now, now);
     return c;
   }
 
   updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>): Chat {
     const c = this.getChat(id);
     if (!c) throw new Error('Chat não encontrado.');
+    if (c.repoAgente && patch.alvo) throw new Error('Esta conversa pertence ao agente que a iniciou.');
     const next = { ...c, ...patch };
     this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, esforco = ?, fixado = ? WHERE id = ?')
       .run(next.titulo.trim() || c.titulo, JSON.stringify(next.alvo), next.modelo || null, next.esforco || null, next.fixado ? 1 : 0, id);
@@ -238,31 +322,52 @@ export class Store {
     return (this.db.prepare('SELECT * FROM messages WHERE chat_id = ? ORDER BY seq').all(chatId) as Row[]).map(toMessage);
   }
 
-  addMessage(m: Omit<Message, 'id' | 'criadoEm'>): Message {
+  addMessage(m: Omit<Message, 'id' | 'criadoEm'>, pausa?: Omit<Pause, 'mensagemId'> | null): Message {
     const msg: Message = { ...m, id: randomUUID(), criadoEm: Date.now() };
     const { id, chatId, papel, autor, texto, criadoEm, ...meta } = msg;
-    this.db.prepare('INSERT INTO messages (id, chat_id, papel, autor, texto, meta, criado_em, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, chatId, papel, autor ?? null, texto, JSON.stringify(meta), criadoEm, ++this.seq);
-    this.touchChat(chatId);
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('INSERT INTO messages (id, chat_id, papel, autor, texto, meta, criado_em, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, chatId, papel, autor ?? null, texto, JSON.stringify(meta), criadoEm, ++this.seq);
+      if (pausa) {
+        this.db.prepare('INSERT INTO pausas (chat_id, dados) VALUES (?, ?) ON CONFLICT(chat_id) DO UPDATE SET dados = excluded.dados')
+          .run(chatId, JSON.stringify({ ...pausa, mensagemId: id }));
+      } else if (pausa === null) this.clearPause(chatId);
+      this.touchChat(chatId);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
     return msg;
   }
 
+  getPause(chatId: string): Pause | undefined {
+    const r = this.db.prepare('SELECT dados FROM pausas WHERE chat_id = ?').get(chatId) as Row | undefined;
+    return r && JSON.parse(String(r.dados)) as Pause;
+  }
+
+  clearPause(chatId: string): void {
+    this.db.prepare('DELETE FROM pausas WHERE chat_id = ?').run(chatId);
+  }
+
   /** Busca no texto das mensagens (a mais nova de cada chat primeiro). */
-  searchMessages(termo: string, limite = 40): MessageHit[] {
+  searchMessages(termo: string, limite = 40, repoAgente?: string): MessageHit[] {
     const t = termo.trim();
     if (!t) return [];
     const like = `%${t.replace(/[!%_]/g, (c) => `!${c}`)}%`;
-    const rows = this.db.prepare(`SELECT m.chat_id, m.texto, m.criado_em, c.projeto_id, c.titulo FROM messages m
+    const rows = this.db.prepare(`SELECT m.chat_id, m.texto, m.criado_em, c.projeto_id, c.alvo, c.titulo FROM messages m
       JOIN chats c ON c.id = m.chat_id
       WHERE m.papel IN ('user', 'assistant') AND m.texto LIKE ? ESCAPE '!'
-      ORDER BY m.seq DESC LIMIT ?`).all(like, limite * 5) as Row[];
+        AND (c.projeto_id IS NOT NULL OR c.repo_agente = ?)
+      ORDER BY m.seq DESC LIMIT ?`).all(like, repoAgente ?? null, limite * 5) as Row[];
     const out: MessageHit[] = [];
     const seen = new Set<string>();
     for (const r of rows) {
       const chatId = String(r.chat_id);
       if (seen.has(chatId)) continue;
       seen.add(chatId);
-      out.push({ chatId, projetoId: String(r.projeto_id), titulo: String(r.titulo), trecho: snippet(String(r.texto), t), criadoEm: Number(r.criado_em) });
+      out.push({ chatId, ...chatLocation(r), titulo: String(r.titulo), trecho: snippet(String(r.texto), t), criadoEm: Number(r.criado_em) });
       if (out.length >= limite) break;
     }
     return out;
@@ -304,16 +409,21 @@ function toProject(r: Row): Project {
 function toChat(r: Row): Chat {
   return {
     id: String(r.id),
-    projetoId: String(r.projeto_id),
+    ...chatLocation(r),
+    ...(r.repo_agente ? { repoAgente: String(r.repo_agente) } : {}),
     titulo: String(r.titulo),
-    alvo: JSON.parse(String(r.alvo)) as ChatTarget,
     modelo: r.modelo ? String(r.modelo) : undefined,
     esforco: r.esforco ? String(r.esforco) : undefined,
     criadoEm: Number(r.criado_em),
     atualizadoEm: Number(r.atualizado_em),
     ...(Number(r.fixado) ? { fixado: true } : {}),
+    ...(Number(r.aguardando) ? { aguardando: true } : {}),
     ...(r.previa ? { previa: String(r.previa).replace(/\s+/g, ' ').trim() } : {}),
   };
+}
+
+function chatLocation(r: Row): Pick<Chat, 'projetoId' | 'alvo'> {
+  return { ...(r.projeto_id ? { projetoId: String(r.projeto_id) } : {}), alvo: JSON.parse(String(r.alvo)) as ChatTarget };
 }
 
 function toMessage(r: Row): Message {

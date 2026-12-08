@@ -48,6 +48,13 @@ export interface RunOptions {
   bin?: string;
   /** Cancela a execução. */
   signal?: AbortSignal;
+  /**
+   * Mensagens do usuário no meio do turno. O motor chama com a função de entrega quando o turno
+   * aceita mensagens (ela devolve false se não deu para entregar) e com undefined quando para de aceitar.
+   */
+  steer?: (deliver: ((text: string) => boolean) | undefined) => void;
+  /** Prefixos locais que o Cardume exige aprovar. */
+  approvalCommands?: readonly string[];
 }
 
 export interface Usage {
@@ -58,8 +65,12 @@ export interface Usage {
 export type EngineEvent =
   | { type: 'session'; sessionId: string }
   | { type: 'text'; text: string }
-  | { type: 'tool'; name: string; input?: unknown }
+  /** O mesmo `id` repetido atualiza a ação (o Claude avisa o início e depois manda o detalhe). */
+  | { type: 'tool'; id?: string; name: string; input?: unknown }
+  | { type: 'approval'; command: string; cwd: string; signal: AbortSignal; respond: (approved: boolean) => void }
   | { type: 'done'; sessionId?: string; text: string; usage?: Usage }
+  /** Uma mensagem entregue no meio do turno foi recusada pelo CLI (o turno acabou antes). */
+  | { type: 'steer-failed'; text: string }
   | { type: 'error'; message: string };
 
 export interface CommandSpec {

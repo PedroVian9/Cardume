@@ -12,6 +12,6 @@ export const PERMISSION_LABEL: Record<PermissionLevel, string> = {
 export const PERMISSION_HINT: Record<PermissionLevel, string> = {
   leitura: 'Lê o projeto, não muda nada.',
   editar: 'Edita arquivos na pasta do projeto. Comandos são negados no Claude Code.',
-  comandos: 'Edita e roda comandos (testes, build). No Codex, só dentro da pasta do projeto.',
-  total: 'Sem checagem nenhuma, como --dangerously-skip-permissions. Pode mexer em qualquer coisa do computador.',
+  comandos: 'Edita e roda comandos. Os prefixos sensíveis exigem aprovação a cada execução.',
+  total: 'Executa com acesso total ao computador e sem as aprovações do Cardume.',
 };

@@ -28,6 +28,8 @@ export interface UsageInfo {
   plano?: string;
   /** Por que não deu para ler (CLI antigo, sem login, chave de API...). */
   erro?: string;
+  /** A leitura falhou (vale tentar depois). Diferente de a conta não ter limites. */
+  falhou?: boolean;
   lidoEm: number;
 }
 
@@ -49,7 +51,11 @@ const clamp = (n: number) => Math.max(0, Math.min(100, n));
 export function parseClaudeUsage(raw: unknown): Omit<UsageInfo, 'motor' | 'lidoEm'> {
   const r = raw as { rate_limits_available?: unknown; rate_limits?: Record<string, unknown> | null; subscription_type?: unknown } | null;
   const plano = typeof r?.subscription_type === 'string' ? cap(r.subscription_type) : undefined;
-  if (!r || r.rate_limits_available !== true || !r.rate_limits) {
+  // O CLI diz que a conta tem limites mas não trouxe os números: a consulta dele falhou (ex.: HTTP 429).
+  if (!r || (r.rate_limits_available === true && !r.rate_limits)) {
+    return { janelas: [], plano, falhou: true, erro: 'Não deu para ler o uso agora. Tente em alguns minutos.' };
+  }
+  if (r.rate_limits_available !== true || !r.rate_limits) {
     return { janelas: [], plano, erro: 'Esta conta não tem limites de assinatura (chave de API ou plano sem limites).' };
   }
   const win = (key: string, minutos: number): UsageWindow | undefined => {
@@ -93,7 +99,7 @@ export function claudeUsage(opts: { accountDir?: string; bin?: string; timeoutMs
     try {
       target = spawnable(opts.bin ?? 'claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']);
     } catch (err) {
-      resolve({ motor: 'claude', janelas: [], erro: (err as Error).message, lidoEm });
+      resolve({ motor: 'claude', janelas: [], erro: (err as Error).message, falhou: true, lidoEm });
       return;
     }
     const env: NodeJS.ProcessEnv = { ...process.env, ...target.env };
@@ -109,9 +115,9 @@ export function claudeUsage(opts: { accountDir?: string; bin?: string; timeoutMs
       if (child.pid) killTree(child.pid);
       resolve({ motor: 'claude', lidoEm, ...info });
     };
-    const timer = setTimeout(() => finish({ janelas: [], erro: 'O Claude Code demorou demais para responder.' }), opts.timeoutMs ?? 25_000);
-    child.on('error', (err) => finish({ janelas: [], erro: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude Code não instalado.' : err.message }));
-    child.on('close', () => finish({ janelas: [], erro: 'O Claude Code fechou sem responder.' }));
+    const timer = setTimeout(() => finish({ janelas: [], falhou: true, erro: 'O Claude Code demorou demais para responder.' }), opts.timeoutMs ?? 25_000);
+    child.on('error', (err) => finish({ janelas: [], falhou: true, erro: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude Code não instalado.' : err.message }));
+    child.on('close', () => finish({ janelas: [], falhou: true, erro: 'O Claude Code fechou sem responder.' }));
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       buf += chunk;
       let i;
@@ -124,7 +130,7 @@ export function claudeUsage(opts: { accountDir?: string; bin?: string; timeoutMs
         if (j.type !== 'control_response' || j.response?.request_id !== 'cardume-usage') continue;
         if (j.response.subtype === 'error') {
           const msg = String(j.response.error ?? '');
-          finish({ janelas: [], erro: /unsupported|unknown/i.test(msg) ? 'Atualize o Claude Code para ver os limites.' : msg || 'Falha ao ler os limites.' });
+          finish({ janelas: [], falhou: true, erro: /unsupported|unknown/i.test(msg) ? 'Atualize o Claude Code para ver os limites.' : msg || 'Falha ao ler os limites.' });
         } else {
           finish(parseClaudeUsage(j.response.response));
         }
@@ -141,10 +147,10 @@ export async function codexUsage(accountDir?: string, bin?: string): Promise<Usa
   try {
     const res = await codexRpc([{ method: 'account/rateLimits/read' }], { accountDir, bin, timeoutMs: 20_000 });
     const r = Object.values(res)[0];
-    if (r?.error) return { motor: 'codex', janelas: [], erro: r.error.message ?? 'Falha ao ler os limites.', lidoEm };
+    if (r?.error) return { motor: 'codex', janelas: [], erro: r.error.message ?? 'Falha ao ler os limites.', falhou: true, lidoEm };
     return { motor: 'codex', lidoEm, ...parseCodexUsage(r?.result) };
   } catch (err) {
-    return { motor: 'codex', janelas: [], erro: (err as Error).message, lidoEm };
+    return { motor: 'codex', janelas: [], erro: (err as Error).message, falhou: true, lidoEm };
   }
 }
 

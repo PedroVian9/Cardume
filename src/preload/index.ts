@@ -7,7 +7,9 @@ const METODOS = [
   'repo', 'defaultRepoDir', 'cloneRepo', 'useRepo', 'forgetRepo', 'config', 'repoStatus', 'loadUpdates', 'pushChanges',
   'saveAgent', 'saveWorkflow', 'deleteConfigFile', 'saveSkill', 'deleteSkill',
   'projects', 'addProject', 'renameProject', 'deleteProject',
-  'chats', 'createChat', 'updateChat', 'deleteChat', 'messages', 'searchMessages', 'fileDiff', 'send', 'rerun', 'cancel', 'running',
+  'chats', 'agentChats', 'createChat', 'createAgentChat', 'updateChat', 'deleteChat', 'messages', 'searchMessages', 'fileDiff', 'send', 'rerun', 'cancel', 'running', 'liveState', 'queue', 'unqueue', 'steerNow',
+  'pause', 'discardPause', 'confirmProposal',
+  'pendingApproval', 'answerApproval', 'approvalCommands', 'setApprovalCommands',
   'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
   'cliVersions', 'updateCli', 'engines', 'models', 'usage', 'autoSwitch', 'setAutoSwitch', 'permissionCeiling', 'setPermissionCeiling',
   'pickFolder', 'openPath', 'appUpdate', 'installUpdate',
@@ -21,7 +23,7 @@ api.onRunEvent = (fn) => {
 };
 
 api.onOpenChat = (fn) => {
-  const h = (_: unknown, ev: { chatId: string; projetoId: string }) => fn(ev);
+  const h = (_: unknown, ev: Parameters<typeof fn>[0]) => fn(ev);
   ipcRenderer.on('open-chat', h);
   return () => ipcRenderer.removeListener('open-chat', h);
 };

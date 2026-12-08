@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Chat, Config, ConfigRepo, LoadResult, Project, RepoStatus } from '../../shared/api';
-import { Sidebar, type Selection } from './components/Sidebar';
+import { Sidebar, chatSelection, type Selection } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { AgentForm } from './components/AgentForm';
+import { AgentChatActions } from './components/AgentChatActions';
 import { WorkflowEditor } from './components/WorkflowEditor';
 import { RepoSetup } from './components/RepoSetup';
 import { NewSession } from './components/NewSession';
@@ -33,17 +34,18 @@ export function App() {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [chats, setChats] = useState<Record<string, Chat[]>>({});
+  const [agentChats, setAgentChats] = useState<Chat[]>([]);
   const [running, setRunning] = useState<Set<string>>(new Set());
   // Rosto na lista: terminou sem você ver (avisando) ou a última resposta foi erro (falhou).
   const [unread, setUnread] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Set<string>>(new Set());
   const [sel, setSel] = useState<Selection>({ tab: 'projetos', novo: true });
-  const selChatRef = useRef(sel.chatId);
-  selChatRef.current = sel.chatId;
+  const visibleChatId = sel.agentFile ? undefined : sel.chatId;
+  const selChatRef = useRef(visibleChatId);
+  selChatRef.current = visibleChatId;
   useEffect(() => {
-    const id = sel.chatId;
-    if (id) setUnread((s) => without(s, id));
-  }, [sel.chatId]);
+    if (visibleChatId) setUnread((s) => without(s, visibleChatId));
+  }, [visibleChatId]);
 
   // Ctrl+N (Cmd+N no Mac): nova sessão na pasta da sessão aberta.
   const selRef = useRef(sel);
@@ -52,7 +54,10 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        setSel({ tab: 'projetos', projectId: selRef.current.tab === 'projetos' ? selRef.current.projectId : undefined, novo: true });
+        const current = selRef.current;
+        setSel(current.tab === 'agentes' && current.agentName && !current.agentFile
+          ? { tab: 'agentes', agentName: current.agentName, novo: true }
+          : { tab: 'projetos', projectId: current.tab === 'projetos' ? current.projectId : undefined, novo: true });
       }
       // Ctrl+K (Cmd+K): paleta de comandos.
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -65,7 +70,7 @@ export function App() {
   }, []);
 
   // Clique numa notificação do sistema: abre a conversa que terminou.
-  useEffect(() => window.cardume.onOpenChat(({ chatId, projetoId }) => setSel({ tab: 'projetos', projectId: projetoId, chatId })), []);
+  useEffect(() => window.cardume.onOpenChat((ev) => setSel(chatSelection(ev))), []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Primeiro uso: confere se claude e codex estão instalados e logados.
@@ -93,7 +98,11 @@ export function App() {
     }
   }, []);
 
-  const reloadChats = useCallback(async (projetoId: string) => {
+  const reloadChats = useCallback(async (projetoId?: string) => {
+    if (!projetoId) {
+      setAgentChats(await window.cardume.agentChats());
+      return;
+    }
     const list = await window.cardume.chats(projetoId);
     setChats((c) => ({ ...c, [projetoId]: list }));
   }, []);
@@ -120,6 +129,7 @@ export function App() {
   useEffect(() => {
     if (!repo) return;
     void reloadConfig();
+    void reloadChats();
     void checkStatus(true);
     const t = setInterval(() => void checkStatus(true), CHECK_EVERY_MS);
     const onFocus = () => void checkStatus(false);
@@ -128,11 +138,13 @@ export function App() {
       clearInterval(t);
       window.removeEventListener('focus', onFocus);
     };
-  }, [repo, reloadConfig, checkStatus]);
+  }, [repo, reloadConfig, reloadChats, checkStatus]);
 
   // Eventos de execução: o que está rodando e a lista de chats (título e ordem mudam).
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
+  const agentChatsRef = useRef(agentChats);
+  agentChatsRef.current = agentChats;
   useEffect(() => window.cardume.onRunEvent((ev) => {
     if (ev.tipo === 'inicio') {
       setRunning((s) => new Set(s).add(ev.chatId));
@@ -150,7 +162,7 @@ export function App() {
     }
     if (ev.tipo === 'mensagem') {
       const projetoId = Object.entries(chatsRef.current).find(([, l]) => l.some((c) => c.id === ev.chatId))?.[0];
-      if (projetoId) void reloadChats(projetoId);
+      if (projetoId || agentChatsRef.current.some((c) => c.id === ev.chatId)) void reloadChats(projetoId);
     }
   }), [reloadChats]);
 
@@ -192,7 +204,36 @@ export function App() {
   if (repo === null) return <RepoSetup onDone={(r) => setRepo(r)} />;
 
   const project = projects.find((p) => p.id === sel.projectId);
-  const chat = sel.projectId ? chats[sel.projectId]?.find((c) => c.id === sel.chatId) : undefined;
+  const chat = (sel.projectId ? chats[sel.projectId] : agentChats)?.find((c) => c.id === sel.chatId);
+
+  const select = (next: Selection) => {
+    if (next.tab === 'agentes' && next.agentName && !next.chatId && !next.agentFile && !next.novo) {
+      if (sel.agentName === next.agentName) {
+        if (sel.agentFile) setSel({ ...sel, agentFile: undefined });
+        return;
+      }
+      const latest = agentChats.find((c) => c.alvo.tipo === 'agente' && c.alvo.nome === next.agentName);
+      setSel(latest ? { ...next, chatId: latest.id } : { ...next, novo: true });
+      return;
+    }
+    setSel(next);
+  };
+
+  const updateChat = async (c: Chat, patch: { titulo?: string; fixado?: boolean }) => {
+    try {
+      await window.cardume.updateChat(c.id, patch);
+      await reloadChats(c.projetoId);
+    } catch (err) { alert(errMsg(err)); }
+  };
+
+  const deleteChat = async (c: Chat) => {
+    if (!confirm(`Apagar a conversa "${c.titulo}"? As mensagens somem deste computador.`)) return;
+    try {
+      await window.cardume.deleteChat(c.id);
+      await reloadChats(c.projetoId);
+      setSel((current) => current.chatId === c.id ? { ...current, chatId: undefined, novo: true } : current);
+    } catch (err) { alert(errMsg(err)); }
+  };
 
   let content;
   if (sel.tab === 'projetos') {
@@ -205,6 +246,7 @@ export function App() {
           config={config}
           running={running.has(chat.id)}
           onChatChange={() => void reloadChats(project.id)}
+          onConfigChange={afterConfigChange}
           onNewChat={() => setSel({ tab: 'projetos', projectId: project.id, novo: true })}
         />
       );
@@ -224,22 +266,36 @@ export function App() {
       );
     }
   } else if (sel.tab === 'agentes') {
-    const agent = config?.agents.find((a) => a.arquivo === sel.agentFile);
-    content = sel.agentFile ? (
-      <AgentForm
-        key={sel.agentFile}
-        agent={agent}
-        config={config}
-        onSaved={async (arquivo) => {
-          await afterConfigChange();
-          setSel({ tab: 'agentes', agentFile: arquivo });
+    const agent = config?.agents.find((a) => sel.agentFile ? a.arquivo === sel.agentFile : a.nome === sel.agentName);
+    const actions = sel.agentName && <AgentChatActions key={sel.agentName} agentName={agent?.titulo ?? sel.agentName}
+      agentChats={agentChats.filter((c) => c.alvo.tipo === 'agente' && c.alvo.nome === sel.agentName)}
+      config={config} activeChatId={sel.chatId} running={running} unread={unread} failed={failed}
+      onOpen={(c) => setSel(chatSelection({ ...c, chatId: c.id }))} onUpdate={updateChat} onDelete={deleteChat}
+      onNewChat={agent ? () => setSel({ tab: 'agentes', agentName: agent.nome, novo: true }) : undefined}
+      onConfigure={agent ? () => setSel({ ...sel, agentFile: agent.arquivo }) : undefined} />;
+    if (sel.agentFile) {
+      content = <AgentForm key={sel.agentFile} agent={agent} config={config}
+        onBack={sel.agentName ? () => setSel({ ...sel, agentFile: undefined }) : undefined}
+        onSaved={async (arquivo, nome) => {
+          await Promise.all([afterConfigChange(), reloadChats()]);
+          setSel((current) => current === sel ? { ...sel, agentFile: arquivo, agentName: nome } : current);
         }}
         onDeleted={async () => {
           await afterConfigChange();
           setSel({ tab: 'agentes' });
-        }}
-      />
-    ) : (
+        }} />;
+    } else if (chat && !sel.novo) {
+      content = <ChatView key={chat.id} chat={chat} config={config} running={running.has(chat.id)}
+        onChatChange={() => void reloadChats()} onConfigChange={afterConfigChange}
+        headerActions={actions} />;
+    } else if (agent) {
+      content = <NewSession key={agent.nome} fixedAgent={agent} projects={projects} chats={chats} config={config}
+        onProjectAdded={reloadProjects} headerActions={actions}
+        onCreated={async (c) => {
+          await reloadChats();
+          setSel((current) => current === sel ? chatSelection({ ...c, chatId: c.id }) : current);
+        }} />;
+    } else content = (
       <EmptyState icon={<Bot />} title="Agentes" text="Cada agente tem instruções, skills, um motor (Claude Code ou Codex) e um modelo. Fica em agents/<nome>.md no repositório da equipe.">
         <PillButton onClick={() => setSel({ tab: 'agentes', agentFile: 'novo' })}><Plus /> Novo agente</PillButton>
       </EmptyState>
@@ -292,7 +348,7 @@ export function App() {
     <div className="flex h-full bg-frame">
       <Sidebar
         sel={sel}
-        onSelect={setSel}
+        onSelect={select}
         repo={repo}
         config={config}
         configError={configError}
@@ -311,16 +367,8 @@ export function App() {
         onAccounts={() => setAccountsOpen(true)}
         onAddProject={addProject}
         onNewSession={(projetoId) => setSel({ tab: 'projetos', projectId: projetoId, novo: true })}
-        onUpdateChat={async (c, patch) => {
-          await window.cardume.updateChat(c.id, patch);
-          await reloadChats(c.projetoId);
-        }}
-        onDeleteChat={async (c) => {
-          if (!confirm(`Apagar a conversa "${c.titulo}"? As mensagens somem deste computador.`)) return;
-          await window.cardume.deleteChat(c.id);
-          await reloadChats(c.projetoId);
-          if (sel.chatId === c.id) setSel({ tab: 'projetos', projectId: c.projetoId, novo: true });
-        }}
+        onUpdateChat={updateChat}
+        onDeleteChat={deleteChat}
         onRemoveProject={async (p) => {
           if (!confirm(`Tirar o projeto "${p.nome}" do Cardume? A pasta continua no disco; as conversas dele somem.`)) return;
           await window.cardume.deleteProject(p.id);
@@ -330,6 +378,8 @@ export function App() {
         onChangeRepo={async () => {
           if (!confirm('Trocar o repositório de configuração? A pasta atual continua no disco.')) return;
           await window.cardume.forgetRepo();
+          setAgentChats([]);
+          setSel({ tab: 'projetos', novo: true });
           setConfig(null);
           setStatus(null);
           setRepo(null);
@@ -340,7 +390,7 @@ export function App() {
 
       <AccountsDialog open={accountsOpen} onOpenChange={setAccountsOpen} />
       <FirstRun open={firstRunOpen && !accountsOpen} onOpenChange={setFirstRunOpen} onAccounts={() => setAccountsOpen(true)} />
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} chats={chats} config={config} onSelect={setSel} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} projects={projects} chats={chats} agentChats={agentChats} config={config} onSelect={select} />
       <LoadResultDialog result={loadResult} onClose={() => setLoadResult(null)} />
       <PushDialog
         open={pushOpen}

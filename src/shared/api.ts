@@ -2,9 +2,9 @@
 // Só tipos: o renderer nunca importa código do Node.
 
 import type { AgentInput, Config, SkillInput, WorkflowStep } from '../core/config.ts';
-import type { Chat, ChatTarget, Message, MessageHit, Project } from '../core/db.ts';
+import type { Chat, ChatTarget, Message, MessageHit, Pause, Project } from '../core/db.ts';
 import type { LoadResult, RepoStatus } from '../core/git.ts';
-import type { RunEvent } from '../core/runner.ts';
+import type { LiveState, PendingApproval, QueuedMessage, RunEvent } from '../core/runner.ts';
 import type { EngineName, PermissionLevel } from '../engine/types.ts';
 import type { ModelInfo } from '../engine/models.ts';
 import type { UsageInfo } from '../engine/usage.ts';
@@ -14,7 +14,8 @@ export type { AnswerField, AnswerValue, Condition, FieldType, Operator, Recebe, 
 export type { Chat, ChatTarget, Message, MessageHit, Project, ToolUse } from '../core/db.ts';
 export type { FileChange } from '../core/changes.ts';
 export type { LoadResult, RepoStatus } from '../core/git.ts';
-export type { RunEvent } from '../core/runner.ts';
+export type { LiveState, PendingApproval, QueuedMessage, RunEvent } from '../core/runner.ts';
+export type { Proposal } from '../core/planner.ts';
 export type { EngineName, PermissionLevel } from '../engine/types.ts';
 export type { ModelInfo } from '../engine/models.ts';
 export type { UsageInfo, UsageWindow } from '../engine/usage.ts';
@@ -22,6 +23,11 @@ export type { UsageInfo, UsageWindow } from '../engine/usage.ts';
 export interface ConfigRepo {
   url?: string;
   pasta: string;
+}
+
+export interface PauseInfo {
+  mensagemId: string;
+  workflow?: Pick<NonNullable<Pause['workflow']>, 'definicao' | 'passo'>;
 }
 
 export interface AccountInfo {
@@ -93,8 +99,10 @@ export interface CardumeApi {
   renameProject(id: string, nome: string): Promise<void>;
   deleteProject(id: string): Promise<void>;
   chats(projetoId: string): Promise<Chat[]>;
+  agentChats(): Promise<Chat[]>;
   createChat(projetoId: string, alvo: ChatTarget, modelo?: string): Promise<Chat>;
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>): Promise<Chat>;
+  createAgentChat(nome: string, modelo?: string, esforco?: string): Promise<Chat>;
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'fixado'>>, descartarPausa?: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;
   messages(chatId: string): Promise<Message[]>;
   /** Diff de um arquivo do projeto em relação ao último commit. */
@@ -103,12 +111,24 @@ export interface CardumeApi {
   searchMessages(termo: string): Promise<MessageHit[]>;
   send(chatId: string, texto: string): Promise<void>;
   /** Refaz o último pedido do workflow a partir do passo (1-based). */
-  rerun(chatId: string, passo: number): Promise<void>;
+  rerun(chatId: string, passo: number, descartarPausa?: string): Promise<void>;
+  pause(chatId: string): Promise<PauseInfo | undefined>;
+  discardPause(chatId: string): Promise<void>;
+  confirmProposal(chatId: string, mensagemId: string, resumo: string): Promise<Chat>;
   cancel(chatId: string): Promise<void>;
   running(): Promise<string[]>;
+  /** O turno em andamento da conversa (texto e ações até agora), para reabrir a conversa no meio dele. */
+  liveState(chatId: string): Promise<LiveState | null>;
+  /** Mensagens esperando o turno acabar. `agora`: o turno em andamento aceita mensagem no meio. */
+  queue(chatId: string): Promise<{ fila: QueuedMessage[]; agora: boolean }>;
+  unqueue(chatId: string, id: string): Promise<void>;
+  /** Manda a mensagem da fila no meio do turno (ou na hora, se parada). False: o turno não aceita agora. */
+  steerNow(chatId: string, id: string): Promise<boolean>;
+  pendingApproval(chatId: string): Promise<PendingApproval | null>;
+  answerApproval(chatId: string, id: string, approved: boolean): Promise<boolean>;
   onRunEvent(fn: (ev: RunEvent) => void): () => void;
   /** Pedido para abrir um chat (clique numa notificação do sistema). */
-  onOpenChat(fn: (ev: { chatId: string; projetoId: string }) => void): () => void;
+  onOpenChat(fn: (ev: Pick<MessageHit, 'chatId' | 'projetoId' | 'alvo'>) => void): () => void;
 
   // Contas
   accounts(): Promise<AccountInfo[]>;
@@ -127,6 +147,8 @@ export interface CardumeApi {
   engines(): Promise<EnginesInfo>;
   /** Teto de permissão dos agentes nesta máquina. */
   permissionCeiling(): Promise<PermissionLevel>;
+  approvalCommands(): Promise<string[]>;
+  setApprovalCommands(commands: string[]): Promise<string[]>;
   setPermissionCeiling(nivel: PermissionLevel): Promise<PermissionLevel>;
   autoSwitch(): Promise<AutoSwitchConfig>;
   setAutoSwitch(c: Partial<AutoSwitchConfig>): Promise<AutoSwitchConfig>;
@@ -157,3 +179,7 @@ declare global {
     cardume: CardumeApi;
   }
 }
+
+/** Separa mensagens que o motor mandou em sequência no mesmo turno (cada uma vira uma bolha no chat). */
+export const MESSAGE_BREAK = '\n\n\u2063\n\n';
+export const splitMessages = (texto: string): string[] => texto.split(MESSAGE_BREAK).filter((t) => t.trim());
