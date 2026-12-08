@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,8 @@ import { codexTurn } from '../src/engine/codex-turn.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const fakeBin = join(fixtures, 'fake-cli.mjs');
-const workDir = mkdtempSync(join(tmpdir(), 'cardume-test-'));
+// Caminho real: no macOS o tmpdir fica em /var, link para /private/var, e o process.cwd() do CLI devolve o real.
+const workDir = realpathSync(mkdtempSync(join(tmpdir(), 'cardume-test-')));
 const recordFile = join(workDir, 'record.json');
 
 function useFake(output: string, extra: Record<string, string> = {}) {
