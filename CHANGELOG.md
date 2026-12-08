@@ -1,6 +1,6 @@
 # Changelog
 
-## Próxima versão
+## 0.12.0
 
 - O agente chamado com `@nome` aparece na sua mensagem com o avatar e o nome de exibição.
 - Cada resposta no chat começa com o avatar e o nome de quem respondeu, também na conversa com um agente só.
