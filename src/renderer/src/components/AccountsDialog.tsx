@@ -25,7 +25,7 @@ interface LoginState {
 /**
  * Contas: adicionar, logar, status e conta padrão de cada motor. O login roda o CLI oficial em
  * segundo plano (como o OpenBot): o navegador abre sozinho e aqui aparece o endereço, o código do
- * dispositivo e, se o CLI pedir, um campo para colar o código. O Orca nunca vê os tokens.
+ * dispositivo e, se o CLI pedir, um campo para colar o código. O Cardume nunca vê os tokens.
  */
 export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
@@ -37,13 +37,13 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
   const check = useCallback(async (a: AccountInfo) => {
     setStatus((s) => ({ ...s, [k(a)]: 'checking' }));
-    const st = await window.orca.accountStatus(a.motor, a.nome).catch((err) => ({ loggedIn: false, detail: errMsg(err) }));
+    const st = await window.cardume.accountStatus(a.motor, a.nome).catch((err) => ({ loggedIn: false, detail: errMsg(err) }));
     setStatus((s) => ({ ...s, [k(a)]: st }));
   }, []);
 
   const reload = useCallback(async () => {
     try {
-      const list = await window.orca.accounts();
+      const list = await window.cardume.accounts();
       setAccounts(list);
       for (const a of list) void check(a);
     } catch (err) {
@@ -55,10 +55,10 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     if (!open) return;
     setError(undefined);
     void reload();
-    void window.orca.cliVersions().then(setVersions).catch(() => {});
+    void window.cardume.cliVersions().then(setVersions).catch(() => {});
   }, [open, reload]);
 
-  useEffect(() => window.orca.onLoginProgress((ev) => {
+  useEffect(() => window.cardume.onLoginProgress((ev) => {
     setLogins((l) => (l[k(ev)] ? { ...l, [k(ev)]: { ...l[k(ev)]!, progress: ev } } : l));
   }), []);
 
@@ -76,7 +76,7 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     setError(undefined);
     setLogins((l) => ({ ...l, [k(a)]: { dispositivo } }));
     try {
-      await window.orca.loginAccount(a.motor, a.nome, { dispositivo });
+      await window.cardume.loginAccount(a.motor, a.nome, { dispositivo });
       void loadModels(true);
     } catch (err) {
       const msg = errMsg(err);
@@ -94,7 +94,7 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     setError(undefined);
     setUpdating(motor);
     try {
-      const v = await window.orca.updateCli(motor);
+      const v = await window.cardume.updateCli(motor);
       setVersions((s) => ({ ...s, [motor]: v }));
       void loadModels(true);
       void reload();
@@ -107,7 +107,7 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Contas" className="w-[min(620px,calc(100vw-32px))]"
-      description="Cada conta é uma pasta de login separada do CLI. O Orca só chama o login oficial e nunca lê os tokens. Fica só nesta máquina.">
+      description="Cada conta é uma pasta de login separada do CLI. O Cardume só chama o login oficial e nunca lê os tokens. Fica só nesta máquina.">
       {error && <p className="selectable mb-3 whitespace-pre-wrap rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">{error}</p>}
       <div className="flex flex-col gap-6">
         {(['claude', 'codex'] as EngineName[]).map((motor) => (
@@ -121,13 +121,13 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             status={status}
             logins={logins}
             onCheck={check}
-            onAdd={(nome, pasta) => act(() => window.orca.addAccount(motor, nome, pasta))}
+            onAdd={(nome, pasta) => act(() => window.cardume.addAccount(motor, nome, pasta))}
             onLogin={login}
-            onSubmitCode={(a, code) => void window.orca.loginSubmit(a.motor, a.nome, code)}
-            onCancelLogin={(a) => void window.orca.loginCancel(a.motor, a.nome)}
-            onLogout={(a) => confirm(`Sair da conta "${accountName(a)}" do ${ENGINE_LABEL[motor]}?`) && act(() => window.orca.logoutAccount(a.motor, a.nome))}
-            onDefault={(a) => act(() => window.orca.setDefaultAccount(a.motor, a.nome))}
-            onRemove={(a) => confirm(`Tirar a conta "${a.nome}" do Orca? A pasta de login continua no disco.`) && act(() => window.orca.removeAccount(a.motor, a.nome))}
+            onSubmitCode={(a, code) => void window.cardume.loginSubmit(a.motor, a.nome, code)}
+            onCancelLogin={(a) => void window.cardume.loginCancel(a.motor, a.nome)}
+            onLogout={(a) => confirm(`Sair da conta "${accountName(a)}" do ${ENGINE_LABEL[motor]}?`) && act(() => window.cardume.logoutAccount(a.motor, a.nome))}
+            onDefault={(a) => act(() => window.cardume.setDefaultAccount(a.motor, a.nome))}
+            onRemove={(a) => confirm(`Tirar a conta "${a.nome}" do Cardume? A pasta de login continua no disco.`) && act(() => window.cardume.removeAccount(a.motor, a.nome))}
           />
         ))}
         <PermissionSection />
@@ -143,10 +143,10 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
  */
 function PermissionSection() {
   const [nivel, setNivel] = useState<PermissionLevel>();
-  useEffect(() => { void window.orca.permissionCeiling().then(setNivel); }, []);
+  useEffect(() => { void window.cardume.permissionCeiling().then(setNivel); }, []);
   const choose = async (p: PermissionLevel) => {
     if (p === 'total' && !confirm('Permissão total: os agentes rodam sem nenhuma checagem e podem mexer em qualquer arquivo ou programa deste computador, seguindo instruções que vêm do repositório da equipe. Continuar?')) return;
-    setNivel(await window.orca.setPermissionCeiling(p));
+    setNivel(await window.cardume.setPermissionCeiling(p));
   };
   if (!nivel) return null;
   return (
@@ -175,10 +175,10 @@ function AutoSwitchSection() {
   const [cfg, setCfg] = useState<AutoSwitchConfig>();
   const [limite, setLimite] = useState('');
   useEffect(() => {
-    void window.orca.autoSwitch().then((c) => { setCfg(c); setLimite(String(c.limite)); });
+    void window.cardume.autoSwitch().then((c) => { setCfg(c); setLimite(String(c.limite)); });
   }, []);
   const save = async (patch: Partial<AutoSwitchConfig>) => {
-    const c = await window.orca.setAutoSwitch(patch);
+    const c = await window.cardume.setAutoSwitch(patch);
     setCfg(c);
     setLimite(String(c.limite));
   };
@@ -304,7 +304,7 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
                     {!a.maquina && (
                       <>
                         <MenuSeparator />
-                        <MenuItem icon={<Trash2 />} danger onSelect={() => onRemove(a)}>Tirar do Orca</MenuItem>
+                        <MenuItem icon={<Trash2 />} danger onSelect={() => onRemove(a)}>Tirar do Cardume</MenuItem>
                       </>
                     )}
                   </MenuContent>

@@ -13,8 +13,8 @@ import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger 
 
 export type GroupBy = 'pasta' | 'data';
 
-const GROUP_KEY = 'orca.sessoes.agrupar';
-const CLOSED_KEY = 'orca.sessoes.fechadas';
+const GROUP_KEY = 'cardume.sessoes.agrupar';
+const CLOSED_KEY = 'cardume.sessoes.fechadas';
 
 export function useGroupBy(): [GroupBy, (g: GroupBy) => void] {
   const [g, setG] = useState<GroupBy>(() => (localStorage.getItem(GROUP_KEY) === 'data' ? 'data' : 'pasta'));
@@ -65,7 +65,7 @@ export function SessionList(p: SessionListProps) {
     if (q.length < 2) { setHits(new Map()); return; }
     let vivo = true;
     const t = setTimeout(() => {
-      void window.orca.searchMessages(q).then((r) => { if (vivo) setHits(new Map(r.map((h) => [h.chatId, h.trecho]))); }).catch(() => {});
+      void window.cardume.searchMessages(q).then((r) => { if (vivo) setHits(new Map(r.map((h) => [h.chatId, h.trecho]))); }).catch(() => {});
     }, 200);
     return () => { vivo = false; clearTimeout(t); };
   }, [q]);
@@ -142,9 +142,9 @@ export function SessionList(p: SessionListProps) {
                       </button>
                     </MenuTrigger>
                     <MenuContent align="end">
-                      <MenuItem icon={<FolderOpen />} onSelect={() => void window.orca.openPath(proj.pasta)}>Abrir pasta</MenuItem>
+                      <MenuItem icon={<FolderOpen />} onSelect={() => void window.cardume.openPath(proj.pasta)}>Abrir pasta</MenuItem>
                       <MenuSeparator />
-                      <MenuItem icon={<Trash2 />} danger onSelect={() => p.onRemoveProject(proj)}>Tirar do Orca</MenuItem>
+                      <MenuItem icon={<Trash2 />} danger onSelect={() => p.onRemoveProject(proj)}>Tirar do Cardume</MenuItem>
                     </MenuContent>
                   </MenuRoot>
                   <button title={`Nova sessão em ${proj.nome}`} onClick={() => p.onNewSession(proj.id)}

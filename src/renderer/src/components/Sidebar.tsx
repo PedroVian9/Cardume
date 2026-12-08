@@ -89,7 +89,7 @@ function Rail(p: Props) {
   ];
   return (
     <nav className={cn('flex w-[52px] shrink-0 flex-col items-center gap-1.5 pb-2', isMac ? 'pt-[42px]' : 'pt-0')}>
-      {!isMac && <div className="drag -mb-1.5 flex h-[42px] w-full shrink-0 items-center justify-center pb-1"><OrcaMark size={22} className="text-text" /></div>}
+      {!isMac && <div className="drag -mb-1.5 flex h-[42px] w-full shrink-0 items-center justify-center pb-1"><CardumeMark size={30} /></div>}
       {items.map((it) => (
         <RailButton key={it.id} title={PANEL_TITLE[it.id]} active={sel.tab === it.id} onClick={() => switchTab(it.id)}>
           {it.icon}
@@ -368,7 +368,7 @@ function RepoFooter(p: Props) {
             </div>
             <MenuSeparator />
             <MenuItem icon={<RefreshCw />} onSelect={p.onCheck}>Procurar atualização</MenuItem>
-            <MenuItem icon={<FolderOpen />} onSelect={() => void window.orca.openPath(p.repo.pasta)}>Abrir pasta do repositório</MenuItem>
+            <MenuItem icon={<FolderOpen />} onSelect={() => void window.cardume.openPath(p.repo.pasta)}>Abrir pasta do repositório</MenuItem>
             <MenuItem icon={<KeyRound />} onSelect={p.onAccounts}>Contas</MenuItem>
             <MenuSeparator />
             <MenuItem icon={<GitBranch />} onSelect={p.onChangeRepo}>Trocar repositório</MenuItem>
@@ -396,11 +396,16 @@ function Empty({ children, tone }: { children: ReactNode; tone?: 'danger' }) {
   return <div className={cn('px-2 py-3 text-sm leading-[19px]', tone === 'danger' ? 'text-danger-text' : 'text-text-muted')}>{children}</div>;
 }
 
-/** Marca do Orca: a barbatana (vetorizada da logo). Herda a cor do texto. */
-export function OrcaMark({ size = 20, className }: { size?: number; className?: string }) {
+/** Roxo da marca. */
+export const CARDUME_ROXO = '#8855fd';
+
+/** Marca do Cardume: três peixes (vetorizados da logo). `size` é a largura; a cor padrão é o roxo da marca. */
+export function CardumeMark({ size = 20, className, color = CARDUME_ROXO }: { size?: number; className?: string; color?: string }) {
   return (
-    <svg viewBox="0 3 24 18" width={size} height={size * 0.75} className={className} fill="currentColor" aria-hidden>
-      <path d="M8.43 6.08C8.66 6.06 9.01 6.01 9.52 6.05C10.04 6.09 10.95 6.20 11.52 6.32C12.09 6.43 12.50 6.58 12.93 6.73C13.36 6.88 13.61 6.95 14.09 7.22C14.57 7.50 15.23 7.89 15.83 8.36C16.43 8.84 17.05 9.69 17.69 10.09C18.34 10.49 19.09 10.50 19.69 10.75C20.29 11.01 20.85 11.32 21.30 11.62C21.75 11.92 22.04 12.18 22.39 12.55C22.73 12.92 23.14 13.47 23.39 13.83C23.63 14.20 23.78 14.55 23.85 14.73C23.91 14.92 24.34 15.11 23.77 14.94C23.19 14.76 21.38 14.00 20.40 13.68C19.42 13.36 18.79 13.19 17.89 13.01C16.99 12.83 15.87 12.68 14.99 12.61C14.11 12.54 13.50 12.53 12.61 12.60C11.72 12.67 10.68 12.78 9.65 13.01C8.62 13.25 7.45 13.62 6.43 14.03C5.42 14.43 4.59 14.82 3.54 15.44C2.49 16.05 0.47 17.69 0.15 17.73C-0.18 17.77 0.96 16.40 1.59 15.70C2.22 15.00 3.11 14.17 3.92 13.52C4.74 12.88 5.60 12.33 6.50 11.84C7.40 11.36 8.79 10.87 9.33 10.60C9.87 10.34 9.63 10.44 9.76 10.23C9.90 10.02 10.10 9.62 10.15 9.33C10.20 9.04 10.19 8.82 10.07 8.49C9.95 8.17 9.75 7.77 9.44 7.40C9.12 7.03 8.37 6.47 8.16 6.26C7.95 6.05 8.12 6.16 8.16 6.13C8.20 6.10 8.20 6.09 8.43 6.08Z" />
+    <svg viewBox="0 -2 100 48.7" width={size} height={size * 0.487} className={className} fill={color} aria-hidden>
+      <path d="M40.8 3.4C52 -1.6 67.8 -1.4 80.2 6.1C86 8.9 95.1 15.6 99.4 21.2C90.1 17.6 77.2 18.4 70.4 18.3C64.5 18.2 62.8 13.8 58.3 9.9C52.1 4.8 46.3 4 40.8 3.4Z" />
+      <path d="M0 27.3C9.4 18.2 22 13.1 34 13.3C44.8 14.6 52.4 19.5 57.9 23.1C47.2 25.1 45.8 28.2 39.9 30.3C31.8 32.2 29.4 29.6 26.8 27.5C17.4 22.6 9 23.7 0 27.3Z" />
+      <path d="M39.6 39.3C47.7 45.5 59.9 46.2 70.5 42.4C76.2 39.5 86 31.7 100 30.4C93.5 27.3 85.1 24.4 73.9 25.5C66.2 26.6 60.5 29.3 55.9 32.9C52.7 36.6 46.7 38.9 39.6 39.3Z" />
     </svg>
   );
 }

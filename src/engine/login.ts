@@ -1,12 +1,12 @@
 // Cadastro e login de contas. Cada conta é um diretório de configuração próprio do CLI,
-// então o login de uma nunca sobrescreve o da outra. O Orca só chama o login oficial
+// então o login de uma nunca sobrescreve o da outra. O Cardume só chama o login oficial
 // de cada CLI; ele nunca lê nem guarda os tokens.
 
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { loadAccounts, saveAccounts, accountsPath } from './accounts.ts';
+import { appHome, loadAccounts, saveAccounts, accountsPath } from './accounts.ts';
 import type { AccountsFile } from './accounts.ts';
 import type { EngineName } from './types.ts';
 import { killTree, spawnable } from './platform.ts';
@@ -19,10 +19,9 @@ const ENV_VAR: Record<EngineName, string> = {
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-/** Pasta padrão de uma conta nova: ~/.orca/accounts/<motor>/<nome>. */
+/** Pasta padrão de uma conta nova: ~/.cardume/accounts/<motor>/<nome>. */
 export function defaultAccountDir(engine: EngineName, name: string): string {
-  const base = process.env.ORCA_HOME ?? join(homedir(), '.orca');
-  return join(base, 'accounts', engine, name);
+  return join(appHome(), 'accounts', engine, name);
 }
 
 export async function addAccount(
@@ -92,7 +91,7 @@ function lastLines(text: string, n: number): string {
 /**
  * Login oficial do CLI, rodando em segundo plano (sem terminal), como o OpenBot faz:
  * Claude Code com `claude auth login --claudeai`, Codex com `codex login` (navegador) ou
- * `codex login --device-auth` (código). O CLI abre o navegador e espera; o Orca só repassa
+ * `codex login --device-auth` (código). O CLI abre o navegador e espera; o Cardume só repassa
  * o endereço, o código e, se o CLI pedir, o código colado. Tokens nunca passam por aqui.
  */
 export function startLogin(

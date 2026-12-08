@@ -3,7 +3,7 @@ import { AlertCircle, FolderOpen, Loader2 } from 'lucide-react';
 import type { ConfigRepo } from '../../../shared/api';
 import { errMsg } from '@/lib/utils';
 import { Field, Input } from './ui/input';
-import logo from '../assets/orca-logo.png';
+import { CardumeMark } from './Sidebar';
 
 /** Primeira vez: pede a URL do repositório da equipe e clona numa pasta local. */
 export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
@@ -15,7 +15,7 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
 
   useEffect(() => {
     if (pastaManual || !url.trim()) return;
-    void window.orca.defaultRepoDir(url).then(setPasta);
+    void window.cardume.defaultRepoDir(url).then(setPasta);
   }, [url, pastaManual]);
 
   const clone = async () => {
@@ -23,7 +23,7 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
     setBusy(true);
     setError(undefined);
     try {
-      onDone(await window.orca.cloneRepo(url.trim(), pasta.trim()));
+      onDone(await window.cardume.cloneRepo(url.trim(), pasta.trim()));
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -32,11 +32,11 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
   };
 
   const useExisting = async () => {
-    const dir = await window.orca.pickFolder('Pasta do repositório de configuração (já clonado)');
+    const dir = await window.cardume.pickFolder('Pasta do repositório de configuração (já clonado)');
     if (!dir) return;
     setError(undefined);
     try {
-      onDone(await window.orca.useRepo(dir));
+      onDone(await window.cardume.useRepo(dir));
     } catch (err) {
       setError(errMsg(err));
     }
@@ -47,22 +47,25 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
       <div className="drag h-[var(--titlebar)] shrink-0" />
       <div className="flex flex-1 items-center justify-center p-8 pb-20">
         <div className="fade-up flex w-full max-w-[420px] flex-col items-center">
-          <img src={logo} alt="orca" className="h-12 w-auto select-none" draggable={false} />
+          <div className="flex select-none items-center gap-3" aria-label="Cardume">
+            <CardumeMark size={76} />
+            <span className="text-[34px] font-semibold leading-none tracking-tight text-text">cardume</span>
+          </div>
           <h1 className="mt-5 text-center text-[24px] font-semibold leading-8 tracking-tight">Conecte o repositório da equipe</h1>
           <p className="mt-2 text-center text-sm text-text-muted">
-            Agentes, skills e workflows ficam num repositório Git do time. O Orca clona aqui, e o botão Carregar traz as novidades.
+            Agentes, skills e workflows ficam num repositório Git do time. O Cardume clona aqui, e o botão Carregar traz as novidades.
           </p>
 
           <div className="mt-8 flex w-full flex-col gap-4">
             <Field label="URL do repositório">
-              <Input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="git@github.com:minha-equipe/orca-config.git"
+              <Input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="git@github.com:minha-equipe/cardume-config.git"
                 onKeyDown={(e) => e.key === 'Enter' && void clone()} />
             </Field>
             <Field label="Clonar em">
               <div className="flex gap-2">
-                <Input value={pasta} onChange={(e) => { setPasta(e.target.value); setPastaManual(true); }} placeholder="~/.orca/repos/orca-config" className="font-mono text-xs" />
+                <Input value={pasta} onChange={(e) => { setPasta(e.target.value); setPastaManual(true); }} placeholder="~/.cardume/repos/cardume-config" className="font-mono text-xs" />
                 <button title="Escolher pasta" onClick={async () => {
-                  const d = await window.orca.pickFolder('Onde clonar');
+                  const d = await window.cardume.pickFolder('Onde clonar');
                   if (d) { setPasta(d); setPastaManual(true); }
                 }} className="flex size-[38px] shrink-0 items-center justify-center rounded-md bg-surface text-text-muted hover:bg-surface-hover hover:text-text">
                   <FolderOpen className="size-4" />

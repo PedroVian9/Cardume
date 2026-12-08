@@ -1,7 +1,7 @@
-# Orca
+# Cardume
 
 App desktop local para um time de devs trabalhar com agentes de IA versionados no Git.
-Cada dev roda o Orca na própria máquina, usando as próprias contas do Claude Code e do Codex.
+Cada dev roda o Cardume na própria máquina, usando as próprias contas do Claude Code e do Codex.
 Os agentes, as skills e os workflows ficam num repositório compartilhado: um `git pull` e todo mundo está com a mesma versão.
 
 ## Escopo
@@ -19,14 +19,14 @@ Fora (não implementar):
 
 ## Projetos de referência
 
-O Orca não é um fork de nenhum deles: é um projeto próprio que vai adaptando e trazendo só o que precisa.
+O Cardume não é um fork de nenhum deles: é um projeto próprio que vai adaptando e trazendo só o que precisa.
 Antes de implementar algo, olhe como estes projetos resolveram:
 
 ### Tucano — base do backend
 - Repositório: https://github.com/eduwxyz/tucano
 - Licença: Apache-2.0. Pode copiar e adaptar código, inclusive para uso comercial.
 - Ao copiar um arquivo ou trecho: manter o cabeçalho de licença original, anotar que foi modificado,
-  e registrar a origem no arquivo NOTICE na raiz do Orca.
+  e registrar a origem no arquivo NOTICE na raiz do Cardume.
 - O que reaproveitar:
   - Execução do Claude Code e do Codex (iniciar o CLI, ler o streaming, sessão por agente e conversa,
     processo aberto entre respostas).
@@ -37,7 +37,7 @@ Antes de implementar algo, olhe como estes projetos resolveram:
 ### OpenBot — referência de interface
 - Repositório: https://github.com/nightly-labs/openbot
 - Licença: PolyForm Noncommercial 1.0.0. NÃO copiar código, componentes nem arquivos de estilo dele:
-  o Orca é usado no trabalho, o que conta como uso comercial.
+  o Cardume é usado no trabalho, o que conta como uso comercial.
 - O que reaproveitar: o visual e a experiência, recriados do zero. Layout, hierarquia, espaçamentos,
   tipografia e a ideia de tema por tokens de cor (o README dele lista os tokens).
 - As bibliotecas que ele usa por baixo são livres e podem ser usadas: Kobalte (MIT) e Lucide (ISC).
@@ -57,7 +57,7 @@ Antes de implementar algo, olhe como estes projetos resolveram:
 - Código de terceiros só entra se a licença permitir uso comercial, mantendo os avisos de licença exigidos.
 - NUNCA extrair ou reutilizar o token OAuth da assinatura do Claude para chamar a API diretamente. A assinatura só pode ser usada através do Claude Code oficial.
 - Contas múltiplas: cada conta é um diretório de configuração separado do CLI (ex.: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
-  O caso de uso base é 2 contas do Claude + 1 do Codex por dev. O Orca cadastra a conta, chama o login
+  O caso de uso base é 2 contas do Claude + 1 do Codex por dev. O Cardume cadastra a conta, chama o login
   oficial (`claude auth login`, `codex login`) e checa o status, sem nunca ler os tokens (`src/engine/login.ts`).
   Na interface: uma tela de Contas com adicionar, logar, status e conta padrão de cada motor.
 
@@ -72,8 +72,8 @@ Antes de implementar algo, olhe como estes projetos resolveram:
 
 ## Repositório de configuração (versionado)
 
-O repositório do Orca contém só o código da ferramenta. Agentes, skills e workflows NUNCA são commitados aqui.
-Cada equipe tem o próprio repositório de configuração, no GitHub da equipe. Na primeira vez, o Orca pede a URL
+O repositório do Cardume contém só o código da ferramenta. Agentes, skills e workflows NUNCA são commitados aqui.
+Cada equipe tem o próprio repositório de configuração, no GitHub da equipe. Na primeira vez, o Cardume pede a URL
 desse repositório, clona numa pasta local e guarda o caminho nos dados locais. Equipes diferentes podem usar
 repositórios diferentes.
 

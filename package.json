@@ -1,5 +1,5 @@
 {
-  "name": "orca",
+  "name": "cardume",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -49,8 +49,8 @@
   },
   "main": "out/main/index.js",
   "build": {
-    "appId": "dev.orca.app",
-    "productName": "Orca",
+    "appId": "dev.cardume.app",
+    "productName": "Cardume",
     "directories": {
       "output": "dist",
       "buildResources": "resources"
@@ -71,7 +71,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Orca"
+      "shortcutName": "Cardume"
     },
     "mac": {
       "target": [
@@ -88,5 +88,5 @@
       "category": "Development"
     }
   },
-  "author": "Orca"
+  "author": "Cardume"
 }

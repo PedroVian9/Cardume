@@ -118,13 +118,13 @@ export function claudeModels(opts: { accountDir?: string; bin?: string; timeoutM
         if (!line.startsWith('{')) continue;
         try {
           const j = JSON.parse(line);
-          if (j.type === 'control_response' && j.response?.request_id === 'orca-models') {
+          if (j.type === 'control_response' && j.response?.request_id === 'cardume-models') {
             finish(parseClaudeModels(j.response?.response?.models));
           }
         } catch { /* linha que não é JSON */ }
       }
     });
-    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'orca-models', request: { subtype: 'initialize' } }) + '\n');
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'cardume-models', request: { subtype: 'initialize' } }) + '\n');
   });
 }
 

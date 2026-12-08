@@ -176,7 +176,7 @@ export function skillRoots(root: string): { dir: string; plugin?: string }[] {
   return out;
 }
 
-/** Pastas versionadas que o Orca lê e grava (para o "Enviar"). */
+/** Pastas versionadas que o Cardume lê e grava (para o "Enviar"). */
 export function configPaths(root: string): string[] {
   return ['agents', 'workflows', ...skillRoots(root).map((r) => toRel(root, r.dir))].filter((p) => existsSync(join(root, p)));
 }

@@ -1,4 +1,4 @@
-// Tipos compartilhados do motor de execução do Orca.
+// Tipos compartilhados do motor de execução do Cardume.
 
 export type EngineName = 'claude' | 'codex';
 

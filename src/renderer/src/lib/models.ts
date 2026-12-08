@@ -17,7 +17,7 @@ function publish(c: Catalog) {
 
 export function loadModels(atualizar = false): Promise<void> {
   if (loading && !atualizar) return loading;
-  loading = window.orca.models(atualizar).then(publish, () => undefined);
+  loading = window.cardume.models(atualizar).then(publish, () => undefined);
   return loading;
 }
 

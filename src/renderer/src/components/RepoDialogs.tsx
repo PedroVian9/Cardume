@@ -106,7 +106,7 @@ export function PushDialog({ open, onOpenChange, status, onDone }: {
     setBusy(true);
     setError(undefined);
     try {
-      await window.orca.pushChanges(msg);
+      await window.cardume.pushChanges(msg);
       onDone();
       onOpenChange(false);
     } catch (err) {

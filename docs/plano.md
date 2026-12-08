@@ -1,6 +1,6 @@
 # Plano
 
-Próximos passos do Orca, em ordem de prioridade. Tudo dentro do escopo de `CLAUDE.md` / `docs/escopo.md`.
+Próximos passos do Cardume, em ordem de prioridade. Tudo dentro do escopo de `CLAUDE.md` / `docs/escopo.md`.
 
 ## Pendências
 
@@ -15,7 +15,7 @@ Próximos passos do Orca, em ordem de prioridade. Tudo dentro do escopo de `CLAU
 1. ✅ **Troca automática de conta perto do limite.** Se a conta padrão de um motor passar de ~90% na
    janela de 5 horas, o próximo turno roda na outra conta logada do mesmo motor e o chat avisa.
    Usa os limites que já lemos (`src/engine/usage.ts`).
-2. ✅ **Instalador** (`npm run dist` → `dist/Orca Setup x.y.z.exe`) (electron-builder) com o ícone em `resources/`, para o time instalar sem buildar.
+2. ✅ **Instalador** (`npm run dist` → `dist/Cardume Setup x.y.z.exe`) (electron-builder) com o ícone em `resources/`, para o time instalar sem buildar.
 3. ✅ **Validação no "Carregar".** Apontar agente com skill inexistente, workflow com agente apagado,
    condição `se` inválida e YAML quebrado, antes de rodar.
 
@@ -31,7 +31,7 @@ Próximos passos do Orca, em ordem de prioridade. Tudo dentro do escopo de `CLAU
 8. ✅ Busca dentro das mensagens, não só nos títulos.
 9. ✅ Tela de primeiro uso que checa `claude` e `codex` instalados e logados.
 
-## Achados do uso real (Orca implementando o Orca)
+## Achados do uso real (Cardume implementando o Cardume)
 
 - Agentes `claude` rodam com `--permission-mode acceptEdits`: editam arquivos, mas no modo `-p`
   comandos (testes, build) são negados. Quem precisa rodar comando hoje é o motor `codex`

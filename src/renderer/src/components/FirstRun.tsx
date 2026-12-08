@@ -6,7 +6,7 @@ import { Dialog } from './ui/dialog';
 import { Group } from './ui/settings';
 import { EngineIcon, ENGINE_LABEL } from './EngineDot';
 
-export const FIRST_RUN_KEY = 'orca.primeiroUso';
+export const FIRST_RUN_KEY = 'cardume.primeiroUso';
 
 const INSTALL: Record<EngineName, string> = {
   claude: 'npm install -g @anthropic-ai/claude-code',
@@ -28,13 +28,13 @@ export function FirstRun({ open, onOpenChange, onAccounts }: { open: boolean; on
   const check = useCallback(async () => {
     setBusy(true);
     try {
-      const [versions, accounts] = await Promise.all([window.orca.cliVersions(), window.orca.accounts()]);
+      const [versions, accounts] = await Promise.all([window.cardume.cliVersions(), window.cardume.accounts()]);
       const out: Partial<Record<EngineName, EngineCheck>> = {};
       await Promise.all((['claude', 'codex'] as EngineName[]).map(async (m) => {
         const v = versions[m];
         if (!v.instalado) { out[m] = { instalado: false }; return; }
         const conta = accounts.find((a) => a.motor === m && a.padrao);
-        const st = conta ? await window.orca.accountStatus(m, conta.nome).catch(() => undefined) : undefined;
+        const st = conta ? await window.cardume.accountStatus(m, conta.nome).catch(() => undefined) : undefined;
         out[m] = { instalado: true, versao: v.versao, logado: st?.loggedIn, detalhe: st?.email ?? st?.detail };
       }));
       setChecks(out);
@@ -52,7 +52,7 @@ export function FirstRun({ open, onOpenChange, onAccounts }: { open: boolean; on
   const algumPronto = Object.values(checks).some((c) => c?.instalado && c.logado);
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(o) : done())} title="Bem-vindo ao Orca"
+    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(o) : done())} title="Bem-vindo ao Cardume"
       description="Os agentes rodam pelos CLIs oficiais, com as suas contas. Basta um dos dois pronto para começar.">
       <div className="flex flex-col gap-4">
         <Group>

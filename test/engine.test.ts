@@ -9,7 +9,7 @@ import type { EngineEvent, RunOptions } from '../src/engine/index.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const fakeBin = join(fixtures, 'fake-cli.mjs');
-const workDir = mkdtempSync(join(tmpdir(), 'orca-test-'));
+const workDir = mkdtempSync(join(tmpdir(), 'cardume-test-'));
 const recordFile = join(workDir, 'record.json');
 
 function useFake(output: string, extra: Record<string, string> = {}) {

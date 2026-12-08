@@ -19,7 +19,7 @@ let loading: Promise<void> | null = null;
 /** Lê os limites (o processo principal guarda por 2 minutos). */
 export function loadUsage(atualizar = false): Promise<void> {
   if (loading && !atualizar) return loading;
-  loading = window.orca.usage(atualizar).then((u) => {
+  loading = window.cardume.usage(atualizar).then((u) => {
     cache = u;
     listeners.forEach((l) => l());
   }).catch(() => {}).finally(() => { loading = null; });
@@ -34,7 +34,7 @@ function useUsage() {
     void loadUsage();
     const timer = setInterval(() => void loadUsage(), REFRESH_MS);
     // Depois de cada resposta o uso muda: relê (o cache do processo principal segura o ritmo).
-    const off = window.orca.onRunEvent((ev) => { if (ev.tipo === 'fim') void loadUsage(); });
+    const off = window.cardume.onRunEvent((ev) => { if (ev.tipo === 'fim') void loadUsage(); });
     return () => { listeners.delete(l); clearInterval(timer); off(); };
   }, []);
   return cache;

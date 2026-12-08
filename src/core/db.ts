@@ -1,4 +1,4 @@
-// Dados locais do Orca (nunca versionados): projetos, chats, mensagens, sessões dos CLIs e ajustes.
+// Dados locais do Cardume (nunca versionados): projetos, chats, mensagens, sessões dos CLIs e ajustes.
 // SQLite pelo módulo nativo do Node (node:sqlite), que o Electron também traz.
 
 import { DatabaseSync } from 'node:sqlite';
@@ -37,7 +37,7 @@ export interface Chat {
   fixado?: boolean;
 }
 
-/** info: aviso do Orca na conversa (ex.: passo de workflow pulado). */
+/** info: aviso do Cardume na conversa (ex.: passo de workflow pulado). */
 export type MessageRole = 'user' | 'assistant' | 'error' | 'info';
 
 export interface ToolUse {

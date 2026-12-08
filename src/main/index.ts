@@ -1,4 +1,4 @@
-// Processo principal do Orca: janela, dados locais e ponte (IPC) para a interface.
+// Processo principal do Cardume: janela, dados locais e ponte (IPC) para a interface.
 
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { spawn } from 'node:child_process';
@@ -10,8 +10,9 @@ import { Store } from '../core/db.ts';
 import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
 import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
+import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
 import {
-  accountStatus, addAccount, listModels, loadAccounts, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
+  accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
 import type { LoginRun } from '../engine/login.ts';
 import { chooseAccount, LIMITE_TROCA } from '../engine/switch.ts';
@@ -33,6 +34,23 @@ function widenPath(): void {
   process.env[key] = [...have, ...extra.filter((d) => !have.includes(d))].join(delimiter);
 }
 widenPath();
+
+const DB_FILE = 'cardume.db';
+
+// Dados de quando o app se chamava Orca. Precisa rodar antes do app ficar pronto (localStorage).
+let homeMovida = false;
+try {
+  homeMovida = migrateHome(LEGACY_HOME, join(homedir(), '.cardume')) === 'movida';
+} catch (err) {
+  console.error('Migração de ~/.orca falhou:', err);
+}
+try {
+  for (const antigo of ['Orca', 'orca']) {
+    if (migrateUserData(join(app.getPath('appData'), antigo), app.getPath('userData'), DB_FILE)) break;
+  }
+} catch (err) {
+  console.error('Migração dos dados locais do Orca falhou:', err);
+}
 
 let win: BrowserWindow | null = null;
 let store: Store;
@@ -214,7 +232,7 @@ const handlers: Record<string, Handler> = {
   repo: () => repo(),
   defaultRepoDir: (url: string) => {
     const nome = basename(String(url).trim().replace(/[\\/]+$/, '').replace(/\.git$/, '')) || 'config';
-    return join(process.env.ORCA_HOME ?? join(homedir(), '.orca'), 'repos', nome.replace(/[^\w.-]/g, '-'));
+    return join(appHome(), 'repos', nome.replace(/[^\w.-]/g, '-'));
   },
   cloneRepo: async (url: string, pasta: string) => {
     await cloneRepo(url, pasta);
@@ -315,7 +333,7 @@ const handlers: Record<string, Handler> = {
   },
   removeAccount: (motor: EngineName, nome: string) => removeAccount(motor, nome),
   setDefaultAccount: (motor: EngineName, nome: string) => setDefaultAccount(motor, nome),
-  // Login como o OpenBot: o CLI oficial roda em segundo plano, abre o navegador e o Orca
+  // Login como o OpenBot: o CLI oficial roda em segundo plano, abre o navegador e o Cardume
   // só mostra o progresso (endereço, código do dispositivo, pedido de código colado).
   loginAccount: async (motor: EngineName, nome: string, opcoes?: { dispositivo?: boolean }) => {
     const dir = await accountDir(motor, nome);
@@ -427,7 +445,7 @@ function createWindow(): void {
     minHeight: 560,
     show: false,
     backgroundColor: '#0d0d0d',
-    title: 'Orca',
+    title: 'Cardume',
     // Ícone da janela e da barra de tarefas (no macOS quem manda é o pacote do app).
     icon: join(import.meta.dirname, '../../resources', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     autoHideMenuBar: true,
@@ -454,8 +472,14 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   // No Windows, as notificações saem com o nome do app (o mesmo appId do instalador).
-  if (isWin) app.setAppUserModelId('dev.orca.app');
-  store = new Store(join(app.getPath('userData'), 'orca.db'));
+  if (isWin) app.setAppUserModelId('dev.cardume.app');
+  store = new Store(join(app.getPath('userData'), DB_FILE));
+  // O repositório de configuração clonado em ~/.cardume/repos mudou de lugar junto com a pasta.
+  const r = repo();
+  if (homeMovida && r) {
+    const pasta = rebase(r.pasta, LEGACY_HOME, join(homedir(), '.cardume'));
+    if (pasta !== r.pasta) store.setSetting(REPO_KEY, { ...r, pasta });
+  }
   runner = new Runner({
     store,
     config: () => readConfig(repoDir()),

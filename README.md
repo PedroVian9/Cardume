@@ -1,9 +1,9 @@
-# Orca
+# Cardume
 
 App desktop para times trabalharem com agentes de IA versionados no Git.
 As decisões de produto e arquitetura estão no [CLAUDE.md](CLAUDE.md).
 
-> Este repositório tem só o código do Orca. Agentes, skills e workflows ficam no repositório de cada equipe.
+> Este repositório tem só o código do Cardume. Agentes, skills e workflows ficam no repositório de cada equipe.
 
 ## Status
 
@@ -30,7 +30,7 @@ npm run dev      # app com recarga automática
 npm run build && npm start
 ```
 
-Na primeira vez o Orca pede a URL do repositório da equipe e clona em `~/.orca/repos/`.
+Na primeira vez o Cardume pede a URL do repositório da equipe e clona em `~/.cardume/repos/`.
 
 ## Testar
 
@@ -47,7 +47,7 @@ O `try-engine` usa a sua assinatura de verdade.
 ## Várias contas
 
 Cada conta tem a própria pasta de login, então dá pra ter quantas quiser de cada CLI.
-As contas ficam em `~/.orca/accounts.json`, na sua máquina, e nunca vão para o Git.
+As contas ficam em `~/.cardume/accounts.json`, na sua máquina, e nunca vão para o Git.
 
 Exemplo com 2 contas do Claude e 1 do Codex:
 

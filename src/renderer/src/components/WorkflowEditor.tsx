@@ -81,7 +81,7 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.orca.saveWorkflow({ nome: nome.trim(), descricao: descricao.trim() || undefined, passos: plain }, workflow?.arquivo);
+      const arquivo = await window.cardume.saveWorkflow({ nome: nome.trim(), descricao: descricao.trim() || undefined, passos: plain }, workflow?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       onSaved(arquivo);
@@ -95,7 +95,7 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
   const remove = async () => {
     if (!workflow || !confirm(`Apagar o workflow "${workflow.nome}" (${workflow.arquivo})?`)) return;
     try {
-      await window.orca.deleteConfigFile(workflow.arquivo);
+      await window.cardume.deleteConfigFile(workflow.arquivo);
       onDeleted();
     } catch (err) {
       setError(errMsg(err));

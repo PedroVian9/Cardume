@@ -1,5 +1,5 @@
 // Contas por máquina: qual diretório de configuração usar para cada motor.
-// Fica em ~/.orca/accounts.json, fora de qualquer repositório.
+// Fica em ~/.cardume/accounts.json, fora de qualquer repositório.
 //
 // Exemplo:
 // {
@@ -7,6 +7,7 @@
 //   "codex":  { "default": "pessoal", "accounts": { "pessoal": "~/.codex" } }
 // }
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -19,10 +20,21 @@ export interface EngineAccounts {
 
 export type AccountsFile = Partial<Record<EngineName, EngineAccounts>>;
 
+/** Pasta antiga, de quando o app se chamava Orca. */
+export const LEGACY_HOME = join(homedir(), '.orca');
+
+/**
+ * Pasta de dados do Cardume: ~/.cardume (ou CARDUME_HOME).
+ * Se a migração de ~/.orca não deu certo (pasta presa por outro processo), continua na antiga.
+ */
+export function appHome(): string {
+  if (process.env.CARDUME_HOME) return process.env.CARDUME_HOME;
+  const nova = join(homedir(), '.cardume');
+  return existsSync(nova) || !existsSync(LEGACY_HOME) ? nova : LEGACY_HOME;
+}
+
 export function accountsPath(): string {
-  return process.env.ORCA_HOME
-    ? join(process.env.ORCA_HOME, 'accounts.json')
-    : join(homedir(), '.orca', 'accounts.json');
+  return join(appHome(), 'accounts.json');
 }
 
 export async function loadAccounts(path = accountsPath()): Promise<AccountsFile> {

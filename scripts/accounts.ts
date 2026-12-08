@@ -2,7 +2,7 @@
 //
 //   node scripts/accounts.ts list
 //   node scripts/accounts.ts add claude conta-1 --dir ~/.claude   # reaproveita o login que você já tem
-//   node scripts/accounts.ts add claude conta-2                   # cria ~/.orca/accounts/claude/conta-2
+//   node scripts/accounts.ts add claude conta-2                   # cria ~/.cardume/accounts/claude/conta-2
 //   node scripts/accounts.ts login claude conta-2                 # abre o login oficial no navegador
 //   node scripts/accounts.ts add codex pessoal --dir ~/.codex
 //   node scripts/accounts.ts default claude conta-2
@@ -74,7 +74,7 @@ try {
       break;
     case 'remove':
       await removeAccount(engine(), accountName());
-      console.log('Conta removida do Orca. A pasta de login continua no disco.');
+      console.log('Conta removida do Cardume. A pasta de login continua no disco.');
       break;
     default:
       fail('Comandos: list | add <motor> <nome> [--dir pasta] | login <motor> <nome> | default <motor> <nome> | remove <motor> <nome>');

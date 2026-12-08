@@ -57,7 +57,7 @@ test('permissão: vale o menor entre o agente e o teto da máquina', async () =>
       store, config: () => config, accountDir: async () => undefined, emit: () => {}, permissionCeiling: () => teto,
       runTurn: async function* (o) { calls.push(o); yield { type: 'done', text: 'ok' }; },
     });
-    const p = store.addProject('p', mkdtempSync(join(tmpdir(), 'orca-perm-')));
+    const p = store.addProject('p', mkdtempSync(join(tmpdir(), 'cardume-perm-')));
     const c = store.createChat(p.id, { tipo: 'agente', nome: agente });
     await runner.send(c.id, 'oi');
     return [calls[0]!.permission, store.listMessages(c.id).at(-1)!.permissao];

@@ -29,7 +29,7 @@ export interface AccountInfo {
   nome: string;
   pasta: string;
   padrao: boolean;
-  /** Login padrão da máquina (sem conta cadastrada no Orca). */
+  /** Login padrão da máquina (sem conta cadastrada no Cardume). */
   maquina?: boolean;
 }
 
@@ -68,7 +68,7 @@ export interface EnginesInfo {
   codex: boolean;
 }
 
-export interface OrcaApi {
+export interface CardumeApi {
   // Repositório de configuração
   repo(): Promise<ConfigRepo | null>;
   defaultRepoDir(url: string): Promise<string>;
@@ -142,6 +142,6 @@ export interface OrcaApi {
 
 declare global {
   interface Window {
-    orca: OrcaApi;
+    cardume: CardumeApi;
   }
 }

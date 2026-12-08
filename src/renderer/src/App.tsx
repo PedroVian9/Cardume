@@ -65,7 +65,7 @@ export function App() {
   }, []);
 
   // Clique numa notificação do sistema: abre a conversa que terminou.
-  useEffect(() => window.orca.onOpenChat(({ chatId, projetoId }) => setSel({ tab: 'projetos', projectId: projetoId, chatId })), []);
+  useEffect(() => window.cardume.onOpenChat(({ chatId, projetoId }) => setSel({ tab: 'projetos', projectId: projetoId, chatId })), []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Primeiro uso: confere se claude e codex estão instalados e logados.
@@ -73,7 +73,7 @@ export function App() {
 
   const reloadConfig = useCallback(async () => {
     try {
-      const c = await window.orca.config();
+      const c = await window.cardume.config();
       setAgentLooks(c.agents);
       setConfig(c);
       setConfigError(undefined);
@@ -85,7 +85,7 @@ export function App() {
   const checkStatus = useCallback(async (fetch: boolean) => {
     setChecking(true);
     try {
-      setStatus(await window.orca.repoStatus(fetch));
+      setStatus(await window.cardume.repoStatus(fetch));
     } catch {
       /* sem repositório ou sem git: o rodapé mostra o que der */
     } finally {
@@ -94,12 +94,12 @@ export function App() {
   }, []);
 
   const reloadChats = useCallback(async (projetoId: string) => {
-    const list = await window.orca.chats(projetoId);
+    const list = await window.cardume.chats(projetoId);
     setChats((c) => ({ ...c, [projetoId]: list }));
   }, []);
   // Projetos e as conversas de todos (a barra lateral mostra tudo agrupado).
   const reloadProjects = useCallback(async () => {
-    const list = await window.orca.projects();
+    const list = await window.cardume.projects();
     setProjects(list);
     await Promise.all(list.map((p) => reloadChats(p.id)));
   }, [reloadChats]);
@@ -109,10 +109,10 @@ export function App() {
     void (async () => {
       // Lista guardada primeiro (rápido); depois pergunta de novo aos CLIs.
       void loadModels().then(() => loadModels(true));
-      const r = await window.orca.repo();
+      const r = await window.cardume.repo();
       setRepo(r);
       await reloadProjects();
-      setRunning(new Set(await window.orca.running()));
+      setRunning(new Set(await window.cardume.running()));
     })();
   }, [reloadProjects]);
 
@@ -133,7 +133,7 @@ export function App() {
   // Eventos de execução: o que está rodando e a lista de chats (título e ordem mudam).
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
-  useEffect(() => window.orca.onRunEvent((ev) => {
+  useEffect(() => window.cardume.onRunEvent((ev) => {
     if (ev.tipo === 'inicio') {
       setRunning((s) => new Set(s).add(ev.chatId));
       setFailed((s) => without(s, ev.chatId));
@@ -158,7 +158,7 @@ export function App() {
     setLoading(true);
     setLoadError(undefined);
     try {
-      const r = await window.orca.loadUpdates();
+      const r = await window.cardume.loadUpdates();
       setLoadResult(r);
       await reloadConfig();
     } catch (err) {
@@ -176,10 +176,10 @@ export function App() {
   };
 
   const addProject = async () => {
-    const pasta = await window.orca.pickFolder('Pasta do projeto');
+    const pasta = await window.cardume.pickFolder('Pasta do projeto');
     if (!pasta) return;
     try {
-      const p = await window.orca.addProject(pasta);
+      const p = await window.cardume.addProject(pasta);
       await reloadProjects();
       await reloadChats(p.id);
       setSel({ tab: 'projetos', projectId: p.id });
@@ -312,24 +312,24 @@ export function App() {
         onAddProject={addProject}
         onNewSession={(projetoId) => setSel({ tab: 'projetos', projectId: projetoId, novo: true })}
         onUpdateChat={async (c, patch) => {
-          await window.orca.updateChat(c.id, patch);
+          await window.cardume.updateChat(c.id, patch);
           await reloadChats(c.projetoId);
         }}
         onDeleteChat={async (c) => {
           if (!confirm(`Apagar a conversa "${c.titulo}"? As mensagens somem deste computador.`)) return;
-          await window.orca.deleteChat(c.id);
+          await window.cardume.deleteChat(c.id);
           await reloadChats(c.projetoId);
           if (sel.chatId === c.id) setSel({ tab: 'projetos', projectId: c.projetoId, novo: true });
         }}
         onRemoveProject={async (p) => {
-          if (!confirm(`Tirar o projeto "${p.nome}" do Orca? A pasta continua no disco; as conversas dele somem.`)) return;
-          await window.orca.deleteProject(p.id);
+          if (!confirm(`Tirar o projeto "${p.nome}" do Cardume? A pasta continua no disco; as conversas dele somem.`)) return;
+          await window.cardume.deleteProject(p.id);
           await reloadProjects();
           setSel({ tab: 'projetos', novo: true });
         }}
         onChangeRepo={async () => {
           if (!confirm('Trocar o repositório de configuração? A pasta atual continua no disco.')) return;
-          await window.orca.forgetRepo();
+          await window.cardume.forgetRepo();
           setConfig(null);
           setStatus(null);
           setRepo(null);

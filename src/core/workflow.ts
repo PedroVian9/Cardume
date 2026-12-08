@@ -16,7 +16,7 @@ export const FIELD_RE = /^[a-z_][a-z0-9_]{0,39}$/;
 /** Variáveis que todo passo tem. */
 export const BUILTIN_VARS = ['pedido', 'anterior'];
 
-/** Aceita "sim/não", "yes/no", "boolean", "number", "text"... e devolve o tipo do Orca. */
+/** Aceita "sim/não", "yes/no", "boolean", "number", "text"... e devolve o tipo do Cardume. */
 export function normalizeType(raw: unknown): FieldType {
   const t = String(raw ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   if (/^(sim\/nao|yes\/no|bool(ean)?|s\/n)$/.test(t)) return 'sim/nao';

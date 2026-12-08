@@ -1,7 +1,7 @@
 // Limites de uso da assinatura (janela de 5 horas, semanal...), lidos pelos CLIs oficiais:
 //
 // Claude Code: pedido de controle "get_usage" no modo stream-json (o mesmo que o /usage e o SDK
-// oficial usam). CLIs antigos não conhecem o pedido; aí o Orca avisa para atualizar.
+// oficial usam). CLIs antigos não conhecem o pedido; aí o Cardume avisa para atualizar.
 // Codex: "account/rateLimits/read" no `codex app-server` oficial.
 // Nenhum token é lido: só a resposta do próprio CLI, com a pasta da conta.
 
@@ -121,7 +121,7 @@ export function claudeUsage(opts: { accountDir?: string; bin?: string; timeoutMs
         if (!line.startsWith('{')) continue;
         let j: any;
         try { j = JSON.parse(line); } catch { continue; }
-        if (j.type !== 'control_response' || j.response?.request_id !== 'orca-usage') continue;
+        if (j.type !== 'control_response' || j.response?.request_id !== 'cardume-usage') continue;
         if (j.response.subtype === 'error') {
           const msg = String(j.response.error ?? '');
           finish({ janelas: [], erro: /unsupported|unknown/i.test(msg) ? 'Atualize o Claude Code para ver os limites.' : msg || 'Falha ao ler os limites.' });
@@ -131,8 +131,8 @@ export function claudeUsage(opts: { accountDir?: string; bin?: string; timeoutMs
       }
     });
     // Como o SDK oficial: initialize primeiro, depois o pedido de uso.
-    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'orca-init', request: { subtype: 'initialize' } }) + '\n');
-    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'orca-usage', request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n');
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'cardume-init', request: { subtype: 'initialize' } }) + '\n');
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'cardume-usage', request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n');
   });
 }
 

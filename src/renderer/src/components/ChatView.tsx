@@ -46,14 +46,14 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
 
   // Teto de permissão desta máquina (relido ao abrir a conversa).
   const [teto, setTeto] = useState<PermissionLevel>();
-  useEffect(() => { void window.orca.permissionCeiling().then(setTeto).catch(() => {}); }, [chat.id]);
+  useEffect(() => { void window.cardume.permissionCeiling().then(setTeto).catch(() => {}); }, [chat.id]);
 
   useEffect(() => {
-    void window.orca.messages(chat.id).then(setMessages);
+    void window.cardume.messages(chat.id).then(setMessages);
     input.current?.focus();
   }, [chat.id]);
 
-  useEffect(() => window.orca.onRunEvent((ev) => {
+  useEffect(() => window.cardume.onRunEvent((ev) => {
     if (ev.chatId !== chat.id) return;
     if (ev.tipo === 'inicio') {
       setLive({ autor: ev.autor, modelo: ev.modelo, esforco: ev.esforco, permissao: ev.permissao, passo: ev.passo, totalPassos: ev.totalPassos, workflow: ev.workflow, texto: '', ferramentas: [] });
@@ -85,7 +85,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
 
   const update = async (patch: Partial<Pick<Chat, 'alvo' | 'modelo' | 'esforco'>>) => {
     try {
-      setCurrent(await window.orca.updateChat(chat.id, patch));
+      setCurrent(await window.cardume.updateChat(chat.id, patch));
       onChatChange();
     } catch (err) {
       setError(errMsg(err));
@@ -104,7 +104,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
     setError(undefined);
     stick.current = true;
     try {
-      await window.orca.send(chat.id, texto);
+      await window.cardume.send(chat.id, texto);
       setDraft('');
       if (input.current) input.current.style.height = 'auto';
     } catch (err) {
@@ -175,7 +175,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
               </span>
             );
           })()}
-          <button title={`Os agentes rodam em ${project.pasta}`} onClick={() => void window.orca.openPath(project.pasta)}
+          <button title={`Os agentes rodam em ${project.pasta}`} onClick={() => void window.cardume.openPath(project.pasta)}
             className="no-drag flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
             <FolderOpen className="size-4 shrink-0" />
             <span className="truncate">{project.nome}</span>
@@ -218,8 +218,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
         <div>
           {error && <Notice tone="danger">{error}</Notice>}
           {workflow && <WorkflowProgress workflow={workflow} messages={messages} live={live} running={running}
-            onStop={() => void window.orca.cancel(chat.id)}
-            onRerun={(n) => { setError(undefined); stick.current = true; window.orca.rerun(chat.id, n).catch((err) => setError(errMsg(err))); }} />}
+            onStop={() => void window.cardume.cancel(chat.id)}
+            onRerun={(n) => { setError(undefined); stick.current = true; window.cardume.rerun(chat.id, n).catch((err) => setError(errMsg(err))); }} />}
           {missing && <Notice tone="warning">“{alvoNome}” não existe mais no repositório da equipe. Escolha outro no botão +.</Notice>}
           <div className="flex items-end gap-2 rounded-[24px] border border-white/[0.043] bg-surface px-2.5 py-2 transition-colors focus-within:border-text-dim focus-within:bg-surface-raised">
             <TargetMenu config={config} value={alvo} onChange={changeTarget} side="top">
@@ -248,7 +248,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onNewCh
               className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
             />
             {running ? (
-              <button title="Parar" onClick={() => void window.orca.cancel(chat.id)}
+              <button title="Parar" onClick={() => void window.cardume.cancel(chat.id)}
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-canvas">
                 <Square className="size-2.5 fill-current" />
               </button>
@@ -309,7 +309,7 @@ function Author({ autor, motor, passo, totalPassos, workflow, modelo, esforco, p
   autor?: string; motor?: EngineName; passo?: number; totalPassos?: number; workflow?: string; modelo?: string; esforco?: string; permissao?: PermissionLevel; busy?: boolean;
 }) {
   const engine = autor === 'claude' || autor === 'codex';
-  const nome = engine ? ENGINE_LABEL[autor] : autor ? agentTitle(autor) : 'Orca';
+  const nome = engine ? ENGINE_LABEL[autor] : autor ? agentTitle(autor) : 'Cardume';
   return (
     <div className="mb-1.5 mt-3 flex items-center gap-2 pl-1">
       {autor && <Avatar name={autor} size={24} kind={engine ? 'engine' : 'agent'} state={busy ? 'working' : 'idle'} />}
@@ -381,7 +381,7 @@ function Files({ files, projetoId }: { files: FileChange[]; projetoId: string })
     if (diff?.caminho === caminho) return setDiff(undefined);
     setDiff({ caminho });
     try {
-      setDiff({ caminho, texto: await window.orca.fileDiff(projetoId, caminho) });
+      setDiff({ caminho, texto: await window.cardume.fileDiff(projetoId, caminho) });
     } catch (err) {
       setDiff({ caminho, erro: errMsg(err) });
     }
@@ -519,7 +519,7 @@ function Answers({ values }: { values: Record<string, string | number | boolean>
   );
 }
 
-/** Texto com `código` em fonte mono (avisos do Orca). */
+/** Texto com `código` em fonte mono (avisos do Cardume). */
 function InlineCode({ text }: { text: string }) {
   return <>{text.split(/(`[^`]+`)/).map((part, i) => (part.startsWith('`') && part.endsWith('`') && part.length > 1
     ? <code key={i} className="rounded bg-white/[0.06] px-1 font-mono text-[11px] text-text-secondary">{part.slice(1, -1)}</code>
@@ -541,7 +541,7 @@ function CopyButton({ text }: { text: string }) {
 }
 
 /**
- * Durante o streaming de um passo de workflow, o bloco JSON das respostas (que o Orca tira quando o
+ * Durante o streaming de um passo de workflow, o bloco JSON das respostas (que o Cardume tira quando o
  * passo termina) não aparece: corta do início do último bloco ```json, ou de um objeto JSON solto no fim.
  */
 export function hideAnswerBlock(texto: string): string {

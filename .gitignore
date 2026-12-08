@@ -6,4 +6,5 @@ out/
 *.db-shm
 .env*
 # Agentes, skills e workflows ficam no repositório de cada equipe, nunca aqui.
+cardume-config/
 orca-config/

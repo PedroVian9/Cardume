@@ -42,7 +42,7 @@ export function CommandPalette({ open, onOpenChange, projects, chats, config, on
     if (q.length < 2) { setHits([]); return; }
     let vivo = true;
     const t = setTimeout(() => {
-      void window.orca.searchMessages(q).then((r) => { if (vivo) setHits(r); }).catch(() => {});
+      void window.cardume.searchMessages(q).then((r) => { if (vivo) setHits(r); }).catch(() => {});
     }, 150);
     return () => { vivo = false; clearTimeout(t); };
   }, [q]);

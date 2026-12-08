@@ -89,7 +89,7 @@ test('runner: respostas passam adiante e passo com condição falsa é pulado', 
       for (const e of script) yield e;
     },
   });
-  const proj = store.addProject('p', mkdtempSync(join(tmpdir(), 'orca-wf-')));
+  const proj = store.addProject('p', mkdtempSync(join(tmpdir(), 'cardume-wf-')));
   const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'fluxo' });
   await runner.send(chat.id, 'login novo');
 

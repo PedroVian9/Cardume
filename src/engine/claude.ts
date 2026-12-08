@@ -1,5 +1,5 @@
 // Adaptador do Claude Code (`claude -p --output-format stream-json`).
-// Usa sempre o CLI oficial: o Orca nunca lê nem reaproveita o token da assinatura.
+// Usa sempre o CLI oficial: o Cardume nunca lê nem reaproveita o token da assinatura.
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type PermissionLev
 
 /** Grava o texto num arquivo temporário (nome pelo conteúdo: o mesmo texto reaproveita o arquivo). */
 function textFile(text: string): string {
-  const dir = join(tmpdir(), 'orca-prompts');
+  const dir = join(tmpdir(), 'cardume-prompts');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${createHash('sha1').update(text).digest('hex').slice(0, 16)}.md`);
   writeFileSync(file, text, 'utf8');

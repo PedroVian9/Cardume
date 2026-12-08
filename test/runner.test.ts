@@ -9,7 +9,7 @@ import type { RunEvent } from '../src/core/runner.ts';
 import type { Config } from '../src/core/config.ts';
 import type { EngineEvent, RunOptions } from '../src/engine/types.ts';
 
-const pasta = mkdtempSync(join(tmpdir(), 'orca-proj-'));
+const pasta = mkdtempSync(join(tmpdir(), 'cardume-proj-'));
 
 const config: Config = {
   agents: [

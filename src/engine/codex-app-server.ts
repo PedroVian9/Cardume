@@ -1,6 +1,6 @@
 // Conversa curta com o `codex app-server` oficial (JSON-RPC por linha em stdin/stdout):
 // lista de modelos da conta (model/list) e quem está logado (account/read).
-// É o mesmo caminho que o app do Codex usa; o Orca não lê o auth.json.
+// É o mesmo caminho que o app do Codex usa; o Cardume não lê o auth.json.
 
 import { spawn } from 'node:child_process';
 import { killTree, spawnable } from './platform.ts';
@@ -75,7 +75,7 @@ export function codexRpc(
         if (!pending) finish();
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'orca', title: 'Orca', version: '0.1.0' } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'cardume', title: 'Cardume', version: '0.1.0' } } });
   });
 }
 

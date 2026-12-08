@@ -1,7 +1,7 @@
 // Copyright Tucano contributors (https://github.com/eduwxyz/tucano)
 // Licensed under the Apache License, Version 2.0. See LICENSES/Apache-2.0.txt.
 //
-// Modificado pelo Orca: adaptado de src/core/platform.ts do Tucano (findOnPath,
+// Modificado pelo Cardume: adaptado de src/core/platform.ts do Tucano (findOnPath,
 // shimTarget, spawnable, killTree). Removida a parte do cmd.exe com escape de
 // argumentos: aqui um shim que não for do npm é recusado com mensagem clara.
 // Acrescentado: scripts .js/.mjs rodam com o Node atual (usado pelos testes).

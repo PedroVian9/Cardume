@@ -8,7 +8,7 @@ import { git } from '../src/core/git.ts';
 import { changesSince, fileDiff, snapshot } from '../src/core/changes.ts';
 
 function repo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'orca-changes-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cardume-changes-'));
   const g = (...a: string[]) => execFileSync('git', a, { cwd: dir });
   g('init', '-q');
   g('config', 'user.email', 't@t');
@@ -40,5 +40,5 @@ test('arquivos alterados: só o que mudou no turno, com +/-', async () => {
 });
 
 test('arquivos alterados: pasta fora do Git não tem resumo', async () => {
-  assert.equal(await snapshot(git, mkdtempSync(join(tmpdir(), 'orca-nogit-'))), undefined);
+  assert.equal(await snapshot(git, mkdtempSync(join(tmpdir(), 'cardume-nogit-'))), undefined);
 });

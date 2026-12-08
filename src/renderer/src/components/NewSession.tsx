@@ -12,8 +12,8 @@ import { ViewHeader } from './ViewHeader';
 // Nova sessão, como na aba Code do Claude: primeiro a pasta e quem trabalha, depois o pedido.
 // A sessão só passa a existir quando o primeiro pedido é enviado.
 
-const LAST_TARGET = 'orca.sessoes.ultimoAlvo';
-const LAST_FOLDER = 'orca.sessoes.ultimaPasta';
+const LAST_TARGET = 'cardume.sessoes.ultimoAlvo';
+const LAST_FOLDER = 'cardume.sessoes.ultimaPasta';
 
 export function NewSession({ projects, chats, config, projectId, onCreated, onProjectAdded }: {
   projects: Project[];
@@ -65,10 +65,10 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
   const alvoNome = alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {
-    const dir = await window.orca.pickFolder('Pasta da sessão');
+    const dir = await window.cardume.pickFolder('Pasta da sessão');
     if (!dir) return;
     try {
-      const p = await window.orca.addProject(dir);
+      const p = await window.cardume.addProject(dir);
       await onProjectAdded();
       setPasta(p.id);
       localStorage.setItem(LAST_FOLDER, p.id);
@@ -93,9 +93,9 @@ export function NewSession({ projects, chats, config, projectId, onCreated, onPr
       const proj = project ?? (await pickFolder());
       if (!proj) return;
       localStorage.setItem(LAST_FOLDER, proj.id);
-      let chat = await window.orca.createChat(proj.id, alvo, modelo.modelo);
-      if (modelo.esforco) chat = await window.orca.updateChat(chat.id, { esforco: modelo.esforco });
-      await window.orca.send(chat.id, texto);
+      let chat = await window.cardume.createChat(proj.id, alvo, modelo.modelo);
+      if (modelo.esforco) chat = await window.cardume.updateChat(chat.id, { esforco: modelo.esforco });
+      await window.cardume.send(chat.id, texto);
       onCreated(chat);
     } catch (err) {
       setError(errMsg(err));
@@ -206,7 +206,7 @@ function initialTarget(config: Config | null): ChatTarget {
   return first ? { tipo: 'agente', nome: first.nome } : { tipo: 'direto', motor: 'claude' };
 }
 
-/** C:\Users\pedro\GitHub\Orca → ~\GitHub\Orca */
+/** C:\Users\pedro\GitHub\Cardume → ~\GitHub\Cardume */
 function shortPath(p: string): string {
   return p.replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~').replace(/^\/(Users|home)\/[^/]+/, '~');
 }

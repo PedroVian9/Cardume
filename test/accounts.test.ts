@@ -12,8 +12,8 @@ const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const fakeBin = join(fixtures, 'fake-cli.mjs');
 
 function sandbox() {
-  const home = mkdtempSync(join(tmpdir(), 'orca-acc-'));
-  process.env.ORCA_HOME = home;
+  const home = mkdtempSync(join(tmpdir(), 'cardume-acc-'));
+  process.env.CARDUME_HOME = home;
   return { home, file: join(home, 'accounts.json'), record: join(home, 'record.json') };
 }
 

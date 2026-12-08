@@ -22,7 +22,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
   const [esforco, setEsforco] = useState<string | undefined>(agent?.esforco);
   const [permissao, setPermissao] = useState<PermissionLevel | undefined>(agent?.permissao);
   const [teto, setTeto] = useState<PermissionLevel>();
-  useEffect(() => { void window.orca.permissionCeiling().then(setTeto).catch(() => {}); }, []);
+  useEffect(() => { void window.cardume.permissionCeiling().then(setTeto).catch(() => {}); }, []);
   const [rosto, setRosto] = useState<string | undefined>(agent?.rosto);
   const [cor, setCor] = useState<string | undefined>(agent?.cor);
   const [humor, setHumor] = useState<string | undefined>(agent?.humor);
@@ -43,7 +43,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.orca.saveAgent({ nome: nome.trim(), titulo: titulo.trim() || undefined, motor, modelo: modelo?.trim() || undefined, esforco, permissao, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
+      const arquivo = await window.cardume.saveAgent({ nome: nome.trim(), titulo: titulo.trim() || undefined, motor, modelo: modelo?.trim() || undefined, esforco, permissao, rosto, cor, humor, skills, instrucoes }, agent?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       onSaved(arquivo);
@@ -59,7 +59,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted }: {
     const aviso = usedBy.length ? `\n\nOs workflows ${usedBy.join(', ')} usam este agente.` : '';
     if (!confirm(`Apagar o agente "${agent.titulo ?? agent.nome}" (${agent.arquivo})?${aviso}`)) return;
     try {
-      await window.orca.deleteConfigFile(agent.arquivo);
+      await window.cardume.deleteConfigFile(agent.arquivo);
       onDeleted();
     } catch (err) {
       setError(errMsg(err));

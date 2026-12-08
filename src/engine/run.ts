@@ -109,7 +109,7 @@ export async function runToEnd(opts: RunOptions): Promise<Extract<EngineEvent, {
 function describeSpawnError(bin: string, err: Error): string {
   const code = (err as NodeJS.ErrnoException).code;
   if (code === 'ENOENT') {
-    return `Não encontrei o executável "${bin}". Instale o CLI e faça login antes de usar o Orca.`;
+    return `Não encontrei o executável "${bin}". Instale o CLI e faça login antes de usar o Cardume.`;
   }
   return err.message;
 }

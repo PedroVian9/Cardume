@@ -27,7 +27,7 @@ export function SkillForm({ skill, config, onSaved, onDeleted }: {
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.orca.saveSkill({ nome: nome.trim(), descricao: descricao.trim() || undefined, conteudo }, skill?.arquivo);
+      const arquivo = await window.cardume.saveSkill({ nome: nome.trim(), descricao: descricao.trim() || undefined, conteudo }, skill?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       onSaved(arquivo);
@@ -45,7 +45,7 @@ export function SkillForm({ skill, config, onSaved, onDeleted }: {
     const aviso = usedBy.length ? `\n\nOs agentes ${usedBy.join(', ')} usam esta skill.` : '';
     if (!confirm(`Apagar a skill "${skill.nome}"? Some a pasta ${pasta} (SKILL.md${apoio}).${aviso}`)) return;
     try {
-      await window.orca.deleteSkill(skill.arquivo);
+      await window.cardume.deleteSkill(skill.arquivo);
       onDeleted();
     } catch (err) {
       setError(errMsg(err));
@@ -68,7 +68,7 @@ export function SkillForm({ skill, config, onSaved, onDeleted }: {
       wide
       extra={skill && (
         <>
-          <button onClick={() => void window.orca.openPath(skill.pasta)} title="Abrir pasta da skill"
+          <button onClick={() => void window.cardume.openPath(skill.pasta)} title="Abrir pasta da skill"
             className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text">
             <FolderOpen className="size-4" />
           </button>

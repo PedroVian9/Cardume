@@ -15,7 +15,7 @@ function write(root: string, rel: string, text: string) {
 }
 
 function sampleRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'orca-cfg-'));
+  const root = mkdtempSync(join(tmpdir(), 'cardume-cfg-'));
   write(root, 'agents/backend.md', '---\nnome: backend\nmotor: claude   # claude | codex\nmodelo: opus\nskills: [backend, testes]\n---\nVocê cuida da API.\n');
   write(root, 'agents/qa.md', '---\nnome: qa\nmotor: codex\nskills: [testes]\n---\nVocê testa.\n');
   write(root, 'skills/backend/SKILL.md', '---\nname: backend\ndescription: Padrões da API\n---\nUse Fastify.\n');
@@ -86,7 +86,7 @@ test('Carregar: clona, detecta atualização e faz pull mostrando o que mudou', 
   g(origin, 'add', '.');
   g(origin, 'commit', '-qm', 'inicial');
 
-  const local = join(mkdtempSync(join(tmpdir(), 'orca-clone-')), 'cfg');
+  const local = join(mkdtempSync(join(tmpdir(), 'cardume-clone-')), 'cfg');
   await cloneRepo(origin, local);
   assert.equal(readConfig(local).agents.length, 2);
 
