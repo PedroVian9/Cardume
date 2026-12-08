@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { configPaths, readConfig, saveAgent, saveSkill, saveWorkflow, deleteFile, deleteSkill } from '../core/config.ts';
 import { Store } from '../core/db.ts';
-import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
+import { cloneRepo, git, initRepo, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
 import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
 import { findTarget, isRiskyFile, parseTarget, stageBytes, stageFile, type Staged } from '../core/stage.ts';
@@ -274,6 +274,12 @@ const handlers: Record<string, Handler> = {
     store.setSetting(REPO_KEY, r);
     return r;
   },
+  createRepo: async (pasta: string, url?: string) => {
+    await initRepo(pasta, url);
+    const r: ConfigRepo = { url: url?.trim() || undefined, pasta };
+    store.setSetting(REPO_KEY, r);
+    return r;
+  },
   useRepo: async (pasta: string) => {
     if (!(await isRepo(pasta))) throw new Error('Essa pasta não é um repositório Git.');
     const r: ConfigRepo = { url: await remoteUrl(pasta), pasta };
@@ -290,7 +296,10 @@ const handlers: Record<string, Handler> = {
     await git(dir, ['add', '-A', '--', ...paths]);
     const staged = (await git(dir, ['diff', '--cached', '--name-only'])).trim();
     if (staged) await git(dir, ['commit', '-m', mensagem.trim() || 'Atualiza agentes e workflows']);
-    await git(dir, ['push'], 300_000);
+    // Repositório criado aqui ainda não tem branch no remoto: o primeiro envio cria e liga.
+    if ((await repoStatus(dir, false)).hasUpstream) await git(dir, ['push'], 300_000);
+    else if (await remoteUrl(dir)) await git(dir, ['push', '-u', 'origin', 'HEAD'], 300_000);
+    else throw new Error('Este repositório não tem remoto. Crie o repositório no GitHub e rode: git remote add origin <url>');
   },
   saveAgent: (a, antigo?: string) => {
     const dir = repoDir();

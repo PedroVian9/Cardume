@@ -82,6 +82,8 @@ export interface CardumeApi {
   repo(): Promise<ConfigRepo | null>;
   defaultRepoDir(url: string): Promise<string>;
   cloneRepo(url: string, pasta: string): Promise<ConfigRepo>;
+  /** Cria um repositório novo com a estrutura do Cardume; `url` opcional liga o remoto. */
+  createRepo(pasta: string, url?: string): Promise<ConfigRepo>;
   useRepo(pasta: string): Promise<ConfigRepo>;
   forgetRepo(): Promise<void>;
   config(): Promise<Config>;

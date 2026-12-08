@@ -75,7 +75,10 @@ Antes de implementar algo, olhe como estes projetos resolveram:
 O repositório do Cardume contém só o código da ferramenta. Agentes, skills e workflows NUNCA são commitados aqui.
 Cada equipe tem o próprio repositório de configuração, no GitHub da equipe. Na primeira vez, o Cardume pede a URL
 desse repositório, clona numa pasta local e guarda o caminho nos dados locais. Equipes diferentes podem usar
-repositórios diferentes.
+repositórios diferentes. Quem ainda não tem repositório pode criar um do zero na mesma tela: `git init`,
+pastas `agents/`, `skills/` e `workflows/` e um README (`initRepo`, modelo em `src/shared/template.ts`),
+com a URL de um repositório vazio como remoto opcional. O primeiro envio cria o branch no remoto.
+Skill nova no formulário já começa com um esqueleto (Quando usar / Procedimento / Regras / Resultado esperado).
 
 Estrutura esperada no repositório da equipe:
 

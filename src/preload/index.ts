@@ -4,7 +4,7 @@ import type { AppUpdateInfo, LoginProgressEvent, CardumeApi, RunEvent } from '..
 const call = (canal: string) => (...args: unknown[]) => ipcRenderer.invoke(canal, ...args);
 
 const METODOS = [
-  'repo', 'defaultRepoDir', 'cloneRepo', 'useRepo', 'forgetRepo', 'config', 'repoStatus', 'loadUpdates', 'pushChanges',
+  'repo', 'defaultRepoDir', 'cloneRepo', 'createRepo', 'useRepo', 'forgetRepo', 'config', 'repoStatus', 'loadUpdates', 'pushChanges',
   'saveAgent', 'saveWorkflow', 'deleteConfigFile', 'saveSkill', 'deleteSkill',
   'projects', 'projectBranch', 'addProject', 'renameProject', 'deleteProject',
   'chats', 'agentChats', 'createChat', 'createAgentChat', 'updateChat', 'deleteChat', 'messages', 'searchMessages', 'fileDiff', 'send', 'rerun', 'cancel', 'running', 'liveState', 'queue', 'unqueue', 'steerNow',

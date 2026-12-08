@@ -5,25 +5,38 @@ import { errMsg } from '@/lib/utils';
 import { Field, Input } from './ui/input';
 import { CardumeMark } from './Sidebar';
 
-/** Primeira vez: pede a URL do repositório da equipe e clona numa pasta local. */
+/**
+ * Primeira vez: pede a URL do repositório da equipe e clona numa pasta local.
+ * Quem ainda não tem um pode criar do zero: o Cardume monta agents/, skills/ e workflows/ com um README.
+ */
 export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
   const [url, setUrl] = useState('');
   const [pasta, setPasta] = useState('');
   const [pastaManual, setPastaManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [novo, setNovo] = useState(false);
 
   useEffect(() => {
-    if (pastaManual || !url.trim()) return;
+    if (pastaManual) return;
+    if (!url.trim()) {
+      if (novo) void window.cardume.defaultRepoDir('cardume-config').then(setPasta);
+      else setPasta('');
+      return;
+    }
     void window.cardume.defaultRepoDir(url).then(setPasta);
-  }, [url, pastaManual]);
+  }, [url, pastaManual, novo]);
+
+  const podeIr = !!pasta.trim() && (novo || !!url.trim());
 
   const clone = async () => {
-    if (!url.trim() || !pasta.trim()) return;
+    if (!podeIr) return;
     setBusy(true);
     setError(undefined);
     try {
-      onDone(await window.cardume.cloneRepo(url.trim(), pasta.trim()));
+      onDone(novo
+        ? await window.cardume.createRepo(pasta.trim(), url.trim() || undefined)
+        : await window.cardume.cloneRepo(url.trim(), pasta.trim()));
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -51,21 +64,26 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
             <CardumeMark size={76} />
             <span className="text-[34px] font-semibold leading-none tracking-tight text-text">cardume</span>
           </div>
-          <h1 className="mt-5 text-center text-[24px] font-semibold leading-8 tracking-tight">Conecte o repositório da equipe</h1>
+          <h1 className="mt-5 text-center text-[24px] font-semibold leading-8 tracking-tight">
+            {novo ? 'Crie o repositório da equipe' : 'Conecte o repositório da equipe'}
+          </h1>
           <p className="mt-2 text-center text-sm text-text-muted">
-            Agentes, skills e workflows ficam num repositório Git do time. O Cardume clona aqui, e o botão Carregar traz as novidades.
+            {novo
+              ? 'O Cardume cria as pastas agents/, skills/ e workflows/ com um README. Crie antes um repositório vazio no GitHub para poder enviar e compartilhar.'
+              : 'Agentes, skills e workflows ficam num repositório Git do time. O Cardume clona aqui, e o botão Carregar traz as novidades.'}
           </p>
 
           <div className="mt-8 flex w-full flex-col gap-4">
-            <Field label="URL do repositório">
+            <Field label={novo ? 'URL do repositório vazio (opcional)' : 'URL do repositório'}
+              hint={novo ? 'Sem URL, fica só nesta máquina até você ligar um remoto.' : undefined}>
               <Input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="git@github.com:minha-equipe/cardume-config.git"
                 onKeyDown={(e) => e.key === 'Enter' && void clone()} />
             </Field>
-            <Field label="Clonar em">
+            <Field label={novo ? 'Criar em' : 'Clonar em'}>
               <div className="flex gap-2">
                 <Input value={pasta} onChange={(e) => { setPasta(e.target.value); setPastaManual(true); }} placeholder="~/.cardume/repos/cardume-config" className="font-mono text-xs" />
                 <button title="Escolher pasta" onClick={async () => {
-                  const d = await window.cardume.pickFolder('Onde clonar');
+                  const d = await window.cardume.pickFolder(novo ? 'Onde criar' : 'Onde clonar');
                   if (d) { setPasta(d); setPastaManual(true); }
                 }} className="flex size-[38px] shrink-0 items-center justify-center rounded-md bg-surface text-text-muted hover:bg-surface-hover hover:text-text">
                   <FolderOpen className="size-4" />
@@ -77,11 +95,15 @@ export function RepoSetup({ onDone }: { onDone: (r: ConfigRepo) => void }) {
                 <AlertCircle className="mt-px size-4 shrink-0" /><span className="selectable break-all">{error}</span>
               </div>
             )}
-            <button onClick={clone} disabled={busy || !url.trim() || !pasta.trim()}
+            <button onClick={clone} disabled={busy || !podeIr}
               className="mt-1 flex h-10 items-center justify-center gap-2 rounded-full bg-light text-sm font-semibold text-light-fg hover:bg-white disabled:opacity-35">
-              {busy && <Loader2 className="size-4 animate-spin" />} {busy ? 'Clonando…' : 'Clonar e começar'}
+              {busy && <Loader2 className="size-4 animate-spin" />}{' '}
+              {novo ? (busy ? 'Criando…' : 'Criar e começar') : (busy ? 'Clonando…' : 'Clonar e começar')}
             </button>
-            <button onClick={useExisting} className="text-sm text-text-muted hover:text-text">Já tenho clonado — usar uma pasta existente</button>
+            {!novo && <button onClick={useExisting} className="text-sm text-text-muted hover:text-text">Já tenho clonado — usar uma pasta existente</button>}
+            <button onClick={() => { setNovo(!novo); setError(undefined); }} className="text-sm text-text-muted hover:text-text">
+              {novo ? 'Voltar — o time já tem um repositório' : 'A equipe ainda não tem repositório — criar do zero'}
+            </button>
           </div>
           <p className="mt-10 text-center text-xs text-text-dim">Usa o Git e as credenciais desta máquina. Nada de contas ou tokens vai para o repositório.</p>
         </div>

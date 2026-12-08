@@ -2,8 +2,9 @@
 // Usa o `git` instalado na máquina, com as credenciais que o dev já tem.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { REPO_TEMPLATE } from '../shared/template.ts';
 import { countChanges, diffConfig, readConfig } from './config.ts';
 import type { ConfigChanges, ConfigProblem } from './config.ts';
 
@@ -28,6 +29,24 @@ export async function cloneRepo(url: string, dir: string): Promise<void> {
   if (existsSync(dir) && readdirSync(dir).length) throw new Error(`A pasta ${dir} já existe e não está vazia.`);
   mkdirSync(dirname(dir), { recursive: true });
   await git(dirname(dir), ['clone', url.trim(), dir], 600_000);
+}
+
+/**
+ * Cria um repositório da equipe do zero em `dir`: `git init`, pastas agents/skills/workflows e um README.
+ * Com `url`, já liga o remoto `origin` (o primeiro envio cria o branch lá). A pasta não pode ter conteúdo.
+ */
+export async function initRepo(dir: string, url?: string): Promise<void> {
+  if (existsSync(dir) && readdirSync(dir).length) throw new Error(`A pasta ${dir} já existe e não está vazia.`);
+  mkdirSync(dir, { recursive: true });
+  await git(dir, ['init', '-b', 'main']);
+  for (const [rel, text] of Object.entries(REPO_TEMPLATE)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text, 'utf8');
+  }
+  if (url?.trim()) await git(dir, ['remote', 'add', 'origin', url.trim()]);
+  await git(dir, ['add', '-A']);
+  // Sem nome/e-mail do Git configurados o commit falha: os arquivos ficam e entram no primeiro envio.
+  await git(dir, ['commit', '-m', 'Estrutura inicial do Cardume']).catch(() => undefined);
 }
 
 export async function isRepo(dir: string): Promise<boolean> {

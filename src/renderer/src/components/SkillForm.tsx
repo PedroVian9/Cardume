@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Bot, FileCode2, FileText, FolderOpen, Package, Sparkles, Trash2 } from 'lucide-react';
 import type { Config, Skill } from '../../../shared/api';
 import { errMsg } from '@/lib/utils';
+import { SKILL_SKELETON } from '../../../shared/template';
 import { Field, Input, Textarea } from './ui/input';
 import { Group, Row, Section } from './ui/settings';
 import { FormShell } from './FormShell';
@@ -15,7 +16,8 @@ export function SkillForm({ skill, config, onSaved, onDeleted }: {
 }) {
   const [nome, setNome] = useState(skill?.nome ?? '');
   const [descricao, setDescricao] = useState(skill?.descricao ?? '');
-  const [conteudo, setConteudo] = useState(skill?.conteudo ?? '');
+  // Skill nova começa com o esqueleto (quando usar, procedimento, regras, resultado) para a pessoa preencher.
+  const [conteudo, setConteudo] = useState(skill?.conteudo ?? SKILL_SKELETON);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);

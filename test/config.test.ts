@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import {
   configPaths, deleteSkill, diffConfig, parseAgent, parseWorkflow, readConfig, saveAgent, saveSkill, saveWorkflow, serializeAgent, serializeWorkflow,
 } from '../src/core/config.ts';
-import { cloneRepo, loadUpdates, repoStatus } from '../src/core/git.ts';
+import { cloneRepo, initRepo, loadUpdates, repoStatus } from '../src/core/git.ts';
 
 function write(root: string, rel: string, text: string) {
   mkdirSync(join(root, rel, '..'), { recursive: true });
@@ -189,4 +189,16 @@ test('agente com titulo (nome de exibição) grava e lê de volta', () => {
   assert.match(txt, /^---\nnome: time-qa\ntitulo: "Time · QA"\nmotor: claude\n/);
   assert.equal(readConfig(root).agents.find((a) => a.nome === 'time-qa')!.titulo, 'Time · QA');
   assert.equal(parseAgent('---\nnome: x\n---\nY', 'agents/x.md').titulo, undefined);
+});
+
+test('initRepo cria o repositório da equipe com a estrutura e o remoto', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'cardume-novo-')), 'config');
+  await initRepo(dir, 'https://example.com/equipe/config.git');
+  for (const p of ['README.md', 'agents', 'skills', 'workflows']) assert.ok(existsSync(join(dir, p)), p);
+  assert.equal(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: dir }).toString().trim(), 'https://example.com/equipe/config.git');
+  assert.deepEqual(readConfig(dir), { agents: [], skills: [], workflows: [], problemas: [] });
+  // Skill criada pelo formulário entra na pasta skills/ que já existe.
+  saveSkill(dir, { nome: 'nova', conteudo: 'x' });
+  assert.equal(readConfig(dir).skills[0]!.nome, 'nova');
+  await assert.rejects(initRepo(dir), /não está vazia/);
 });
