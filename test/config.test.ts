@@ -184,9 +184,9 @@ test('validação: regra com campo que nenhum passo anterior responde, tipo erra
 
 test('agente com titulo (nome de exibição) grava e lê de volta', () => {
   const root = sampleRepo();
-  saveAgent(root, { nome: 'gav-qa', titulo: 'GAV · QA', motor: 'claude', skills: [], instrucoes: 'Testa.' });
-  const txt = readFileSync(join(root, 'agents/gav-qa.md'), 'utf8');
-  assert.match(txt, /^---\nnome: gav-qa\ntitulo: "GAV · QA"\nmotor: claude\n/);
-  assert.equal(readConfig(root).agents.find((a) => a.nome === 'gav-qa')!.titulo, 'GAV · QA');
+  saveAgent(root, { nome: 'time-qa', titulo: 'Time · QA', motor: 'claude', skills: [], instrucoes: 'Testa.' });
+  const txt = readFileSync(join(root, 'agents/time-qa.md'), 'utf8');
+  assert.match(txt, /^---\nnome: time-qa\ntitulo: "Time · QA"\nmotor: claude\n/);
+  assert.equal(readConfig(root).agents.find((a) => a.nome === 'time-qa')!.titulo, 'Time · QA');
   assert.equal(parseAgent('---\nnome: x\n---\nY', 'agents/x.md').titulo, undefined);
 });

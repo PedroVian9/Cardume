@@ -78,7 +78,7 @@ export function setAgentLooks(agents: ({ nome: string; titulo?: string } & Look)
   }
 }
 
-/** Nome de exibição do agente ("GAV · QA"); sem título no arquivo, o próprio nome. */
+/** Nome de exibição do agente ("Time · QA"); sem título no arquivo, o próprio nome. */
 export function agentTitle(nome: string): string {
   return titles.get(nome) ?? nome;
 }

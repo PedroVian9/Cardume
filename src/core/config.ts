@@ -16,7 +16,7 @@ import type { EngineName } from '../engine/types.ts';
 
 export interface Agent {
   nome: string;
-  /** Nome de exibição (ex.: "GAV · Scrum Master"). Sem valor, aparece o nome. */
+  /** Nome de exibição (ex.: "Time · Scrum Master"). Sem valor, aparece o nome. */
   titulo?: string;
   motor: EngineName;
   modelo?: string;

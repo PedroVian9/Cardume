@@ -4,6 +4,15 @@
   "private": true,
   "type": "module",
   "description": "App desktop para times trabalharem com agentes de IA versionados no Git.",
+  "license": "MIT",
+  "homepage": "https://github.com/PedroVian9/Cardume#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PedroVian9/Cardume.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PedroVian9/Cardume/issues"
+  },
   "engines": {
     "node": ">=22.18"
   },
@@ -96,5 +105,5 @@
       "releaseType": "release"
     }
   },
-  "author": "Cardume"
+  "author": "Pedro Viana"
 }

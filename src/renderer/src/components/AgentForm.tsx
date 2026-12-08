@@ -92,7 +92,7 @@ export function AgentForm({ agent, config, onSaved, onDeleted, onBack }: {
       </Field>
 
       <Field label="Nome de exibição" hint="Opcional. É o que aparece na lista e no chat; os workflows continuam usando o nome.">
-        <Input value={titulo} placeholder="GAV · Back-end" onChange={(e) => setTitulo(e.target.value)} />
+        <Input value={titulo} placeholder="Time · Back-end" onChange={(e) => setTitulo(e.target.value)} />
       </Field>
 
       <Section title="Cérebro">

@@ -1,11 +1,14 @@
 Cardume
+Copyright (c) 2026 Pedro Viana
+Licenciado sob a MIT License (ver LICENSE).
 
-Este projeto pode incluir código adaptado dos projetos abaixo.
+Este projeto inclui código adaptado dos projetos abaixo.
 Cada arquivo copiado ou adaptado mantém o aviso de licença original e indica que foi modificado.
 
 Tucano
 https://github.com/eduwxyz/tucano
-Licensed under the Apache License, Version 2.0.
+Licensed under the Apache License, Version 2.0 (texto em LICENSES/Apache-2.0.txt).
+Arquivos adaptados: src/engine/platform.ts.
 
 Lobe Icons (@lobehub/icons-static-svg)
 https://github.com/lobehub/lobe-icons

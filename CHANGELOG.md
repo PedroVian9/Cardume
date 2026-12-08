@@ -2,6 +2,7 @@
 
 ## Não publicado
 
+- Código aberto sob a licença MIT, com README, guia de contribuição e política de segurança.
 - Tela de Ajuda com primeiros passos, dúvidas frequentes e histórico de versões.
 
 ## 0.9.0
