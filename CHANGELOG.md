@@ -1,5 +1,10 @@
 # Changelog
 
+## Próxima versão
+
+- O agente chamado com `@nome` aparece na sua mensagem com o avatar e o nome de exibição.
+- Cada resposta no chat começa com o avatar e o nome de quem respondeu, também na conversa com um agente só.
+
 ## 0.11.0
 
 - Chamada de agente com `@nome` no chat: o agente mencionado responde só aquela mensagem, e a conversa continua com o mesmo agente ou workflow.

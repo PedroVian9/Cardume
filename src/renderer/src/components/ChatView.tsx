@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CircleDashed, Copy, FileDiff, FileText, FolderOpen, ImageIcon, GitBranch, Loader2, PanelRight, Paperclip, Plus, RotateCcw, ShieldCheck, SkipForward, Square, Terminal, X } from 'lucide-react';
-import { isRequest, splitMessages, type QueuedMessage } from '../../../shared/api';
+import { isRequest, splitMention, splitMessages, type QueuedMessage } from '../../../shared/api';
 import { fileName, isImage, splitAttachments, withAttachments } from '../../../shared/attachments';
 import type { Chat, ChatTarget, Config, EngineName, FileChange, LiveState, Message, PauseInfo, PendingApproval, PermissionLevel, Project, Proposal, TaskItem, ToolUse, Workflow } from '../../../shared/api';
 import { hideStreamingBlock } from '../../../core/question';
@@ -242,13 +242,11 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
       ? <Avatar name={workflow.passos[0].agente} size={size} live={live} follow={live} />
       : <Avatar name={'motor' in t ? t.motor : t.nome} size={size} kind={t.tipo === 'workflow' ? 'workflow' : 'motor' in t ? 'engine' : 'agent'} live={live} follow={live} />;
 
-  // A bolha do usuário segue a cor do agente (a "cor do chat").
-  // Quem normalmente responde nesta conversa (sem rótulo de autor nas bolhas dele).
-  const soloAuthor = alvo.tipo === 'agente' ? alvo.nome : alvo.tipo === 'planejar' ? 'Planejar' : undefined;
   const tabSub = alvo.tipo === 'agente'
     ? (agent ? (agent.instrucoes.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').slice(0, 28) || ENGINE_LABEL[agent.motor]) : 'não existe')
     : alvo.tipo === 'workflow' ? `${workflow?.passos.length ?? 0} passos` : alvo.tipo === 'planejar' ? ENGINE_LABEL[alvo.motor] : 'direto';
 
+  // A bolha do usuário segue a cor do agente (a "cor do chat").
   const chatColor = alvo.tipo === 'agente' ? colorOf(alvo.nome) : alvo.tipo === 'workflow' ? colorOf(workflow?.passos[0]?.agente ?? alvo.nome) : '#f0f0f0';
 
   return (
@@ -340,9 +338,9 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
           {messages.map((m, i) => {
             const prev = messages[i - 1];
             const showDate = !prev || m.criadoEm - prev.criadoEm > GAP_MS;
-            // Como no OpenBot: na conversa com um agente só, a bolha fala sozinha. O nome aparece em
-            // workflows (cada passo é um agente) ou quando quem responde muda no meio da conversa.
-            const showAuthor = m.papel !== 'user' && (!!m.passo || (prev?.papel !== 'user' && prev?.autor !== m.autor) || m.autor !== soloAuthor);
+            // Avatar e nome abrem cada resposta a um pedido, em workflows (cada passo é um agente)
+            // e quando quem responde muda; as bolhas seguintes do mesmo autor ficam sem rótulo.
+            const showAuthor = m.papel !== 'user' && (!!m.passo || prev?.papel === 'user' || prev?.autor !== m.autor);
             return (
               <Fragment key={m.id}>
                 {showDate && <DateSep ts={m.criadoEm} />}
@@ -353,7 +351,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               </Fragment>
             );
           })}
-          {live && <LiveView live={live} showAuthor={!!live.passo || live.autor !== soloAuthor} planner={alvo.tipo === 'planejar'} structured={alvo.tipo !== 'direto'} />}
+          {live && <LiveView live={live} showAuthor={!!live.passo || messages.at(-1)?.papel === 'user' || messages.at(-1)?.autor !== live.autor} planner={alvo.tipo === 'planejar'} structured={alvo.tipo !== 'direto'} />}
           {running && !live && <Working text="Preparando…" />}
         </div>
       </div>
@@ -525,6 +523,21 @@ function Author({ autor, motor, passo, totalPassos, workflow, modelo, esforco, p
   );
 }
 
+/** Texto do pedido com o `@nome` do agente chamado trocado pelo avatar e nome de exibição dele. */
+function UserText({ texto, chamado }: { texto: string; chamado?: string }) {
+  const partes = chamado ? splitMention(texto, chamado) : undefined;
+  if (!chamado || !partes) return <>{texto}</>;
+  return (
+    <>
+      {partes.antes}
+      <span title={`@${chamado}`} className="inline-flex items-center gap-1 rounded-full bg-black/10 py-px pl-0.5 pr-1.5 align-middle font-semibold">
+        <Avatar name={chamado} size={16} />{agentTitle(chamado)}
+      </span>
+      {partes.depois}
+    </>
+  );
+}
+
 function MessageView({ m, motor, showAuthor, chatColor, projetoId }: { m: Message; motor?: EngineName; showAuthor: boolean; chatColor: string; projetoId?: string }) {
   if (m.papel === 'info') {
     const Icon = m.evento === 'conta' ? ArrowLeftRight : m.evento === 'refazer' ? RotateCcw : m.evento === 'pulado' ? SkipForward : GitBranch;
@@ -542,7 +555,7 @@ function MessageView({ m, motor, showAuthor, chatColor, projetoId }: { m: Messag
       <div className="fade-up my-1.5 flex justify-end">
         <div className="selectable max-w-[min(80%,720px)] whitespace-pre-wrap rounded-bubble px-3 py-2 text-md leading-5"
           style={{ background: chatColor, color: '#141414' }}>
-          {texto}
+          <UserText texto={texto} chamado={m.chamado} />
           {!!anexos.length && (
             <ul className={cn('flex flex-wrap gap-1.5', texto && 'mt-2')}>
               {anexos.map((a) => <li key={a}><FileChip caminho={a} /></li>)}
