@@ -378,6 +378,21 @@ export function App() {
         onNewSession={(projetoId) => setSel({ tab: 'projetos', projectId: projetoId, novo: true })}
         onUpdateChat={updateChat}
         onDeleteChat={deleteChat}
+        onDeleteAgent={async (a) => {
+          const usedBy = config?.workflows.filter((w) => w.passos.some((x) => x.agente === a.nome)).map((w) => w.nome) ?? [];
+          const aviso = usedBy.length ? `
+
+Os workflows ${usedBy.join(', ')} usam este agente.` : '';
+          if (!confirm(`Apagar o agente "${a.titulo ?? a.nome}" (${a.arquivo})?${aviso}`)) return;
+          try {
+            await window.cardume.deleteConfigFile(a.arquivo);
+          } catch (err) {
+            alert(errMsg(err));
+            return;
+          }
+          await afterConfigChange();
+          setSel((cur) => cur.tab === 'agentes' && (cur.agentName === a.nome || cur.agentFile === a.arquivo) ? { tab: 'agentes' } : cur);
+        }}
         onRemoveProject={async (p) => {
           if (!confirm(`Tirar o projeto "${p.nome}" do Cardume? A pasta continua no disco; as conversas dele somem.`)) return;
           await window.cardume.deleteProject(p.id);

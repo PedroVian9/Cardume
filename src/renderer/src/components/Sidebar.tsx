@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ArrowDownToLine, CircleArrowUp, Bot, CircleHelp, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
-  Search, Sparkles, Upload, Workflow as WorkflowIcon, X,
+  Search, Settings2, Sparkles, Trash2, Upload, Workflow as WorkflowIcon, X,
 } from 'lucide-react';
-import type { AppUpdateInfo, Chat, Config, ConfigRepo, MessageHit, Project, RepoStatus } from '../../../shared/api';
+import type { Agent, AppUpdateInfo, Chat, Config, ConfigRepo, MessageHit, Project, RepoStatus } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
 import { agentTitle, type FaceState } from './ui/face';
@@ -60,6 +60,7 @@ interface Props {
   onUpdateChat: (c: Chat, patch: { titulo?: string; fixado?: boolean }) => void;
   onDeleteChat: (c: Chat) => void;
   onRemoveProject: (p: Project) => void;
+  onDeleteAgent: (a: Agent) => void;
   onChangeRepo: () => void;
 }
 
@@ -205,6 +206,11 @@ function ListPanel(p: Props) {
                 avatar={<Avatar name={a.nome} size={46} />}
                 title={a.titulo ?? a.nome}
                 tag={ENGINE_LABEL[a.motor]}
+                menu={<>
+                  <MenuItem icon={<Settings2 />} onSelect={() => onSelect({ tab: 'agentes', agentName: a.nome, agentFile: a.arquivo })}>Configurar</MenuItem>
+                  <MenuSeparator />
+                  <MenuItem icon={<Trash2 />} danger onSelect={() => p.onDeleteAgent(a)}>Apagar agente</MenuItem>
+                </>}
                 preview={a.instrucoes.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '') || 'Sem instruções'}
               />
             ))}
