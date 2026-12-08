@@ -1,9 +1,10 @@
 # Changelog
 
-## Não publicado
+## 0.9.1
 
 - Código aberto sob a licença MIT, com README, guia de contribuição e política de segurança.
 - Tela de Ajuda com primeiros passos, dúvidas frequentes e histórico de versões.
+- Lista de tarefas do agente no chat, com a ação em andamento.
 
 ## 0.9.0
 
