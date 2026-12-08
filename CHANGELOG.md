@@ -1,6 +1,6 @@
 # Changelog
 
-## Próxima versão
+## 0.11.0
 
 - Chamada de agente com `@nome` no chat: o agente mencionado responde só aquela mensagem, e a conversa continua com o mesmo agente ou workflow.
 
