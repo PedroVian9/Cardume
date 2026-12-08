@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
-  ArrowDownToLine, Bot, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
+  ArrowDownToLine, CircleArrowUp, Bot, FolderOpen, Folders, GitBranch, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw,
   Search, Sparkles, Upload, Workflow as WorkflowIcon, X,
 } from 'lucide-react';
-import type { Chat, Config, ConfigRepo, Project, RepoStatus } from '../../../shared/api';
+import type { AppUpdateInfo, Chat, Config, ConfigRepo, Project, RepoStatus } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
 import { agentTitle, type FaceState } from './ui/face';
@@ -328,6 +328,7 @@ function RepoFooter(p: Props) {
 
   return (
     <div className="flex flex-col gap-2 border-t border-border p-2">
+      <AppUpdateNotice running={p.running.size} />
       {(dirty > 0 || ahead > 0) && (
         <button onClick={p.onPush}
           className="flex h-8 items-center gap-2 rounded-md bg-warning/10 px-2.5 text-left text-xs font-medium text-warning hover:bg-warning/15">
@@ -376,6 +377,28 @@ function RepoFooter(p: Props) {
         </MenuRoot>
       </div>
     </div>
+  );
+}
+
+/** Versão nova do Cardume já baixada: reinicia para instalar (também instala ao fechar). */
+function AppUpdateNotice({ running }: { running: number }) {
+  const [info, setInfo] = useState<AppUpdateInfo>({ estado: 'nada' });
+  useEffect(() => {
+    void window.cardume.appUpdate().then(setInfo).catch(() => {});
+    return window.cardume.onAppUpdate(setInfo);
+  }, []);
+  if (info.estado !== 'pronta') return null;
+  const reiniciar = () => {
+    if (running > 0 && !confirm(`${running} conversa(s) em andamento vão parar. Reiniciar para atualizar mesmo assim?`)) return;
+    void window.cardume.installUpdate();
+  };
+  return (
+    <button onClick={reiniciar} title="A versão nova também é instalada quando você fecha o Cardume."
+      className="flex h-8 items-center gap-2 rounded-md bg-accent/15 px-2.5 text-left text-xs font-medium text-accent-text hover:bg-accent/25">
+      <CircleArrowUp className="size-3.5 shrink-0" />
+      <span className="truncate">Cardume {info.versao} pronto</span>
+      <span className="ml-auto">Reiniciar</span>
+    </button>
   );
 }
 

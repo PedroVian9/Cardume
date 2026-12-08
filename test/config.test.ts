@@ -162,24 +162,24 @@ test('salva skill nova, edita mantendo o frontmatter, renomeia e apaga a pasta',
   assert.throws(() => deleteSkill(root, 'SKILL.md'), /fora/);
 });
 
-test('validação: condição e variável que nenhum passo anterior responde, agente apagado', async () => {
+test('validação: regra com campo que nenhum passo anterior responde, tipo errado, agente apagado', async () => {
   const { workflowProblems } = await import('../src/core/config.ts');
   const agents = [{ nome: 'a' }, { nome: 'b' }];
   const ok = workflowProblems({ passos: [
-    { agente: 'a', respostas: [{ nome: 'pronto', tipo: 'sim/nao' }] },
-    { agente: 'b', se: 'pronto', tarefa: '{{pedido}} e {{pronto}}' },
+    { agente: 'a', respostas: [{ nome: 'pronto', tipo: 'sim/nao' }, { nome: 'status', tipo: 'opcoes', opcoes: ['aprovado', 'reprovado'] }] },
+    { agente: 'b', se: { modo: 'todas', regras: [{ campo: 'pronto', op: '=', valor: true }, { campo: 'status', op: '!=', valor: 'Reprovado' }] } },
   ] }, agents);
   assert.deepEqual(ok, []);
   const ruim = workflowProblems({ passos: [
-    { agente: 'a', se: 'pronto' },
-    { agente: 'x', tarefa: 'use {{nota}}', respostas: [{ nome: 'pronto', tipo: 'sim/nao' }] },
-    { agente: 'b', se: 'nota >= 7 e' },
+    { agente: 'a', se: { modo: 'todas', regras: [{ campo: 'pronto', op: '=', valor: true }] } },
+    { agente: 'x', respostas: [{ nome: 'pronto', tipo: 'sim/nao' }, { nome: 'status', tipo: 'opcoes', opcoes: ['ok'] }] },
+    { agente: 'b', se: { modo: 'alguma', regras: [{ campo: 'pronto', op: '>', valor: 1 }, { campo: 'status', op: '=', valor: 'talvez' }] } },
   ] }, agents);
   assert.equal(ruim.length, 4);
-  assert.match(ruim[0]!, /passo 1: .*"pronto"/);
+  assert.match(ruim[0]!, /passo 1: .*"pronto" não é respondido/);
   assert.match(ruim[1]!, /passo 2: agente "x"/);
-  assert.match(ruim[2]!, /passo 2: .*\{\{nota\}\}/);
-  assert.match(ruim[3]!, /passo 3: /);
+  assert.match(ruim[2]!, /passo 3: .*não é número/);
+  assert.match(ruim[3]!, /passo 3: .*"talvez" não é uma opção/);
 });
 
 test('agente com titulo (nome de exibição) grava e lê de volta', () => {

@@ -1,9 +1,11 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  ArrowDown, ArrowUp, Braces, ChevronDown, Flag, GitBranch, GripVertical, ListChecks, MessageSquareText, Plus, Trash2, X, Zap,
+  ArrowDown, ArrowUp, Check, ChevronDown, Flag, GitBranch, GripVertical, ListChecks, MessageSquareText, Plus, Trash2, X, Zap,
 } from 'lucide-react';
-import type { AnswerField, Config, FieldType, Workflow, WorkflowStep } from '../../../shared/api';
-import { BUILTIN_VARS, conditionFields, FIELD_RE, FIELD_TYPES, templateVars } from '../../../core/workflow';
+import type { AnswerField, Condition, Config, FieldType, Operator, Recebe, Rule, Workflow, WorkflowStep } from '../../../shared/api';
+import {
+  describeCondition, FIELD_RE, FIELD_TYPES, formatValue, RECEBE, RECEBE_PADRAO, RESERVED_FIELDS, ruleProblem,
+} from '../../../core/workflow';
 import { cn, errMsg } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
 import { agentTitle } from './ui/face';
@@ -15,8 +17,9 @@ import { ModelPicker } from './Pickers';
 import { FormShell } from './FormShell';
 
 // Editor de workflow no jeito do OpenBot, mas em fila: um nó de início (o pedido do chat), os
-// passos (cada um um agente) e o fim. Cada passo pode ter tarefa própria, pedir respostas
-// estruturadas e só rodar se uma condição sobre as respostas anteriores for verdadeira.
+// passos (cada um um agente) e o fim. Cada passo escolhe o que recebe, pode ter instrução própria,
+// pedir respostas estruturadas e só rodar se as regras sobre as respostas anteriores mandarem.
+// Nada de variáveis nem expressões digitadas: campos e valores saem de listas.
 
 interface StepRow extends WorkflowStep {
   key: number;
@@ -25,17 +28,50 @@ interface StepRow extends WorkflowStep {
 let nextKey = 1;
 const withKey = (p: WorkflowStep): StepRow => ({ ...p, key: nextKey++ });
 
-const TYPE_LABEL: Record<FieldType, string> = { texto: 'texto', 'sim/nao': 'sim/não', numero: 'número' };
+const TYPE_LABEL: Record<FieldType, string> = { texto: 'texto', 'sim/nao': 'sim/não', numero: 'número', opcoes: 'opções' };
+const TYPE_HINT: Record<FieldType, string> = {
+  'sim/nao': 'O agente responde sim ou não',
+  numero: 'O agente responde um número',
+  opcoes: 'O agente escolhe uma das opções da lista',
+  texto: 'Texto livre: vai para os próximos passos, mas não entra em condições',
+};
+const RECEBE_LABEL: Record<Recebe, string> = { pedido: 'Pedido do chat', anterior: 'Saída do passo anterior', respostas: 'Respostas anteriores' };
+const OP_LABEL: Record<Operator, string> = { '=': 'é', '!=': 'não é', '>': 'maior que', '>=': 'pelo menos', '<': 'menor que', '<=': 'no máximo' };
 
-function plainStep({ agente, modelo, esforco, tarefa, respostas, se }: StepRow): WorkflowStep {
+type PriorField = AnswerField & { passo: number };
+
+/** Mesma forma que o core grava: o que está vazio ou no padrão não vai para o arquivo. */
+function plainStep({ agente, modelo, esforco, instrucao, recebe, respostas, se }: StepRow): WorkflowStep {
   const out: WorkflowStep = { agente };
   if (modelo?.trim()) out.modelo = modelo.trim();
   if (esforco?.trim()) out.esforco = esforco.trim();
-  if (tarefa?.trim()) out.tarefa = tarefa.trim();
-  const campos = (respostas ?? []).filter((f) => f.nome.trim()).map((f) => ({ nome: f.nome.trim(), tipo: f.tipo }));
+  if (instrucao?.trim()) out.instrucao = instrucao.trim();
+  if (recebe) {
+    const r = RECEBE.filter((x) => recebe.includes(x));
+    if (r.join() !== RECEBE_PADRAO.join()) out.recebe = r;
+  }
+  const campos = (respostas ?? []).filter((f) => f.nome.trim()).map((f) => (
+    f.tipo === 'opcoes' ? { nome: f.nome.trim(), tipo: f.tipo, opcoes: [...(f.opcoes ?? [])] } : { nome: f.nome.trim(), tipo: f.tipo }
+  ));
   if (campos.length) out.respostas = campos;
-  if (se?.trim()) out.se = se.trim();
+  if (se?.expressao?.trim()) out.se = { modo: 'todas', regras: [], expressao: se.expressao.trim() };
+  else if (se?.regras.length) out.se = { modo: se.modo, regras: se.regras.map((r) => ({ campo: r.campo, op: r.op, valor: r.valor })) };
   return out;
+}
+
+/** Regra nova para um campo: o valor mais comum para o tipo dele. */
+function defaultRule(f: AnswerField): Rule {
+  if (f.tipo === 'numero') return { campo: f.nome, op: '>', valor: 0 };
+  if (f.tipo === 'opcoes') return { campo: f.nome, op: '=', valor: f.opcoes?.[0] ?? '' };
+  if (f.tipo === 'texto') return { campo: f.nome, op: '!=', valor: '' };
+  return { campo: f.nome, op: '=', valor: true };
+}
+
+/** Campos dos passos de cima, o mais novo vencendo quando o nome se repete. */
+function priorFields(passos: WorkflowStep[], i: number): PriorField[] {
+  const map = new Map<string, PriorField>();
+  passos.slice(0, i).forEach((q, j) => (q.respostas ?? []).filter((f) => f.nome.trim()).forEach((f) => map.set(f.nome, { ...f, passo: j + 1 })));
+  return [...map.values()];
 }
 
 export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
@@ -59,10 +95,17 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
   const dirty = !workflow || nome !== workflow.nome || descricao.trim() !== (workflow.descricao ?? '') || JSON.stringify(plain) !== JSON.stringify(workflow.passos);
 
   // Problemas que impedem salvar: campo com nome inválido ou repetido, condição que não dá para ler.
-  const problems = passos.map((p) => stepProblem(p));
+  const problems = passos.map((p, i) => stepProblem(p, i, priorFields(passos, i)));
   const firstProblem = problems.findIndex(Boolean);
 
   const setStep = (i: number, patch: Partial<WorkflowStep>) => setPassos((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  // Renomear um campo leva junto as regras dos passos de baixo que usam o nome antigo.
+  const renameField = (i: number, antigo: string, novo: string) => setPassos((ps) => ps.map((p, j) => {
+    if (j <= i || !p.se || p.se.expressao || !antigo) return p;
+    // Outro passo entre os dois responde o mesmo nome: as regras daqui em diante são dele.
+    if (ps.slice(i + 1, j).some((q) => q.respostas?.some((f) => f.nome === antigo))) return p;
+    return { ...p, se: { ...p.se, regras: p.se.regras.map((r) => (r.campo === antigo ? { ...r, campo: novo } : r)) } };
+  }));
   const move = (from: number, to: number) => {
     if (to < 0 || to >= passos.length || from === to) return;
     setPassos((ps) => {
@@ -133,15 +176,15 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
         {!agents.length && <p className="rounded-lg bg-warning/12 px-3 py-2 text-sm text-warning">Crie um agente antes de montar um workflow.</p>}
 
         <div className="flex flex-col">
-          <Node icon={<Zap />} tone="accent" title="Pedido" sub="A mensagem enviada no chat vira {{pedido}} para todos os passos." />
+          <Node icon={<Zap />} tone="accent" title="Pedido" sub="A mensagem enviada no chat. Cada passo escolhe se recebe o pedido, a saída anterior e as respostas." />
 
           {passos.map((p, i) => {
             const agent = agents.find((a) => a.nome === p.agente);
-            // Campos que os passos de cima respondem: dá para usar na condição e na tarefa deste.
-            const fields = passos.slice(0, i).flatMap((q, j) => (q.respostas ?? []).filter((f) => f.nome.trim()).map((f) => ({ ...f, passo: j + 1 })));
+            // Campos que os passos de cima respondem: dá para usar na condição deste.
+            const fields = priorFields(passos, i);
             return (
               <div key={p.key} className="flex flex-col">
-                <Connector condition={p.se?.trim()} />
+                <Connector condition={p.se && (p.se.expressao || p.se.regras.length) ? describeCondition(p.se) : undefined} />
                 <div
                   onDragOver={(e) => { e.preventDefault(); if (over !== i) setOver(i); }}
                   onDrop={(e) => {
@@ -199,7 +242,8 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
                     </div>
                   </div>
 
-                  <StepDetails step={p} index={i} fields={fields} problem={problems[i]} onChange={(patch) => setStep(i, patch)} />
+                  <StepDetails step={p} index={i} fields={fields} problem={problems[i]} onChange={(patch) => setStep(i, patch)}
+                    onRename={(antigo, novo) => renameField(i, antigo, novo)} />
                 </div>
               </div>
             );
@@ -222,117 +266,119 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
 }
 
 /** Erro de um passo, ou undefined. */
-function stepProblem(p: WorkflowStep): string | undefined {
+function stepProblem(p: WorkflowStep, i: number, fields: PriorField[]): string | undefined {
   const nomes = (p.respostas ?? []).map((f) => f.nome.trim()).filter(Boolean);
   const bad = nomes.find((n) => !FIELD_RE.test(n));
   if (bad) return `o campo "${bad}" só pode ter letras minúsculas, números e _.`;
-  if (nomes.some((n) => BUILTIN_VARS.includes(n))) return 'os nomes "pedido" e "anterior" são reservados.';
+  const reservado = nomes.find((n) => RESERVED_FIELDS.includes(n));
+  if (reservado) return `"${reservado}" é um nome reservado, escolha outro.`;
   if (new Set(nomes).size !== nomes.length) return 'há campos de resposta repetidos.';
-  if (p.se?.trim()) {
-    try { conditionFields(p.se); } catch (err) { return `condição inválida, ${errMsg(err)}.`; }
+  const semOpcao = (p.respostas ?? []).find((f) => f.nome.trim() && f.tipo === 'opcoes' && !f.opcoes?.length);
+  if (semOpcao) return `o campo "${semOpcao.nome}" precisa de pelo menos uma opção.`;
+  const recebe = p.recebe ?? RECEBE_PADRAO;
+  const recebeAlgo = recebe.includes('pedido') || (i > 0 && recebe.includes('anterior')) || (fields.length > 0 && recebe.includes('respostas'));
+  if (!p.instrucao?.trim() && !recebeAlgo) return 'o passo não recebe nada: escreva uma instrução ou marque o que ele recebe.';
+  if (p.se && !p.se.expressao) {
+    for (const r of p.se.regras) {
+      const prob = ruleProblem(r, fields.find((f) => f.nome === r.campo));
+      if (prob) return `condição: ${prob}.`;
+    }
   }
   return undefined;
 }
 
-/** Tarefa, respostas e condição de um passo. Cada parte aparece quando é usada ou quando o usuário liga. */
-function StepDetails({ step, index, fields, problem, onChange }: {
+/** Instrução, o que recebe, respostas e condição de um passo. As partes opcionais aparecem quando o usuário liga. */
+function StepDetails({ step, index, fields, problem, onChange, onRename }: {
   step: StepRow;
   index: number;
-  fields: (AnswerField & { passo: number })[];
+  fields: PriorField[];
   problem?: string;
   onChange: (patch: Partial<WorkflowStep>) => void;
+  onRename: (antigo: string, novo: string) => void;
 }) {
-  const [open, setOpen] = useState<{ se: boolean; tarefa: boolean; respostas: boolean }>(() => ({
-    se: !!step.se, tarefa: !!step.tarefa, respostas: !!step.respostas?.length,
+  const [open, setOpen] = useState<{ se: boolean; instrucao: boolean; respostas: boolean }>(() => ({
+    se: !!step.se, instrucao: !!step.instrucao, respostas: !!step.respostas?.length,
   }));
-  const tarefaRef = useRef<HTMLTextAreaElement>(null);
-  const known = new Set([...BUILTIN_VARS, ...fields.map((f) => f.nome)]);
-  let condFields: string[] = [];
-  try { condFields = step.se ? conditionFields(step.se) : []; } catch { /* erro mostrado abaixo */ }
-  const unknownInCond = condFields.filter((f) => !fields.some((x) => x.nome === f));
-  const unknownInTask = templateVars(step.tarefa ?? '').filter((v) => !known.has(v));
+  const condFields = fields.filter((f) => f.tipo !== 'texto');
+  const recebe = step.recebe ?? RECEBE_PADRAO;
+  const toggleRecebe = (r: Recebe) => onChange({ recebe: recebe.includes(r) ? recebe.filter((x) => x !== r) : RECEBE.filter((x) => x === r || recebe.includes(x)) });
 
-  const insertVar = (v: string) => {
-    const el = tarefaRef.current;
-    const text = step.tarefa ?? '';
-    const pos = el ? el.selectionStart : text.length;
-    const next = `${text.slice(0, pos)}{{${v}}}${text.slice(pos)}`;
-    onChange({ tarefa: next });
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(pos + v.length + 4, pos + v.length + 4); });
-  };
-  const addToCondition = (f: AnswerField) => {
-    const term = f.tipo === 'sim/nao' ? f.nome : `${f.nome} = `;
-    onChange({ se: step.se?.trim() ? `${step.se.trim()} e ${term}` : term });
-  };
   const campos = step.respostas ?? [];
-  const setCampo = (j: number, patch: Partial<AnswerField>) => onChange({ respostas: campos.map((c, k) => (k === j ? { ...c, ...patch } : c)) });
+  const setCampo = (j: number, patch: Partial<AnswerField>) => {
+    const antes = campos[j]!;
+    onChange({ respostas: campos.map((c, k) => (k === j ? { ...c, ...patch } : c)) });
+    if (patch.nome !== undefined && antes.nome && patch.nome && patch.nome !== antes.nome) onRename(antes.nome, patch.nome);
+  };
+
+  const se: Condition = step.se ?? { modo: 'todas', regras: [] };
+  const setRegras = (regras: Rule[]) => onChange({ se: { modo: se.modo, regras } });
+  const addRule = () => {
+    const f = condFields.find((x) => !se.regras.some((r) => r.campo === x.nome)) ?? condFields[0];
+    if (f) setRegras([...se.regras, defaultRule(f)]);
+  };
 
   const toggles: { id: keyof typeof open; icon: ReactNode; label: string; disabled?: boolean; title?: string }[] = [
-    { id: 'se', icon: <GitBranch />, label: 'Condição', disabled: index === 0, title: index === 0 ? 'O primeiro passo sempre roda.' : 'Rodar só se as respostas anteriores mandarem' },
-    { id: 'tarefa', icon: <MessageSquareText />, label: 'Tarefa', title: 'Texto próprio para este passo, com {{variáveis}}' },
+    { id: 'instrucao', icon: <MessageSquareText />, label: 'Instrução', title: 'O que este agente deve fazer neste passo' },
     { id: 'respostas', icon: <ListChecks />, label: 'Respostas', title: 'Campos que o agente devolve para os próximos passos' },
+    {
+      id: 'se', icon: <GitBranch />, label: 'Condição',
+      disabled: index === 0 || !condFields.length,
+      title: index === 0 ? 'O primeiro passo sempre roda.' : !condFields.length ? 'Nenhum passo acima pede respostas sim/não, número ou opções.' : 'Rodar só se as respostas anteriores mandarem',
+    },
   ];
 
   return (
     <div className="flex flex-col gap-3 border-t border-border px-3 pb-3 pt-2.5">
-      {open.se && index > 0 && (
-        <Part icon={<GitBranch />} label="Só roda se" onClose={() => { onChange({ se: undefined }); setOpen((o) => ({ ...o, se: false })); }}>
-          <Input value={step.se ?? ''} onChange={(e) => onChange({ se: e.target.value })} placeholder="plano_pronto e fazer_back = sim"
-            className="h-8 font-mono text-xs" spellCheck={false} />
-          {fields.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-0.5 text-[11px] text-text-dim">Campos:</span>
-              {fields.map((f) => (
-                <button key={`${f.passo}-${f.nome}`} onClick={() => addToCondition(f)} title={`Respondido no passo ${f.passo} (${TYPE_LABEL[f.tipo]})`}
-                  className="rounded-full bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-text-secondary hover:bg-white/[0.1] hover:text-text">
-                  {f.nome}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[11px] text-text-dim">Nenhum passo acima pede respostas. Ligue “Respostas” num passo anterior para ter campos aqui.</p>
-          )}
-          {unknownInCond.length > 0 && <p className="text-[11px] text-warning">Nenhum passo acima responde {unknownInCond.join(', ')}: a condição vai dar falso.</p>}
-          <p className="text-[11px] text-text-dim [&_code]:font-mono [&_code]:text-text-secondary">Use <code>e</code>, <code>ou</code>, <code>não</code>, <code>=</code>, <code>!=</code>, <code>&gt;</code>, <code>&lt;</code>. Falso: o passo é pulado e o fluxo segue.</p>
-        </Part>
-      )}
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-1 text-[11px] text-text-dim">Recebe</span>
+        {RECEBE.map((r) => {
+          const disabled = (r === 'anterior' && index === 0) || (r === 'respostas' && !fields.length);
+          const on = recebe.includes(r) && !disabled;
+          return (
+            <button key={r} disabled={disabled} onClick={() => toggleRecebe(r)}
+              title={disabled ? (r === 'anterior' ? 'O primeiro passo não tem passo anterior.' : 'Nenhum passo acima pede respostas.') : undefined}
+              className={cn(
+                'flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors disabled:pointer-events-none disabled:opacity-35',
+                on ? 'border-accent/40 bg-accent/12 text-accent-text' : 'border-border-strong text-text-muted hover:border-text-dim hover:text-text',
+              )}>
+              <span className={cn('flex size-3 items-center justify-center rounded-[4px] border', on ? 'border-accent bg-accent text-light-fg' : 'border-text-dim')}>
+                {on && <Check className="size-2.5" strokeWidth={3} />}
+              </span>
+              {RECEBE_LABEL[r]}
+            </button>
+          );
+        })}
+      </div>
 
-      {open.tarefa && (
-        <Part icon={<MessageSquareText />} label="Tarefa" onClose={() => { onChange({ tarefa: undefined }); setOpen((o) => ({ ...o, tarefa: false })); }}>
-          <Textarea ref={tarefaRef} value={step.tarefa ?? ''} onChange={(e) => onChange({ tarefa: e.target.value })} rows={4}
-            placeholder={'Vazio: o pedido original e a saída do passo anterior.\nEx.: Revise o plano para {{pedido}}.\n\n{{anterior}}'}
-            className="min-h-[92px] font-mono text-xs leading-[18px]" spellCheck={false} />
-          <div className="flex flex-wrap items-center gap-1">
-            <Braces className="mr-0.5 size-3 text-text-dim" />
-            {[...BUILTIN_VARS, ...fields.map((f) => f.nome)].filter((v, k, a) => a.indexOf(v) === k).map((v) => (
-              <button key={v} onClick={() => insertVar(v)}
-                className="rounded-full bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-text-secondary hover:bg-white/[0.1] hover:text-text">
-                {`{{${v}}}`}
-              </button>
-            ))}
-          </div>
-          {unknownInTask.length > 0 && <p className="text-[11px] text-warning">Sem valor neste ponto: {unknownInTask.map((v) => `{{${v}}}`).join(', ')} (fica vazio).</p>}
+      {open.instrucao && (
+        <Part icon={<MessageSquareText />} label="Instrução" onClose={() => { onChange({ instrucao: undefined }); setOpen((o) => ({ ...o, instrucao: false })); }}>
+          <Textarea value={step.instrucao ?? ''} onChange={(e) => onChange({ instrucao: e.target.value })} rows={3}
+            placeholder="Ex.: Revise o plano e aponte riscos antes de começar." className="min-h-[72px] text-sm" />
+          <p className="text-[11px] text-text-dim">O que o passo recebe vai logo abaixo da instrução, cada parte com um título.</p>
         </Part>
       )}
 
       {open.respostas && (
         <Part icon={<ListChecks />} label="Respostas" onClose={() => { onChange({ respostas: undefined }); setOpen((o) => ({ ...o, respostas: false })); }}>
-          <p className="text-[11px] text-text-dim">O agente termina a resposta com estes campos. Os próximos passos usam nas condições e na tarefa.</p>
-          <div className="flex flex-col gap-1.5">
+          <p className="text-[11px] text-text-dim">O agente termina a resposta com estes campos. Os passos de baixo usam nas condições.</p>
+          <div className="flex flex-col gap-2">
             {campos.map((c, j) => (
-              <div key={j} className="flex items-center gap-1.5">
-                <Input value={c.nome} placeholder="plano_pronto" spellCheck={false}
-                  onChange={(e) => setCampo(j, { nome: e.target.value.toLowerCase().replace(/[\s-]+/g, '_') })}
-                  className="h-8 flex-1 font-mono text-xs" />
-                <div className="flex h-8 shrink-0 items-center rounded-full border border-border-strong p-0.5">
-                  {FIELD_TYPES.map((t) => (
-                    <button key={t} onClick={() => setCampo(j, { tipo: t })}
-                      className={cn('h-full rounded-full px-2.5 text-[11px] transition-colors', c.tipo === t ? 'bg-light font-semibold text-light-fg' : 'text-text-muted hover:text-text')}>
-                      {TYPE_LABEL[t]}
-                    </button>
-                  ))}
+              <div key={j} className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Input value={c.nome} placeholder="nome_do_campo" spellCheck={false}
+                    onChange={(e) => setCampo(j, { nome: e.target.value.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '') })}
+                    className="h-8 flex-1 font-mono text-xs" />
+                  <div className="flex h-8 shrink-0 items-center rounded-full border border-border-strong p-0.5">
+                    {FIELD_TYPES.map((t) => (
+                      <button key={t} title={TYPE_HINT[t]} onClick={() => setCampo(j, { tipo: t, opcoes: t === 'opcoes' ? (c.opcoes ?? []) : undefined })}
+                        className={cn('h-full rounded-full px-2.5 text-[11px] transition-colors', c.tipo === t ? 'bg-light font-semibold text-light-fg' : 'text-text-muted hover:text-text')}>
+                        {TYPE_LABEL[t]}
+                      </button>
+                    ))}
+                  </div>
+                  <IconBtn title="Tirar campo" onClick={() => onChange({ respostas: campos.filter((_, k) => k !== j) })}><X /></IconBtn>
                 </div>
-                <IconBtn title="Tirar campo" onClick={() => onChange({ respostas: campos.filter((_, k) => k !== j) })}><X /></IconBtn>
+                {c.tipo === 'opcoes' && <OptionsInput value={c.opcoes ?? []} onChange={(opcoes) => setCampo(j, { opcoes })} />}
               </div>
             ))}
           </div>
@@ -340,6 +386,50 @@ function StepDetails({ step, index, fields, problem, onChange }: {
             className="flex h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
             <Plus className="size-3.5" /> Campo
           </button>
+        </Part>
+      )}
+
+      {open.se && index > 0 && (
+        <Part icon={<GitBranch />} label="Só roda se" onClose={() => { onChange({ se: undefined }); setOpen((o) => ({ ...o, se: false })); }}>
+          {se.expressao ? (
+            <div className="flex flex-col gap-1.5">
+              <code className="rounded-md bg-white/[0.04] px-2 py-1.5 font-mono text-xs text-text-secondary">{se.expressao}</code>
+              <p className="text-[11px] text-text-dim">Condição do formato antigo, que mistura “e” com “ou” e não cabe nas regras. Ela continua valendo até você refazer.</p>
+              <button onClick={() => onChange({ se: { modo: 'todas', regras: [] } })}
+                className="flex h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+                Refazer com regras
+              </button>
+            </div>
+          ) : (
+            <>
+              {se.regras.length > 1 && (
+                <div className="flex items-center gap-1.5 text-[11px] text-text-dim">
+                  Rodar se
+                  <div className="flex h-6 items-center rounded-full border border-border-strong p-0.5">
+                    {(['todas', 'alguma'] as const).map((m) => (
+                      <button key={m} onClick={() => onChange({ se: { ...se, modo: m } })}
+                        className={cn('h-full rounded-full px-2 text-[11px] transition-colors', se.modo === m ? 'bg-light font-semibold text-light-fg' : 'text-text-muted hover:text-text')}>
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  {se.modo === 'todas' ? 'as regras derem certo' : 'das regras der certo'}
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5">
+                {se.regras.map((r, k) => (
+                  <RuleRow key={k} rule={r} fields={condFields} field={fields.find((f) => f.nome === r.campo)}
+                    onChange={(nr) => setRegras(se.regras.map((x, z) => (z === k ? nr : x)))}
+                    onRemove={() => setRegras(se.regras.filter((_, z) => z !== k))} />
+                ))}
+              </div>
+              <button onClick={addRule} disabled={!condFields.length}
+                className="flex h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-40">
+                <Plus className="size-3.5" /> Regra
+              </button>
+              <p className="text-[11px] text-text-dim">Se a condição der falso, o passo é pulado e o fluxo segue.</p>
+            </>
+          )}
         </Part>
       )}
 
@@ -351,12 +441,129 @@ function StepDetails({ step, index, fields, problem, onChange }: {
             onClick={() => {
               setOpen((o) => ({ ...o, [t.id]: true }));
               if (t.id === 'respostas' && !campos.length) onChange({ respostas: [{ nome: '', tipo: 'sim/nao' }] });
+              if (t.id === 'se' && !step.se && condFields[0]) onChange({ se: { modo: 'todas', regras: [defaultRule(condFields.at(-1)!)] } });
             }}
             className="flex h-7 items-center gap-1.5 rounded-full border border-border-strong px-2.5 text-xs text-text-muted transition-colors hover:border-text-dim hover:text-text disabled:pointer-events-none disabled:opacity-35 [&_svg]:size-3.5">
             <Plus className="!size-3" />{t.icon}{t.label}
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Uma regra: campo, operador e valor, cada um escolhido conforme o tipo do campo. */
+function RuleRow({ rule, field, fields, onChange, onRemove }: {
+  rule: Rule;
+  field?: PriorField;
+  fields: PriorField[];
+  onChange: (r: Rule) => void;
+  onRemove: () => void;
+}) {
+  const problem = ruleProblem(rule, field);
+  const tipo = field?.tipo;
+  const ops: Operator[] = tipo === 'numero' ? ['=', '!=', '>', '>=', '<', '<='] : ['=', '!='];
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Pick label={<span className="font-mono">{rule.campo || 'campo'}</span>} warn={!field}>
+          {fields.map((f) => (
+            <MenuItem key={f.nome} checked={f.nome === rule.campo} hint={`passo ${f.passo} · ${TYPE_LABEL[f.tipo]}`}
+              onSelect={() => f.nome !== rule.campo && onChange(defaultRule(f))}>
+              <span className="font-mono">{f.nome}</span>
+            </MenuItem>
+          ))}
+        </Pick>
+
+        {tipo === 'sim/nao' ? (
+          <>
+            <span className="text-xs text-text-muted">é</span>
+            <Segmented value={rule.valor === false ? 'não' : 'sim'} options={['sim', 'não']}
+              onChange={(v) => onChange({ campo: rule.campo, op: '=', valor: v === 'sim' })} />
+          </>
+        ) : (
+          <>
+            <Pick label={OP_LABEL[rule.op]}>
+              {ops.map((o) => <MenuItem key={o} checked={o === rule.op} onSelect={() => onChange({ ...rule, op: o })}>{OP_LABEL[o]}</MenuItem>)}
+            </Pick>
+            {tipo === 'numero' && (
+              <Input type="number" value={typeof rule.valor === 'number' ? rule.valor : ''} className="h-7 w-20 text-xs"
+                onChange={(e) => onChange({ ...rule, valor: e.target.value === '' ? 0 : Number(e.target.value) })} />
+            )}
+            {tipo === 'opcoes' && (
+              <Pick label={formatValue(rule.valor) || 'opção'} warn={!!problem}>
+                {(field?.opcoes ?? []).map((o) => <MenuItem key={o} checked={o === rule.valor} onSelect={() => onChange({ ...rule, valor: o })}>{o}</MenuItem>)}
+              </Pick>
+            )}
+            {(tipo === 'texto' || !tipo) && (
+              <Input value={formatValue(rule.valor)} className="h-7 w-40 text-xs" placeholder={rule.op === '!=' ? 'vazio' : ''}
+                onChange={(e) => onChange({ ...rule, valor: e.target.value })} />
+            )}
+          </>
+        )}
+        <IconBtn title="Tirar regra" onClick={onRemove}><X /></IconBtn>
+      </div>
+      {problem && <p className="text-[11px] text-warning">{problem[0]!.toUpperCase() + problem.slice(1)}.</p>}
+    </div>
+  );
+}
+
+/** Botão que abre uma lista (campo, operador, opção). */
+function Pick({ label, warn, children }: { label: ReactNode; warn?: boolean; children: ReactNode }) {
+  return (
+    <MenuRoot>
+      <MenuTrigger asChild>
+        <button className={cn(
+          'flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-surface-hover data-[state=open]:bg-surface-hover',
+          warn ? 'border-warning/50 text-warning' : 'border-border-strong text-text',
+        )}>
+          {label}
+          <ChevronDown className="size-3 text-text-muted" />
+        </button>
+      </MenuTrigger>
+      <MenuContent>{children}</MenuContent>
+    </MenuRoot>
+  );
+}
+
+function Segmented<T extends string>({ value, options, onChange }: { value: T; options: T[]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex h-7 items-center rounded-full border border-border-strong p-0.5">
+      {options.map((o) => (
+        <button key={o} onClick={() => onChange(o)}
+          className={cn('h-full rounded-full px-2.5 text-[11px] transition-colors', value === o ? 'bg-light font-semibold text-light-fg' : 'text-text-muted hover:text-text')}>
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Lista de opções em etiquetas: Enter ou vírgula adiciona, Backspace no vazio tira a última. */
+function OptionsInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [draft, setDraft] = useState('');
+  const commit = () => {
+    const novas = draft.split(',').map((o) => o.trim()).filter((o) => o && !value.some((v) => v.toLowerCase() === o.toLowerCase()));
+    if (novas.length) onChange([...value, ...novas]);
+    setDraft('');
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); commit(); }
+    else if (e.key === 'Backspace' && !draft && value.length) onChange(value.slice(0, -1));
+  };
+  return (
+    <div className="ml-0.5 flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-border-strong px-1.5 py-1">
+      {value.map((o) => (
+        <span key={o} className="flex h-6 items-center gap-0.5 rounded-full bg-white/[0.08] pl-2 pr-0.5 text-[11px] text-text-secondary">
+          {o}
+          <button title={`Tirar ${o}`} onClick={() => onChange(value.filter((v) => v !== o))} className="flex size-5 items-center justify-center rounded-full hover:bg-white/[0.1] hover:text-text">
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} onBlur={commit}
+        placeholder={value.length ? 'mais uma opção' : 'opções: aprovado, reprovado…'}
+        className="h-6 min-w-[140px] flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-text-dim" />
     </div>
   );
 }
@@ -400,7 +607,7 @@ function Connector({ condition }: { condition?: string }) {
         <>
           <span className="-ml-3 flex max-w-full items-center gap-1.5 rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
             <GitBranch className="size-3 shrink-0" />
-            <span className="truncate font-mono">se {condition}</span>
+            <span className="truncate">se {condition}</span>
           </span>
           <div className="h-2.5 w-px bg-border-grouped" />
         </>

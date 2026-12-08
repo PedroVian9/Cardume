@@ -1,0 +1,40 @@
+# Publica uma versão do Cardume quando uma tag v* chega ao GitHub (ex.: `npm version minor` + `git push --follow-tags`).
+# Gera o instalador do Windows e cria a release com o .exe, o .blockmap e o latest.yml,
+# que é o que o app instalado lê para se atualizar sozinho.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Tag e versão do package.json batem
+        shell: bash
+        run: |
+          versao="v$(node -p "require('./package.json').version")"
+          if [ "$versao" != "$GITHUB_REF_NAME" ]; then
+            echo "A tag $GITHUB_REF_NAME não bate com a versão $versao do package.json. Use npm version para criar a tag."
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Gera e publica o instalador
+        run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

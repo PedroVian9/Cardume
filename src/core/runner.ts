@@ -2,8 +2,8 @@
 //
 // Regras (CLAUDE.md, "Regras de execução"):
 // - Workflow: modelo = override do passo, senão o do agente. Sequencial: cada passo recebe o
-//   pedido original + a saída do passo anterior (ou a própria tarefa, com {{variáveis}}). Um
-//   passo pode pedir respostas estruturadas e rodar só se uma condição sobre elas for verdadeira;
+//   a própria instrução + o que ele recebe (padrão: pedido original e saída do passo anterior). Um
+//   passo pode pedir respostas estruturadas e rodar só se as regras sobre elas derem verdadeiro;
 //   passo com condição falsa é pulado. Sem desvios nem laços.
 // - Agente direto no chat: modelo selecionado no chat; o agente entra com instruções e skills.
 // - Esforço segue a mesma prioridade (passo/chat, senão o do agente).
@@ -11,7 +11,7 @@
 
 import { existsSync } from 'node:fs';
 import { workflowProblems, type Agent, type Config, type Skill } from './config.ts';
-import { answersInstruction, evalCondition, extractAnswers, formatValue, renderTemplate, type AnswerField, type Vars } from './workflow.ts';
+import { answersInstruction, describeCondition, evalCondition, extractAnswers, formatValue, RECEBE_PADRAO, type AnswerField, type Recebe, type Vars } from './workflow.ts';
 import type { Chat, Message, Store, ToolUse } from './db.ts';
 import type { FileChange, Snapshot } from './changes.ts';
 import { minPermission, type EngineEvent, type EngineName, type PermissionLevel, type RunOptions } from '../engine/types.ts';
@@ -63,34 +63,35 @@ export function buildInstructions(agent: Pick<Agent, 'nome' | 'instrucoes' | 'sk
   return parts.filter(Boolean).join('\n\n');
 }
 
-/** Prompt de um passo de workflow: a tarefa do passo (com variáveis) ou o padrão, mais o pedido de respostas. */
+/**
+ * Prompt de um passo de workflow: a instrução do passo e, em seções com título, o que ele recebe
+ * (pedido, saída anterior, respostas anteriores); no fim, o pedido de respostas.
+ */
 export function stepTask(
-  passo: { tarefa?: string; respostas?: AnswerField[] },
+  passo: { instrucao?: string; recebe?: Recebe[]; respostas?: AnswerField[] },
   original: string,
   anterior: { agente: string; saida: string } | undefined,
   vars: Vars,
 ): string {
-  const base = passo.tarefa?.trim() ? renderTemplate(passo.tarefa, { ...vars, pedido: original, anterior: anterior?.saida }) : stepPrompt(original, anterior);
-  if (!passo.respostas?.length) return base;
-  const ctx = Object.entries(vars).filter(([k, v]) => !['pedido', 'anterior'].includes(k) && v !== undefined);
-  return [
-    base,
-    ...(ctx.length && !passo.tarefa?.trim() ? ['', '## Respostas dos passos anteriores', ...ctx.map(([k, v]) => `- ${k}: ${formatValue(v)}`)] : []),
-    '',
-    answersInstruction(passo.respostas),
-  ].join('\n');
-}
-
-/** Prompt de um passo de workflow. */
-export function stepPrompt(original: string, anterior?: { agente: string; saida: string }): string {
-  if (!anterior) return original;
-  return [
-    '## Pedido original',
-    original,
-    '',
-    `## Saída do passo anterior (agente ${anterior.agente})`,
-    anterior.saida,
-  ].join('\n');
+  const recebe = passo.recebe ?? RECEBE_PADRAO;
+  const instrucao = passo.instrucao?.trim();
+  const respostas = recebe.includes('respostas')
+    ? Object.entries(vars).filter(([k, v]) => !['pedido', 'anterior'].includes(k) && v !== undefined)
+    : [];
+  const secoes: string[] = [];
+  const pedido = recebe.includes('pedido');
+  const comAnterior = recebe.includes('anterior') && !!anterior;
+  // Só o pedido, sem mais nada: vai puro, como numa conversa direta.
+  if (pedido && !instrucao && !comAnterior && !respostas.length) {
+    secoes.push(original);
+  } else {
+    if (instrucao) secoes.push(instrucao);
+    if (pedido) secoes.push(['## Pedido original', original].join('\n'));
+    if (comAnterior) secoes.push([`## Saída do passo anterior (agente ${anterior!.agente})`, anterior!.saida].join('\n'));
+    if (respostas.length) secoes.push(['## Respostas dos passos anteriores', ...respostas.map(([k, v]) => `- ${k}: ${formatValue(v)}`)].join('\n'));
+  }
+  if (passo.respostas?.length) secoes.push(answersInstruction(passo.respostas));
+  return secoes.join('\n\n');
 }
 
 export function toolDetail(input: unknown): string | undefined {
@@ -263,7 +264,7 @@ export class Runner {
           const falta = c.faltando.length ? ` (sem resposta para ${c.faltando.join(', ')})` : '';
           this.deps.emit({ tipo: 'mensagem', chatId: chat.id, mensagem: this.deps.store.addMessage({
             chatId: chat.id, papel: 'info', autor: agent.nome, evento: 'pulado',
-            texto: `Passo ${i + 1} pulado: \`se ${passo.se}\` deu falso${falta}.`,
+            texto: `Passo ${i + 1} pulado: a condição (${describeCondition(passo.se)}) deu falso${falta}.`,
             passo: i + 1, totalPassos: wf.passos.length, workflow: wf.nome,
           }) });
           continue;

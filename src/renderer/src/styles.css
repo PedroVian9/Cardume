@@ -20,9 +20,9 @@
   --border: rgb(255 255 255 / 0.035);
   --border-strong: rgb(255 255 255 / 0.08);
   --border-grouped: #333335;
-  --accent: #007cf7;
-  --accent-hover: #1f8fff;
-  --accent-text: #42a0ff;
+  --accent: #7c4dff; /* roxo da marca (#8855fd), um tom mais fechado para o texto branco passar de 4.5:1 */
+  --accent-hover: #8855fd;
+  --accent-text: #a585ff;
   --accent-fg: #ffffff;
   --chat: #f08a24;
   --chat-fg: #141414;

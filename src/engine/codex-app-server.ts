@@ -4,6 +4,7 @@
 
 import { spawn } from 'node:child_process';
 import { killTree, spawnable } from './platform.ts';
+import pkg from '../../package.json' with { type: 'json' };
 
 export interface CodexRpcResult {
   [id: number]: { result?: any; error?: { message?: string } };
@@ -75,7 +76,7 @@ export function codexRpc(
         if (!pending) finish();
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'cardume', title: 'Cardume', version: '0.1.0' } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'cardume', title: 'Cardume', version: pkg.version } } });
   });
 }
 

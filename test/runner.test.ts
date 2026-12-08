@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/core/db.ts';
-import { Runner, buildInstructions, stepPrompt } from '../src/core/runner.ts';
+import { Runner, buildInstructions } from '../src/core/runner.ts';
 import type { RunEvent } from '../src/core/runner.ts';
 import type { Config } from '../src/core/config.ts';
 import type { EngineEvent, RunOptions } from '../src/engine/types.ts';
@@ -79,7 +79,7 @@ test('workflow: sequencial, override do passo e saída do anterior no prompt', a
   assert.equal(calls[0]!.prompt, 'corrija o bug 42');
   assert.equal(calls[1]!.engine, 'codex');
   assert.equal(calls[1]!.model, 'sonnet');
-  assert.equal(calls[1]!.prompt, stepPrompt('corrija o bug 42', { agente: 'backend', saida: 'feito por claude' }));
+  assert.equal(calls[1]!.prompt, '## Pedido original\ncorrija o bug 42\n\n## Saída do passo anterior (agente backend)\nfeito por claude');
   assert.ok(calls.every((c) => c.sessionId === undefined));
   const msgs = store.listMessages(chat.id).filter((m) => m.papel === 'assistant');
   assert.deepEqual(msgs.map((m) => [m.autor, m.passo, m.totalPassos]), [['backend', 1, 2], ['qa', 2, 2]]);

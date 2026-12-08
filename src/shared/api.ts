@@ -10,7 +10,7 @@ import type { ModelInfo } from '../engine/models.ts';
 import type { UsageInfo } from '../engine/usage.ts';
 
 export type { Agent, AgentInput, Config, Skill, SkillInput, Workflow, WorkflowStep, ConfigChanges } from '../core/config.ts';
-export type { AnswerField, AnswerValue, FieldType } from '../core/workflow.ts';
+export type { AnswerField, AnswerValue, Condition, FieldType, Operator, Recebe, Rule } from '../core/workflow.ts';
 export type { Chat, ChatTarget, Message, MessageHit, Project, ToolUse } from '../core/db.ts';
 export type { FileChange } from '../core/changes.ts';
 export type { LoadResult, RepoStatus } from '../core/git.ts';
@@ -138,6 +138,18 @@ export interface CardumeApi {
   // Sistema
   pickFolder(titulo?: string): Promise<string | null>;
   openPath(pasta: string): Promise<void>;
+
+  // Atualização do próprio app (releases do GitHub)
+  appUpdate(): Promise<AppUpdateInfo>;
+  /** Fecha e instala a versão já baixada. */
+  installUpdate(): Promise<void>;
+  onAppUpdate(fn: (info: AppUpdateInfo) => void): () => void;
+}
+
+/** nada: em dia (ou no modo dev); baixando: versão nova chegando; pronta: instala ao reiniciar. */
+export interface AppUpdateInfo {
+  estado: 'nada' | 'baixando' | 'pronta';
+  versao?: string;
 }
 
 declare global {

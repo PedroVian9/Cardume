@@ -3,12 +3,15 @@
 //   <repo>/agents/<nome>.md          frontmatter (nome, titulo?, motor, modelo, skills) + instruções
 //   <repo>/skills/**/SKILL.md        frontmatter opcional (name/description) + conteúdo
 //   <repo>/plugins/*/skills/**/SKILL.md  idem, no layout de plugin do Claude Code (skills/<área>/<nome>)
-//   <repo>/workflows/<nome>.yaml     nome, descricao? + passos [{ agente, se?, modelo?, esforco?, tarefa?, respostas? }]
+//   <repo>/workflows/<nome>.yaml     nome, descricao? + passos [{ agente, se?, modelo?, esforco?, instrucao?, recebe?, respostas? }]
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { BUILTIN_VARS, conditionFields, fieldsToYaml, parseFields, templateVars, type AnswerField } from './workflow.ts';
+import { Document, isScalar, parse as parseYaml, stringify as stringifyYaml, visit } from 'yaml';
+import {
+  conditionFields, conditionToYaml, describeCondition, fieldsToYaml, fromTemplate, parseCondition, parseFields, parseRecebe,
+  RECEBE, RECEBE_PADRAO, ruleProblem, type AnswerField, type Condition, type Recebe,
+} from './workflow.ts';
 import { isPermissionLevel, PERMISSION_LEVELS, type EngineName, type PermissionLevel } from '../engine/types.ts';
 
 export interface Agent {
@@ -51,12 +54,14 @@ export interface WorkflowStep {
   agente: string;
   modelo?: string;
   esforco?: string;
-  /** Tarefa do passo, com {{pedido}}, {{anterior}} e os campos de respostas anteriores. Vazio: pedido + saída anterior. */
-  tarefa?: string;
+  /** Instrução própria do passo (texto normal). Vazio: só o que ele recebe. */
+  instrucao?: string;
+  /** O que vai junto da instrução. Sem valor: pedido + saída anterior. */
+  recebe?: Recebe[];
   /** Campos que o agente devolve no fim (bloco JSON), para os passos seguintes usarem. */
   respostas?: AnswerField[];
   /** Condição sobre as respostas anteriores: falsa, o passo é pulado. */
-  se?: string;
+  se?: Condition;
 }
 
 export interface Workflow {
@@ -219,7 +224,7 @@ function supportFiles(dir: string, base = dir, depth = 0): string[] {
 }
 
 export function parseWorkflow(text: string, arquivo: string): Workflow {
-  const data = parseYaml(text.replace(/^﻿/, '')) as Record<string, unknown> | null;
+  const data = parseYaml(text.replace(/^\uFEFF/, '')) as Record<string, unknown> | null;
   if (!data || typeof data !== 'object') throw new Error('arquivo vazio ou inválido');
   const fallback = arquivo.replace(/^.*[\\/]/, '').replace(/\.ya?ml$/i, '');
   const passosRaw = Array.isArray(data.passos) ? data.passos : [];
@@ -228,15 +233,23 @@ export function parseWorkflow(text: string, arquivo: string): Workflow {
     const agente = str((p as Record<string, unknown>)?.agente);
     if (!agente) throw new Error(`passo ${i + 1} sem "agente"`);
     const r = p as Record<string, unknown>;
-    const se = str(r.se);
-    if (se) {
-      try { conditionFields(se); } catch (err) { throw new Error(`passo ${i + 1}: condição inválida, ${(err as Error).message}`); }
+    const at = (fn: () => unknown) => {
+      try { return fn(); } catch (err) { throw new Error(`passo ${i + 1}: ${(err as Error).message}`); }
+    };
+    let instrucao = typeof r.instrucao === 'string' ? r.instrucao : undefined;
+    let recebe = at(() => parseRecebe(r.recebe)) as Recebe[] | undefined;
+    // Formato antigo: tarefa com {{variáveis}}.
+    if (instrucao === undefined && typeof r.tarefa === 'string' && r.tarefa.trim()) {
+      const conv = fromTemplate(r.tarefa);
+      instrucao = conv.instrucao;
+      recebe ??= conv.recebe;
     }
     return cleanStep({
-      agente, modelo: str(r.modelo), esforco: str(r.esforco),
-      tarefa: typeof r.tarefa === 'string' ? r.tarefa : undefined,
-      respostas: r.respostas === undefined ? undefined : parseFields(r.respostas),
-      se,
+      agente, modelo: str(r.modelo), esforco: str(r.esforco), instrucao, recebe,
+      respostas: r.respostas === undefined ? undefined : at(() => parseFields(r.respostas)) as AnswerField[],
+      se: at(() => {
+        try { return parseCondition(r.se); } catch (err) { throw new Error(`condição inválida, ${(err as Error).message}`); }
+      }) as Condition | undefined,
     });
   });
   return { nome: str(data.nome) ?? fallback, descricao: str(data.descricao), passos, arquivo };
@@ -247,27 +260,43 @@ export function serializeWorkflow(w: Pick<Workflow, 'nome' | 'passos'> & { descr
   if (w.descricao?.trim()) out.descricao = w.descricao.trim();
   out.passos = w.passos.map((p) => {
     const c = cleanStep(p);
-    // Passo simples continua uma linha só no YAML; os campos ficam numa ordem fixa e legível.
+    // Passo simples continua curto no YAML; os campos ficam numa ordem fixa e legível.
     const o: Record<string, unknown> = { agente: c.agente };
-    if (c.se) o.se = c.se;
+    if (c.se) o.se = conditionToYaml(c.se);
     if (c.modelo) o.modelo = c.modelo;
     if (c.esforco) o.esforco = c.esforco;
     // Termina em quebra de linha para o YAML usar o bloco "|" (texto legível no Git).
-    if (c.tarefa) o.tarefa = `${c.tarefa}\n`;
+    if (c.instrucao) o.instrucao = `${c.instrucao}\n`;
+    if (c.recebe) o.recebe = c.recebe;
     if (c.respostas?.length) o.respostas = fieldsToYaml(c.respostas);
     return o;
   });
-  return stringifyYaml(out, { lineWidth: 0 });
+  // Listas só de valores (opções, recebe) ficam numa linha: `status: [aprovado, reprovado]`.
+  const doc = new Document(out);
+  visit(doc, { Seq: (_, node) => { if (node.items.every(isScalar)) node.flow = true; } });
+  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
 }
 
-/** Passo sem campos vazios: só o que foi escolhido vai para o YAML. */
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Passo sem campos vazios: só o que foi escolhido vai para o YAML. `recebe` igual ao padrão some. */
 export function cleanStep(p: WorkflowStep): WorkflowStep {
   const out: WorkflowStep = { agente: p.agente };
   if (p.modelo?.trim()) out.modelo = p.modelo.trim();
   if (p.esforco?.trim()) out.esforco = p.esforco.trim();
-  if (p.tarefa?.trim()) out.tarefa = p.tarefa.trim();
-  if (p.respostas?.length) out.respostas = p.respostas.map((f) => ({ nome: f.nome, tipo: f.tipo }));
-  if (p.se?.trim()) out.se = p.se.trim();
+  if (p.instrucao?.trim()) out.instrucao = p.instrucao.trim();
+  if (p.recebe) {
+    const r = RECEBE.filter((x) => p.recebe!.includes(x));
+    if (!sameList(r, RECEBE_PADRAO)) out.recebe = r;
+  }
+  if (p.respostas?.length) {
+    out.respostas = p.respostas.map((f) => (f.tipo === 'opcoes' ? { nome: f.nome, tipo: f.tipo, opcoes: [...(f.opcoes ?? [])] } : { nome: f.nome, tipo: f.tipo }));
+  }
+  if (p.se && (p.se.expressao?.trim() || p.se.regras.length)) {
+    out.se = p.se.expressao?.trim()
+      ? { modo: 'todas', regras: [], expressao: p.se.expressao.trim() }
+      : { modo: p.se.modo, regras: p.se.regras.map((r) => ({ campo: r.campo, op: r.op, valor: r.valor })) };
+  }
   return out;
 }
 
@@ -333,29 +362,30 @@ export function readConfig(root: string): Config {
 }
 
 /**
- * Problemas de um workflow que só aparecem ao rodar: agente apagado, condição `se` ou {{variável}}
- * que cita um campo que nenhum passo anterior responde.
+ * Problemas de um workflow que só aparecem ao rodar: agente apagado, regra que cita um campo que
+ * nenhum passo anterior responde, ou que não combina com o tipo do campo.
  */
 export function workflowProblems(w: Pick<Workflow, 'passos'>, agents: Pick<Agent, 'nome'>[]): string[] {
   const out: string[] = [];
   if (!w.passos.length) out.push('o workflow não tem passos');
-  const conhecidos = new Set(BUILTIN_VARS);
+  const conhecidos = new Map<string, AnswerField>();
   for (const [i, p] of w.passos.entries()) {
     const n = i + 1;
     if (!agents.some((a) => a.nome === p.agente)) out.push(`passo ${n}: agente "${p.agente}" não existe`);
-    if (p.se) {
+    if (p.se?.expressao) {
       try {
         const faltam = conditionFields(p.se).filter((f) => !conhecidos.has(f));
-        if (faltam.length) out.push(`passo ${n}: a condição \`se ${p.se}\` usa ${faltam.map((f) => `"${f}"`).join(', ')}, que nenhum passo anterior responde`);
+        if (faltam.length) out.push(`passo ${n}: a condição \`se ${p.se.expressao}\` usa ${faltam.map((f) => `"${f}"`).join(', ')}, que nenhum passo anterior responde`);
       } catch (err) {
         out.push(`passo ${n}: condição inválida, ${(err as Error).message}`);
       }
+    } else {
+      for (const r of p.se?.regras ?? []) {
+        const problema = ruleProblem(r, conhecidos.get(r.campo));
+        if (problema) out.push(`passo ${n}: na condição "${describeCondition({ modo: 'todas', regras: [r] })}", ${problema}`);
+      }
     }
-    if (p.tarefa) {
-      const faltam = templateVars(p.tarefa).filter((v) => !conhecidos.has(v));
-      if (faltam.length) out.push(`passo ${n}: a tarefa usa ${faltam.map((f) => `{{${f}}}`).join(', ')}, que nenhum passo anterior responde`);
-    }
-    for (const f of p.respostas ?? []) conhecidos.add(f.nome);
+    for (const f of p.respostas ?? []) conhecidos.set(f.nome, f);
   }
   return out;
 }
@@ -395,8 +425,11 @@ export function saveWorkflow(root: string, w: { nome: string; descricao?: string
   if (!w.passos.length) throw new Error('O workflow precisa de pelo menos um passo.');
   for (const [i, p] of w.passos.entries()) {
     if (!p.agente) throw new Error('Todo passo precisa de um agente.');
-    if (p.se?.trim()) {
+    if (p.se?.expressao) {
       try { conditionFields(p.se); } catch (err) { throw new Error(`Passo ${i + 1}: condição inválida, ${(err as Error).message}.`); }
+    }
+    for (const f of p.respostas ?? []) {
+      if (f.tipo === 'opcoes' && !f.opcoes?.length) throw new Error(`Passo ${i + 1}: o campo "${f.nome}" precisa de pelo menos uma opção.`);
     }
   }
   const arquivo = `workflows/${w.nome}.yaml`;

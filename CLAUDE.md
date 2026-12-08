@@ -115,23 +115,36 @@ descricao: Corrige a tarefa e testa   # opcional, aparece no chat
 passos:
   - agente: backend
     respostas:                        # opcional: campos que o agente devolve num bloco JSON no fim
-      corrigido: sim/nao              # tipos: texto | sim/nao | numero
+      corrigido: sim/nao              # tipos: sim/nao | numero | [opções] | texto
       arquivos: numero
+      status: [aprovado, reprovado]
   - agente: qa
-    se: corrigido e arquivos > 0      # opcional: condição falsa → passo pulado
+    se:                               # opcional: falsa → passo pulado
+      todas:                          # ou "alguma"
+        - corrigido: sim
+        - arquivos: "> 0"
     modelo: sonnet                    # override opcional (também: esforco)
-    tarefa: |                         # opcional: prompt do passo; sem ela, pedido + saída anterior
-      Teste a correção de: {{pedido}}
-      O backend disse: {{anterior}}
+    instrucao: |                      # opcional: texto normal, sem variáveis
+      Teste a correção e descreva o que validou.
+    recebe: [pedido, anterior]        # opcional; este é o padrão
 ```
 
 Workflow, campos do passo:
 - `agente` (obrigatório), `modelo`, `esforco`.
-- `tarefa`: texto com `{{pedido}}`, `{{anterior}}` e qualquer campo de `respostas` de um passo anterior.
-- `respostas`: mapa `campo: tipo` (`texto`, `sim/nao`, `numero`). Nome do campo: minúsculas, números e `_`.
-- `se`: condição sobre as respostas anteriores. Campo sozinho (verdadeiro), `não x` / `!x`,
-  `x = valor`, `x != valor`, `x > n` (`>=`, `<`, `<=`), ligados por `e`/`and` (mais forte) e `ou`/`or`.
-- O "Carregar" e o runner acusam condição ou `{{variável}}` que nenhum passo anterior responde.
+- `instrucao`: o que o agente faz no passo. O que ele recebe vai abaixo, cada parte com título.
+- `recebe`: lista de `pedido` (mensagem do chat), `anterior` (saída do passo anterior) e
+  `respostas` (respostas dos passos anteriores). Sem a chave: `[pedido, anterior]`.
+- `respostas`: mapa `campo: tipo`. Tipos: `sim/nao`, `numero`, lista de opções (o agente escolhe
+  uma; fora da lista, conta como sem resposta) e `texto` (não entra em condição).
+  Nome do campo: minúsculas, números e `_`; `pedido`, `anterior` e `respostas` são reservados.
+- `se`: `todas:` ou `alguma:` com regras `- campo: valor`. Valor sem operador = igual;
+  com operador: `"!= x"`, `"> n"`, `">= n"`, `"< n"`, `"<= n"`. Mapa direto (`se: { corrigido: sim }`) = todas.
+- Sem variáveis nem expressões digitadas: na interface, campos, operadores e valores saem de listas.
+- O "Carregar" e o runner acusam regra com campo que nenhum passo anterior responde ou que não
+  combina com o tipo dele (número com `>`, opção que não está na lista).
+- Formato antigo ainda é lido: `tarefa` com `{{pedido}}`/`{{anterior}}` vira `instrucao` + `recebe`;
+  `se` em texto (`a e b`, `x > 0`) vira regras. Expressão que mistura `e` com `ou` fica como texto
+  até alguém refazer no editor. Salvar pelo editor grava no formato novo.
 
 Regras:
 - Nada de contas, tokens ou dados pessoais no repositório de configuração.

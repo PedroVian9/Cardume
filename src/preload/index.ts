@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { LoginProgressEvent, CardumeApi, RunEvent } from '../shared/api.ts';
+import type { AppUpdateInfo, LoginProgressEvent, CardumeApi, RunEvent } from '../shared/api.ts';
 
 const call = (canal: string) => (...args: unknown[]) => ipcRenderer.invoke(canal, ...args);
 
@@ -10,7 +10,7 @@ const METODOS = [
   'chats', 'createChat', 'updateChat', 'deleteChat', 'messages', 'searchMessages', 'fileDiff', 'send', 'rerun', 'cancel', 'running',
   'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
   'cliVersions', 'updateCli', 'engines', 'models', 'usage', 'autoSwitch', 'setAutoSwitch', 'permissionCeiling', 'setPermissionCeiling',
-  'pickFolder', 'openPath',
+  'pickFolder', 'openPath', 'appUpdate', 'installUpdate',
 ] as const;
 
 const api = Object.fromEntries(METODOS.map((m) => [m, call(m)])) as unknown as CardumeApi;
@@ -30,6 +30,12 @@ api.onLoginProgress = (fn) => {
   const h = (_: unknown, ev: LoginProgressEvent) => fn(ev);
   ipcRenderer.on('login-progress', h);
   return () => ipcRenderer.removeListener('login-progress', h);
+};
+
+api.onAppUpdate = (fn) => {
+  const h = (_: unknown, info: AppUpdateInfo) => fn(info);
+  ipcRenderer.on('app-update', h);
+  return () => ipcRenderer.removeListener('app-update', h);
 };
 
 contextBridge.exposeInMainWorld('cardume', api);

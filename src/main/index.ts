@@ -11,6 +11,7 @@ import { cloneRepo, git, isRepo, loadUpdates, remoteUrl, repoStatus } from '../c
 import { Runner } from '../core/runner.ts';
 import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
 import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
+import { appUpdate, installUpdate, startUpdater } from './updater.ts';
 import {
   accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
@@ -422,6 +423,10 @@ const handlers: Record<string, Handler> = {
   openPath: async (pasta: string) => {
     await shell.openPath(pasta);
   },
+
+  // Atualização do app -------------------------------------------------------------
+  appUpdate: () => appUpdate(),
+  installUpdate: () => installUpdate(),
 };
 
 function registerIpc(): void {
@@ -494,6 +499,7 @@ app.whenReady().then(() => {
   });
   registerIpc();
   createWindow();
+  startUpdater((info) => sendToUi('app-update', info));
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
