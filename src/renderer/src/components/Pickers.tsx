@@ -70,7 +70,7 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
   fallback?: ModelChoice;
   fallbackFrom?: string;
   onChange: (v: ModelChoice) => void;
-  /** Sem isto, o motor fica fixo (vem do agente). */
+  /** Sem isto, o motor fica fixo. */
   onMotorChange?: (m: EngineName, v: ModelChoice) => void;
   disabled?: boolean;
   align?: 'start' | 'end';
@@ -147,7 +147,7 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
                   key={m}
                   disabled={locked}
                   onClick={() => setRail(m)}
-                  title={locked ? `${ENGINE_LABEL[m]}: o motor vem do agente` : ENGINE_LABEL[m]}
+                  title={locked ? `${ENGINE_LABEL[m]}: o motor não pode ser trocado aqui` : ENGINE_LABEL[m]}
                   className={cn(
                     'relative flex size-10 items-center justify-center rounded-[11px] transition-colors disabled:opacity-30',
                     rail === m ? 'bg-surface-hover ring-1 ring-border-strong' : 'hover:bg-white/[0.05]',

@@ -108,7 +108,7 @@ export interface CardumeApi {
   agentChats(): Promise<Chat[]>;
   createChat(projetoId: string, alvo: ChatTarget, modelo?: string): Promise<Chat>;
   createAgentChat(nome: string, modelo?: string, esforco?: string): Promise<Chat>;
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'conta' | 'fixado'>>, descartarPausa?: string): Promise<Chat>;
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'motor' | 'esforco' | 'conta' | 'fixado'>>, descartarPausa?: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;
   messages(chatId: string): Promise<Message[]>;
   /** Diff de um arquivo do projeto em relação ao último commit. */

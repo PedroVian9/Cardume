@@ -178,6 +178,8 @@ Regras:
 - Prioridade de modelo:
   1. Rodando workflow: override do passo, senão o modelo do agente.
   2. Agente chamado direto no chat: modelo selecionado no chat; o agente entra só com instruções e skills.
+     O chat também pode trocar o motor do agente (`chats.motor`): aí o modelo e o esforço do agente não valem
+     e a sessão do outro motor não continua. Trocar de alvo descarta o motor escolhido.
 - Workflow é sequencial: cada passo recebe o pedido original + a saída do passo anterior (ou a própria `tarefa`).
   Um passo com `se` falso é pulado; fora isso, sem desvios nem laços: a fila é sempre a mesma.
 - Dá para refazer o último pedido a partir de um passo: os passos anteriores valem como estão.
