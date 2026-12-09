@@ -1,5 +1,9 @@
 # Changelog
 
+## Próxima versão
+
+- No chat de um projeto, dá para escolher o modelo mesmo quando o agente tem um modelo definido, inclusive um modelo do outro motor (por exemplo, rodar um agente do Claude com um modelo do Codex). A escolha vale só para aquela conversa; ao trocar de agente, volta o modelo do agente.
+
 ## 0.13.1
 
 - No chat direto (só o Claude Code ou o Codex, sem agente), a pergunta também aparece como card com opções e a lista de tarefas também é mostrada.

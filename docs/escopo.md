@@ -123,7 +123,7 @@ Regras:
 
 - Prioridade de modelo:
   1. Rodando workflow: override do passo, senão o modelo do agente.
-  2. Agente chamado direto no chat: modelo selecionado no chat; o agente entra só com instruções e skills.
+  2. Agente chamado direto no chat: modelo selecionado no chat, de qualquer motor; o agente entra só com instruções e skills.
 - Workflow é sequencial: cada passo recebe o pedido original + a saída do passo anterior. Sem ramificações nem condições.
 - Os agentes rodam na pasta do projeto do chat.
 

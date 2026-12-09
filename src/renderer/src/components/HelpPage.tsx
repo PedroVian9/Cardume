@@ -19,6 +19,7 @@ const questions = [
   ['Como chamo outro agente no meio da conversa?', 'Digite @ no campo de mensagem e escolha um agente. Ele responde só aquela mensagem, com a última resposta da conversa como contexto. A conversa continua com quem foi escolhido em Quem responde.'],
   ['Por que o agente parou no meio do workflow?', 'Confira se o chat mostra uma pergunta ou um pedido de aprovação. Responda no cartão para continuar. Você também pode conferir o resultado e a situação de cada passo no chat.'],
   ['Por que o agente não consegue editar ou executar um comando?', 'Abra Contas e confira o nível de permissão da máquina. Esse nível vale para os chats e workflows. Se aparecer um pedido de aprovação, confira o comando antes de decidir.'],
+  ['Posso usar outro modelo com um agente?', 'Sim. No seletor de modelo do chat, escolha qualquer modelo do Claude Code ou do Codex. O agente mantém as instruções e as skills, e a escolha vale só para aquela conversa. Ao trocar de agente, volta o modelo definido nele.'],
   ['Onde ficam minhas conversas e contas?', 'As conversas ficam no banco local do Cardume. As contas usam os logins oficiais do Claude Code e do Codex nesta máquina. O repositório da equipe guarda a configuração compartilhada de agentes, skills e workflows.'],
 ] as const;
 

@@ -49,6 +49,8 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const [target, setAlvo] = useState<ChatTarget>(() => initialTarget(config));
   const alvo: ChatTarget = fixedAgent ? { tipo: 'agente', nome: fixedAgent.nome } : target;
   const [modelo, setModelo] = useState<{ modelo?: string; esforco?: string }>({});
+  /** Motor escolhido para o agente (vazio = o do agente). */
+  const [motorAgente, setMotorAgente] = useState<EngineName>();
   /** Conta fixa deste chat (vazio = automática). */
   const [conta, setConta] = useState<string>();
   const [draft, setDraft] = useState('');
@@ -71,7 +73,8 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
 
   const agent = fixedAgent ?? (alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined);
   const workflow = alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined;
-  const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : agent?.motor;
+  const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : motorAgente ?? agent?.motor;
+  const agentDefaults = agent && motor === agent.motor ? { modelo: agent.modelo, esforco: agent.esforco } : undefined;
   const skillMenu = useComposerMenu(config, draft, setDraft, input, { agentSkills: agent?.skills, agentes: !fixedAgent, agenteAtual: alvo.tipo === 'agente' ? alvo.nome : undefined });
   const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
@@ -92,6 +95,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const changeTarget = (t: ChatTarget) => {
     setAlvo(t);
     setModelo({});
+    setMotorAgente(undefined);
     setConta(undefined);
     localStorage.setItem(LAST_TARGET, JSON.stringify(t));
   };
@@ -105,13 +109,18 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
     try {
       if (fixedAgent) {
         chat = await window.cardume.createAgentChat(fixedAgent.nome, modelo.modelo, modelo.esforco);
-        if (conta) chat = await window.cardume.updateChat(chat.id, { conta });
+        if (conta || motorAgente) chat = await window.cardume.updateChat(chat.id, { ...(conta ? { conta } : {}), ...(motorAgente ? { motor: motorAgente } : {}) });
       } else {
         const proj = project ?? (await pickFolder());
         if (!proj) return;
         localStorage.setItem(LAST_FOLDER, proj.id);
         chat = await window.cardume.createChat(proj.id, alvo, modelo.modelo);
-        if (modelo.esforco || conta) chat = await window.cardume.updateChat(chat.id, { ...(modelo.esforco ? { esforco: modelo.esforco } : {}), ...(conta ? { conta } : {}) });
+        if (modelo.esforco || conta || (motorAgente && alvo.tipo === 'agente')) {
+          chat = await window.cardume.updateChat(chat.id, {
+            ...(modelo.esforco ? { esforco: modelo.esforco } : {}), ...(conta ? { conta } : {}),
+            ...(motorAgente && alvo.tipo === 'agente' ? { motor: motorAgente } : {}),
+          });
+        }
       }
       const paths = await attachments.save(chat.id);
       await window.cardume.send(chat.id, withAttachments(texto || 'Veja os arquivos anexados.', paths));
@@ -128,9 +137,11 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const accountPicker = motor && alvo.tipo !== 'workflow' && <AccountPicker motor={motor} value={conta} onChange={setConta} />;
   const modelPicker = motor && alvo.tipo !== 'workflow' && (
     <ModelPicker variant="pill" motor={motor} value={modelo}
-      fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
+      fallback={agentDefaults}
       onChange={setModelo}
-      onMotorChange={'motor' in alvo ? (m, v) => { changeTarget({ tipo: alvo.tipo, motor: m }); setModelo(v); } : undefined} />
+      onMotorChange={'motor' in alvo
+        ? (m, v) => { changeTarget({ tipo: alvo.tipo, motor: m }); setModelo(v); }
+        : agent ? (m, v) => { setMotorAgente(m === agent.motor ? undefined : m); setModelo(v); setConta(undefined); } : undefined} />
   );
   const pickers = (
     <>{accountPicker}{modelPicker}</>

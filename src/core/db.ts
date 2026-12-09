@@ -34,6 +34,8 @@ export interface Chat {
   alvo: ChatTarget;
   /** Modelo escolhido no chat (vale para agente chamado direto e para o modo direto). */
   modelo?: string;
+  /** Motor escolhido no chat para o agente; vazio = o do agente. Só vale quando o alvo é um agente. */
+  motor?: EngineName;
   /** Esforço escolhido no chat. */
   esforco?: string;
   /** Conta (do motor do chat) escolhida para este chat; vazio = automática (padrão e troca por limite). */
@@ -196,7 +198,9 @@ export class Store {
     if (!cols.includes('esforco')) this.db.exec('ALTER TABLE chats ADD COLUMN esforco TEXT');
     if (!cols.includes('fixado')) this.db.exec('ALTER TABLE chats ADD COLUMN fixado INTEGER NOT NULL DEFAULT 0');
     if (!cols.includes('repo_agente')) this.migrateChats();
-    if (!(this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).some((c) => c.name === 'conta')) this.db.exec('ALTER TABLE chats ADD COLUMN conta TEXT');
+    const atuais = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name));
+    if (!atuais.includes('conta')) this.db.exec('ALTER TABLE chats ADD COLUMN conta TEXT');
+    if (!atuais.includes('motor')) this.db.exec('ALTER TABLE chats ADD COLUMN motor TEXT');
     this.db.exec(`CREATE INDEX IF NOT EXISTS chats_projeto ON chats(projeto_id, atualizado_em DESC);
       CREATE INDEX IF NOT EXISTS chats_repo_agente ON chats(repo_agente, atualizado_em DESC) WHERE repo_agente IS NOT NULL;`);
     const r = this.db.prepare('SELECT MAX(seq) AS s FROM messages').get() as Row | undefined;
@@ -315,15 +319,17 @@ export class Store {
     return c;
   }
 
-  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'esforco' | 'conta' | 'fixado'>>): Chat {
+  updateChat(id: string, patch: Partial<Pick<Chat, 'titulo' | 'alvo' | 'modelo' | 'motor' | 'esforco' | 'conta' | 'fixado'>>): Chat {
     const c = this.getChat(id);
     if (!c) throw new Error('Chat não encontrado.');
     if (c.repoAgente && patch.alvo) throw new Error('Esta conversa pertence ao agente que a iniciou.');
     const next = { ...c, ...patch };
-    this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, esforco = ?, conta = ?, fixado = ? WHERE id = ?')
-      .run(next.titulo.trim() || c.titulo, JSON.stringify(next.alvo), next.modelo || null, next.esforco || null, next.conta || null, next.fixado ? 1 : 0, id);
+    // O motor escolhido é do agente: outro alvo não herda.
+    if (next.alvo.tipo !== 'agente' || (patch.alvo && JSON.stringify(patch.alvo) !== JSON.stringify(c.alvo) && !('motor' in patch))) next.motor = undefined;
+    this.db.prepare('UPDATE chats SET titulo = ?, alvo = ?, modelo = ?, motor = ?, esforco = ?, conta = ?, fixado = ? WHERE id = ?')
+      .run(next.titulo.trim() || c.titulo, JSON.stringify(next.alvo), next.modelo || null, next.motor || null, next.esforco || null, next.conta || null, next.fixado ? 1 : 0, id);
     next.titulo = next.titulo.trim() || c.titulo;
-    return { ...next, modelo: next.modelo || undefined, esforco: next.esforco || undefined, conta: next.conta || undefined };
+    return { ...next, modelo: next.modelo || undefined, motor: next.motor || undefined, esforco: next.esforco || undefined, conta: next.conta || undefined };
   }
 
   touchChat(id: string): void {
@@ -431,6 +437,7 @@ function toChat(r: Row): Chat {
     ...(r.repo_agente ? { repoAgente: String(r.repo_agente) } : {}),
     titulo: String(r.titulo),
     modelo: r.modelo ? String(r.modelo) : undefined,
+    ...(r.motor === 'claude' || r.motor === 'codex' ? { motor: r.motor } : {}),
     esforco: r.esforco ? String(r.esforco) : undefined,
     conta: r.conta ? String(r.conta) : undefined,
     criadoEm: Number(r.criado_em),

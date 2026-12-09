@@ -213,6 +213,46 @@ test('agente sem modelo no chat usa o do agente', async () => {
   assert.equal(calls[0]!.model, 'opus');
 });
 
+test('agente com modelo fixo: o chat escolhe outro modelo e até outro motor', async () => {
+  const { store, runner, calls, proj } = setup((_o, n) => [{ type: 'done', sessionId: `s${n}`, text: 'ok' }]);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  store.updateChat(chat.id, { modelo: 'sonnet' });
+  await runner.send(chat.id, 'mesmo motor');
+  assert.equal(calls[0]!.engine, 'claude');
+  assert.equal(calls[0]!.model, 'sonnet');
+
+  // Outro motor: o modelo e o esforço do agente (do Claude) não valem; a sessão do Claude não continua.
+  store.updateChat(chat.id, { motor: 'codex', modelo: undefined });
+  await runner.send(chat.id, 'sem modelo');
+  assert.equal(calls[1]!.engine, 'codex');
+  assert.equal(calls[1]!.model, undefined);
+  assert.equal(calls[1]!.sessionId, undefined);
+  assert.match(calls[1]!.instructions!, /Cuide da API[\s\S]*Skill: api/);
+
+  store.updateChat(chat.id, { modelo: 'gpt-5' });
+  await runner.send(chat.id, 'com modelo');
+  assert.equal(calls[2]!.engine, 'codex');
+  assert.equal(calls[2]!.model, 'gpt-5');
+  assert.equal(store.listMessages(chat.id).at(-1)?.motor, 'codex');
+
+  // Trocar de alvo descarta o motor escolhido.
+  assert.equal(store.updateChat(chat.id, { alvo: { tipo: 'agente', nome: 'qa' } }).motor, undefined);
+  assert.equal(store.getChat(chat.id)!.motor, undefined);
+  store.close();
+});
+
+test('motor escolhido no chat fica gravado no banco', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'cardume-motor-')), 'cardume.db');
+  let store = new Store(path);
+  const chat = store.createChat(store.addProject('api', pasta).id, { tipo: 'agente', nome: 'backend' });
+  assert.equal(store.updateChat(chat.id, { motor: 'codex', modelo: 'gpt-5' }).motor, 'codex');
+  store.close();
+  store = new Store(path);
+  assert.equal(store.getChat(chat.id)!.motor, 'codex');
+  assert.equal(store.getChat(chat.id)!.modelo, 'gpt-5');
+  store.close();
+});
+
 test('conversas sem projeto têm histórico, pasta e sessão próprios', async () => {
   const { store, runner, calls, proj } = setup((_opts, n) => [{ type: 'done', sessionId: `s${n}`, text: 'ok' }]);
   const normal = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });

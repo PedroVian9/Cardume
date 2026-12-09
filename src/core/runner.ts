@@ -529,7 +529,7 @@ export class Runner {
     const alvo = chat.alvo;
     // A conta escolhida no chat é de um motor; só vale se o agente chamado usa o mesmo.
     const motorDoChat = 'motor' in alvo ? alvo.motor
-      : alvo.tipo === 'agente' ? cfg.agents.find((a) => a.nome === alvo.nome)?.motor : undefined;
+      : alvo.tipo === 'agente' ? chat.motor ?? cfg.agents.find((a) => a.nome === alvo.nome)?.motor : undefined;
     const msgs = this.deps.store.listMessages(chat.id);
     const ultima = msgs.slice(0, -1).findLast((m) => m.papel === 'assistant' && m.autor !== agent.nome);
     await this.turn({
@@ -549,11 +549,14 @@ export class Runner {
       const cfg = this.deps.config();
       const agent = cfg.agents.find((a) => a.nome === alvo.nome);
       if (!agent) return this.fail(chat.id, `O agente "${alvo.nome}" não existe mais no repositório de configuração.`);
+      // O chat pode trocar o motor do agente; aí o modelo e o esforço do agente (de outro motor) não valem.
+      const motor = chat.motor ?? agent.motor;
+      const doAgente = motor === agent.motor;
       await this.turn({
         chatId: chat.id, cwd, prompt: texto, signal, conta: chat.conta,
-        motor: agent.motor,
-        modelo: chat.modelo || agent.modelo,
-        esforco: chat.esforco || agent.esforco,
+        motor,
+        modelo: chat.modelo || (doAgente ? agent.modelo : undefined),
+        esforco: chat.esforco || (doAgente ? agent.esforco : undefined),
         instructions: [buildInstructions(agent, cfg.skills), extraSkillsInstructions(texto, cfg.skills, agent.skills), QUESTION_INSTRUCTION, FILES_INSTRUCTION].filter(Boolean).join('\n\n'),
         autor: agent.nome,
         permissao: this.permission(),

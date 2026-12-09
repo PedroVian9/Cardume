@@ -140,7 +140,9 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   const alvo = current.alvo;
   const agent = alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined;
   const workflow = pause?.workflow?.definicao ?? (alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined);
-  const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : agent?.motor;
+  // O chat pode rodar o agente em outro motor; aí o modelo e o esforço do agente não valem.
+  const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : current.motor ?? agent?.motor;
+  const agentDefaults = agent && motor === agent.motor ? { modelo: agent.modelo, esforco: agent.esforco } : undefined;
   const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
   const missing = !!config && ((alvo.tipo === 'agente' && !agent) || (alvo.tipo === 'workflow' && !workflow));
   const motorOf = (autor?: string): EngineName | undefined =>
@@ -148,7 +150,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
 
   const skillMenu = useComposerMenu(config, draft, setDraft, input, { agentSkills: agent?.skills, agentes: !standalone, agenteAtual: alvo.tipo === 'agente' ? alvo.nome : undefined });
 
-  const update = async (patch: Partial<Pick<Chat, 'alvo' | 'modelo' | 'esforco' | 'conta'>>) => {
+  const update = async (patch: Partial<Pick<Chat, 'alvo' | 'modelo' | 'motor' | 'esforco' | 'conta'>>) => {
     try {
       const changed = patch.alvo && targetKey(patch.alvo) !== targetKey(alvo);
       if (changed && pause && !confirm('Trocar quem responde e descartar a pergunta pendente?')) return;
@@ -284,10 +286,12 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               variant="pill"
               motor={motor}
               value={{ modelo: current.modelo, esforco: current.esforco }}
-              fallback={agent ? { modelo: agent.modelo, esforco: agent.esforco } : undefined}
+              fallback={agentDefaults}
               disabled={running || !!pause}
               onChange={(v) => void update({ modelo: v.modelo, esforco: v.esforco })}
-              onMotorChange={'motor' in alvo ? (m, v) => void update({ alvo: { tipo: alvo.tipo, motor: m }, modelo: v.modelo, esforco: v.esforco, conta: '' }) : undefined}
+              onMotorChange={'motor' in alvo
+                ? (m, v) => void update({ alvo: { tipo: alvo.tipo, motor: m }, modelo: v.modelo, esforco: v.esforco, conta: '' })
+                : agent ? (m, v) => void update({ motor: m === agent.motor ? undefined : m, modelo: v.modelo, esforco: v.esforco, conta: '' }) : undefined}
             />
           )}
           {alvo.tipo === 'workflow' && workflow && (
@@ -434,7 +438,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
       </div>
       </div>
       {project && panelOpen && <ProjectChatPanel chatId={chat.id} project={project} messages={messages} live={live}
-        motor={motor} modelo={current.modelo || agent?.modelo} motorOf={motorOf} pausedMessageId={pause?.mensagemId} />}
+        motor={motor} modelo={current.modelo || agentDefaults?.modelo} motorOf={motorOf} pausedMessageId={pause?.mensagemId} />}
       </div>
     </div>
     </ChatLinks.Provider>
