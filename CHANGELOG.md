@@ -1,6 +1,6 @@
 # Changelog
 
-## Próxima versão
+## 0.13.1
 
 - No chat direto (só o Claude Code ou o Codex, sem agente), a pergunta também aparece como card com opções e a lista de tarefas também é mostrada.
 
