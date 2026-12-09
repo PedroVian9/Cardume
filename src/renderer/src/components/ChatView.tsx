@@ -351,7 +351,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               </Fragment>
             );
           })}
-          {live && <LiveView live={live} showAuthor={!!live.passo || messages.at(-1)?.papel === 'user' || messages.at(-1)?.autor !== live.autor} planner={alvo.tipo === 'planejar'} structured={alvo.tipo !== 'direto'} />}
+          {live && <LiveView live={live} showAuthor={!!live.passo || messages.at(-1)?.papel === 'user' || messages.at(-1)?.autor !== live.autor} planner={alvo.tipo === 'planejar'} structured />}
           {running && !live && <Working text="Preparando…" />}
         </div>
       </div>
@@ -482,7 +482,7 @@ export function ChatIntro({ avatar, nome, alvo, desc, skills, passos }: {
       <p className="mt-1.5 line-clamp-3 text-sm text-text-muted">
         {alvo.tipo === 'agente' && (desc?.split('\n').find((l) => l.trim()) || 'Agente sem instruções.')}
         {alvo.tipo === 'workflow' && (desc || 'Os passos rodam em fila. Cada um recebe o seu pedido e o que os anteriores responderam.')}
-        {alvo.tipo === 'direto' && 'Sem instruções de agente: só o CLI, na pasta do projeto.'}
+        {alvo.tipo === 'direto' && 'Sem instruções de agente: só o CLI, na pasta do projeto. Ele pode te perguntar com opções e mostrar a lista de tarefas.'}
         {alvo.tipo === 'planejar' && 'Descreva a tarefa para escolher ou criar um workflow.'}
       </p>
       {!!skills?.length && <div className="mt-3 flex flex-wrap justify-center gap-1">{skills.map((s) => <Tag key={s}>{s}</Tag>)}</div>}

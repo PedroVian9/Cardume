@@ -17,6 +17,8 @@ const question = 'Preciso do ambiente.\n\n```pergunta\n{"pergunta":"Qual ambient
 test('lê pergunta final e aceita texto depois do bloco e mantém bloco inválido como texto', () => {
   assert.deepEqual(extractQuestion(question), { texto: 'Preciso do ambiente.', pergunta: { pergunta: 'Qual ambiente?', opcoes: ['Teste', 'Homologação'] } });
   assert.deepEqual(extractQuestion(question + '\nMais texto'), { texto: 'Preciso do ambiente.\n\nMais texto', pergunta: { pergunta: 'Qual ambiente?', opcoes: ['Teste', 'Homologação'] } });
+  const eco = 'Veja.\n\nQual ambiente?\n\n```pergunta\n{"pergunta":"Qual ambiente?"}\n```';
+  assert.deepEqual(extractQuestion(eco), { texto: 'Veja.', pergunta: { pergunta: 'Qual ambiente?' } });
   const rica = '```pergunta\n{"pergunta":"Quais?","opcoes":[{"rotulo":"A","descricao":"x"},"B"],"multipla":true}\n```';
   assert.deepEqual(extractQuestion(rica), { texto: '', pergunta: { pergunta: 'Quais?', opcoes: ['A', 'B'], descricoes: ['x', ''], multipla: true } });
   const invalida = '```pergunta\n{"pergunta":"", "opcoes":[42]}\n```';
@@ -76,13 +78,16 @@ test('atividade de subagente é atualizada ao vivo e preservada no histórico do
   }
 });
 
-test('modo direto mantém um bloco pergunta como texto do CLI', async () => {
-  const { store, runner, calls, proj } = setup(() => [{ type: 'done', text: question }]);
+test('modo direto também mostra a pergunta como cartão e guarda a pausa', async () => {
+  const { store, runner, calls, proj } = setup(() => [{ type: 'done', sessionId: 's-direto', text: question }]);
   const chat = store.createChat(proj.id, { tipo: 'direto', motor: 'claude' });
   await runner.send(chat.id, 'Pedido');
-  assert.equal(calls[0]?.instructions, undefined);
-  assert.equal(store.listMessages(chat.id).at(-1)?.texto, question);
-  assert.equal(store.getPause(chat.id), undefined);
+  assert.match(calls[0]?.instructions ?? '', /pergunta/);
+  assert.equal(calls[0]?.ask, true);
+  const msg = store.listMessages(chat.id).at(-1);
+  assert.equal(msg?.texto, 'Preciso do ambiente.');
+  assert.deepEqual(msg?.pergunta, { pergunta: 'Qual ambiente?', opcoes: ['Teste', 'Homologação'] });
+  assert.ok(store.getPause(chat.id));
   store.close();
 });
 

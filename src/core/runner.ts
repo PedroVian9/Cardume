@@ -570,8 +570,9 @@ export class Runner {
     } else if (alvo.tipo === 'direto') {
       await this.turn({
         chatId: chat.id, cwd, prompt: texto, signal, conta: chat.conta,
-        instructions: extraSkillsInstructions(texto, this.deps.config().skills, []) || undefined,
-        motor: alvo.motor, modelo: chat.modelo, esforco: chat.esforco, autor: alvo.motor, permissao: this.permission(), chave: `direto:${alvo.motor}`,
+        // Sem agente, mas com o cartão de pergunta e a lista de tarefas, como no Claude app.
+        instructions: [extraSkillsInstructions(texto, this.deps.config().skills, []), QUESTION_INSTRUCTION].filter(Boolean).join('\n\n'),
+        motor: alvo.motor, modelo: chat.modelo, esforco: chat.esforco, autor: alvo.motor, permissao: this.permission(), chave: `direto:${alvo.motor}`, pedido: texto,
       });
     }
   }

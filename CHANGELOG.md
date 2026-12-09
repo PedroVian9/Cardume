@@ -1,5 +1,9 @@
 # Changelog
 
+## Próxima versão
+
+- No chat direto (só o Claude Code ou o Codex, sem agente), a pergunta também aparece como card com opções e a lista de tarefas também é mostrada.
+
 ## 0.13.0
 
 - O Claude agora faz perguntas pela ferramenta `perguntar`, igual à do Claude app, e o card aparece sempre, mesmo se o agente escrever mais texto na resposta. As perguntas aparecem como no Claude: opções numeradas com explicação, escolha múltipla quando fizer sentido e a opção de responder em texto livre. Antes, se o agente escrevesse algo depois da pergunta, o JSON aparecia cru na mensagem.

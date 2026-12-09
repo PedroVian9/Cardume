@@ -54,7 +54,10 @@ export function extractQuestion(texto: string): { texto: string; pergunta?: Ques
     }
     if (value.multipla === true && opts?.length) pergunta.multipla = true;
     const depois = m[2]!.trim();
-    return { texto: [texto.slice(0, start.index).trimEnd(), depois].filter(Boolean).join('\n\n'), pergunta };
+    // O modelo costuma repetir a pergunta no texto logo antes do card: fica só o card.
+    const antes = texto.slice(0, start.index).trimEnd();
+    const semEco = antes.split('\n').at(-1)?.trim() === pergunta.pergunta ? antes.slice(0, antes.lastIndexOf('\n') + 1).trimEnd() : antes;
+    return { texto: [semEco, depois].filter(Boolean).join('\n\n'), pergunta };
   } catch {
     return { texto };
   }
