@@ -1,0 +1,10 @@
+{"type":"system","subtype":"init","session_id":"sess-bg"}
+{"type":"user","isReplay":true,"message":{"role":"user","content":"oi"}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Rodando em segundo plano."}}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash"}]}
+{"type":"result","subtype":"success","is_error":false,"result":"Rodando em segundo plano.","session_id":"sess-bg"}
+{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Terminou."}}}
+{"type":"result","subtype":"success","is_error":false,"result":"Terminou.","session_id":"sess-bg"}

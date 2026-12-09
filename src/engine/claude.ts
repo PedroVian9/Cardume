@@ -7,11 +7,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MESSAGE_BREAK } from '../shared/api.ts';
 import { claudeApprovalSettings } from './approvals.ts';
+import { ASK_TOOL, PLAN_TOOL, askBlock, askMcpConfig, planSteps } from './ask.ts';
 import { MAX_ARG_CHARS, type EngineAdapter, type EngineEvent, type ParseState, type PermissionLevel, type RunOptions, type SubagentActivity } from './types.ts';
 
 type ClaudeState = ParseState & {
   agentTools?: Map<string, string>;
   agentRuns?: Map<string, string>;
+  /** Última pergunta feita pela ferramenta `perguntar`, já no formato do bloco `pergunta`. */
+  ask?: string;
 };
 
 function claudeSubagent(line: Record<string, unknown>, state: ClaudeState): EngineEvent[] {
@@ -77,6 +80,7 @@ export const claudeAdapter: EngineAdapter = {
       const settings = claudeApprovalSettings(opts.approvalCommands!, interactive);
       args.push('--settings', settings.length > MAX_ARG_CHARS ? textFile(settings, 'json') : settings);
     }
+    if (opts.ask) args.push('--allowedTools', ASK_TOOL, PLAN_TOOL, '--mcp-config', askMcpConfig());
     if (streamIn) args.push('--input-format', 'stream-json');
     if (interactive) args.push('--permission-prompts', 'host');
     // O CLI repete cada mensagem quando a lê: assim se sabe se a do meio do turno já entrou.
@@ -137,6 +141,11 @@ export const claudeAdapter: EngineAdapter = {
       if (Array.isArray(content)) {
         for (const block of content) {
           if (block?.type === 'tool_use') {
+            if (block.name === PLAN_TOOL) {
+              const steps = planSteps(block.input);
+              if (steps) events.push({ type: 'plan', steps });
+            }
+            if (block.name === ASK_TOOL) (state as ClaudeState).ask = askBlock(block.input) ?? (state as ClaudeState).ask;
             if ((block.name === 'Agent' || block.name === 'Task') && typeof block.id === 'string') {
               const tools = ((state as ClaudeState).agentTools ??= new Map());
               tools.set(block.id, typeof block.input?.subagent_type === 'string' ? block.input.subagent_type : 'Subagente Claude');
@@ -157,7 +166,10 @@ export const claudeAdapter: EngineAdapter = {
       }
       const usage = line.usage as Record<string, number> | undefined;
       // `result` só traz a última mensagem; com várias no turno, vale o texto inteiro.
-      const finalText = typeof line.result === 'string' && !state.text.includes(MESSAGE_BREAK) ? line.result : state.text;
+      let finalText = typeof line.result === 'string' && !state.text.includes(MESSAGE_BREAK) ? line.result : state.text;
+      // A pergunta feita pela ferramenta vai no fim do texto, onde o runner procura o bloco `pergunta`.
+      const ask = (state as ClaudeState).ask;
+      if (ask) finalText = [finalText.trimEnd(), ask].filter(Boolean).join('\n\n');
       events.push({
         type: 'done',
         sessionId: state.sessionId,

@@ -612,17 +612,31 @@ function ApprovalCard({ pedido, busy, onAnswer }: { pedido: PendingApproval; bus
 
 function QuestionCard({ message, active, onAnswer }: { message: Message; active: boolean; onAnswer: (option: string) => void }) {
   const question = message.pergunta!;
+  const [marcadas, setMarcadas] = useState<number[]>([]);
+  const toggle = (i: number) => setMarcadas((m) => m.includes(i) ? m.filter((x) => x !== i) : [...m, i]);
   return (
     <section className="my-2 w-full max-w-[720px] rounded-lg border border-border-strong bg-surface p-3">
       <p className="selectable whitespace-pre-wrap text-sm font-medium">{question.pergunta}</p>
       {active && (message.permissao === 'leitura' || message.permissao === 'editar') && (
         <p className="mt-2 text-xs text-text-muted">A resposta mantém a permissão de {PERMISSION_LABEL[message.permissao].toLowerCase()}. Comandos como <code>gh pr create</code> exigem permissão para rodar comandos.</p>
       )}
-      {!!question.opcoes?.length && <div className="mt-2 flex flex-wrap gap-2">
-        {question.opcoes.map((option, i) => (
-          <button key={i} disabled={!active} onClick={() => onAnswer(option)}
-            className="rounded-md border border-border-strong px-2.5 py-1 text-sm hover:bg-surface-hover disabled:opacity-50">{option}</button>
-        ))}
+      {!!question.opcoes?.length && <div className="mt-2 flex flex-col gap-1.5">
+        {question.opcoes.map((option, i) => {
+          const marcada = marcadas.includes(i);
+          return (
+            <button key={i} disabled={!active} onClick={() => question.multipla ? toggle(i) : onAnswer(option)}
+              className={`flex items-start gap-3 rounded-md border px-3 py-2 text-left hover:bg-surface-hover disabled:opacity-50 ${marcada ? 'border-accent' : 'border-border-strong'}`}>
+              <span className="mt-0.5 w-4 shrink-0 text-xs text-text-muted">{question.multipla ? (marcada ? '☑' : '☐') : i + 1}</span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">{option}</span>
+                {question.descricoes?.[i] && <span className="block text-xs text-text-muted">{question.descricoes[i]}</span>}
+              </span>
+            </button>
+          );
+        })}
+        {question.multipla && <button disabled={!active || !marcadas.length} onClick={() => onAnswer([...marcadas].sort((a, b) => a - b).map((i) => question.opcoes![i]).join(', '))}
+          className="mt-1 self-start rounded-md bg-white px-3 py-1 text-sm font-medium text-canvas disabled:opacity-50">Enviar</button>}
+        {active && <p className="text-xs text-text-muted">Ou escreva outra resposta na caixa abaixo.</p>}
       </div>}
     </section>
   );
@@ -921,8 +935,8 @@ function TasksCard({ tarefas, live }: { tarefas: TaskItem[]; live?: boolean }) {
 }
 
 function Tools({ tools, live }: { tools: ToolUse[]; live?: boolean }) {
-  // Ao vivo, a lista fica aberta: dá para ver cada ação assim que ela começa.
-  const [open, setOpen] = useState(!!live);
+  // Os comandos são detalhe técnico: a lista fica recolhida, com só a última ação na linha. Quem quiser abre.
+  const [open, setOpen] = useState(false);
   const last = tools.at(-1);
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => { const el = list.current; if (el && live) el.scrollTop = el.scrollHeight; }, [tools, live, open]);

@@ -1,5 +1,11 @@
 # Changelog
 
+## Próxima versão
+
+- O Claude agora faz perguntas pela ferramenta `perguntar`, igual à do Claude app, e o card aparece sempre, mesmo se o agente escrever mais texto na resposta. As perguntas aparecem como no Claude: opções numeradas com explicação, escolha múltipla quando fizer sentido e a opção de responder em texto livre. Antes, se o agente escrevesse algo depois da pergunta, o JSON aparecia cru na mensagem.
+- Quando o Claude deixa um comando rodando em segundo plano, o chat espera o término e mostra a resposta que ele dá ao final. Antes, o turno acabava na hora e o aviso "volto quando terminar" nunca chegava.
+- O Claude agora mostra a lista de tarefas (checklist) do trabalho, com o passo atual em destaque, como no Claude app. A lista de comandos que ele roda fica recolhida: aparece só a última ação, e você abre se quiser ver.
+
 ## 0.12.0
 
 - O agente chamado com `@nome` aparece na sua mensagem com o avatar e o nome de exibição.

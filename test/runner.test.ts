@@ -14,9 +14,11 @@ const pasta = mkdtempSync(join(tmpdir(), 'cardume-proj-'));
 
 const question = 'Preciso do ambiente.\n\n```pergunta\n{"pergunta":"Qual ambiente?","opcoes":["Teste","Homologação"]}\n```';
 
-test('lê pergunta final e mantém bloco inválido ou fora do fim como texto', () => {
+test('lê pergunta final e aceita texto depois do bloco e mantém bloco inválido como texto', () => {
   assert.deepEqual(extractQuestion(question), { texto: 'Preciso do ambiente.', pergunta: { pergunta: 'Qual ambiente?', opcoes: ['Teste', 'Homologação'] } });
-  assert.deepEqual(extractQuestion(question + '\nMais texto'), { texto: question + '\nMais texto' });
+  assert.deepEqual(extractQuestion(question + '\nMais texto'), { texto: 'Preciso do ambiente.\n\nMais texto', pergunta: { pergunta: 'Qual ambiente?', opcoes: ['Teste', 'Homologação'] } });
+  const rica = '```pergunta\n{"pergunta":"Quais?","opcoes":[{"rotulo":"A","descricao":"x"},"B"],"multipla":true}\n```';
+  assert.deepEqual(extractQuestion(rica), { texto: '', pergunta: { pergunta: 'Quais?', opcoes: ['A', 'B'], descricoes: ['x', ''], multipla: true } });
   const invalida = '```pergunta\n{"pergunta":"", "opcoes":[42]}\n```';
   assert.deepEqual(extractQuestion(invalida), { texto: invalida });
 });

@@ -57,6 +57,8 @@ export interface RunOptions {
   steer?: (deliver: ((text: string) => boolean) | undefined) => void;
   /** Prefixos locais que o Cardume exige aprovar. */
   approvalCommands?: readonly string[];
+  /** Oferece ao Claude a ferramenta `perguntar` (cartão de pergunta com opções). */
+  ask?: boolean;
 }
 
 export interface Usage {
@@ -76,6 +78,8 @@ export interface SubagentActivity {
 export interface PlanStep {
   texto: string;
   estado: 'pendente' | 'andamento' | 'feita';
+  /** O passo no gerúndio, mostrado enquanto está em andamento. */
+  ativo?: string;
 }
 
 export type EngineEvent =

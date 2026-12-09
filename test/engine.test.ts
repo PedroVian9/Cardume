@@ -1,6 +1,9 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { extractQuestion } from '../src/core/question.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -191,4 +194,62 @@ test('runTurn entrega o prompt longo pela entrada padrão', async () => {
   const events = [];
   for await (const ev of runTurn({ engine: 'claude', bin: fakeBin, prompt: longo, cwd: workDir })) events.push(ev);
   assert.equal(recorded().stdin, longo);
+});
+
+test('ferramenta perguntar: oferecida só com ask, e a chamada vira bloco pergunta no fim do texto', async () => {
+  const sem = claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.' });
+  assert.ok(!sem.args.includes('--mcp-config'));
+  const com = claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', ask: true, permission: 'leitura' });
+  assert.ok(com.args.includes('mcp__cardume__perguntar'));
+  const config = JSON.parse(com.args[com.args.indexOf('--mcp-config') + 1]!);
+  assert.ok(existsSync(config.mcpServers.cardume.args[0]));
+
+  const state = { text: 'Antes.', finished: false };
+  claudeAdapter.parse({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__cardume__perguntar',
+    input: { pergunta: 'Qual?', opcoes: [{ rotulo: 'A', descricao: 'x' }, { rotulo: 'B' }], multipla: true } }] } }, state);
+  const [done] = claudeAdapter.parse({ type: 'result', subtype: 'success', result: 'Antes.', usage: {} }, state);
+  assert.equal(done?.type, 'done');
+  const texto = (done as { text: string }).text;
+  assert.deepEqual(extractQuestion(texto), { texto: 'Antes.', pergunta: { pergunta: 'Qual?', opcoes: ['A', 'B'], descricoes: ['x', ''], multipla: true } });
+});
+
+test('servidor MCP da pergunta responde initialize, tools/list e tools/call', async () => {
+  const file = (JSON.parse(claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', ask: true }).args.at(-1)!) as any).mcpServers.cardume.args[0] as string;
+  const child = spawn(process.execPath, [file], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const lines: any[] = [];
+  const done = new Promise<void>((resolve) => {
+    createInterface({ input: child.stdout }).on('line', (l) => { lines.push(JSON.parse(l)); if (lines.length === 3) resolve(); });
+  });
+  for (const [id, method] of [[1, 'initialize'], [2, 'tools/list'], [3, 'tools/call']] as const) {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: {} }) + '\n');
+  }
+  await done;
+  child.kill();
+  assert.equal(lines[0].result.serverInfo.name, 'cardume');
+  assert.equal(lines[1].result.tools[0].name, 'perguntar');
+  assert.match(lines[2].result.content[0].text, /espere a resposta/i);
+});
+
+test('claude: tarefa em segundo plano mantém o turno aberto até o resultado do turno seguinte', async () => {
+  // Sem FAKE_RECORD: com a entrada aberta, o CLI falso travaria lendo o prompt do stdin.
+  useFake('claude-background.jsonl');
+  delete process.env.FAKE_RECORD;
+  try {
+    const events: EngineEvent[] = [];
+    for await (const ev of runTurn({ engine: 'claude', prompt: 'oi', cwd: workDir, bin: fakeBin, steer: () => {} })) events.push(ev);
+    const done = events.filter((e) => e.type === 'done');
+    assert.equal(done.length, 1);
+    assert.match((done[0] as { text: string }).text, /Rodando em segundo plano\.[\s\S]*Terminou\./);
+  } finally { delete process.env.FAKE_OUTPUT; process.env.FAKE_RECORD = recordFile; }
+});
+
+test('ferramenta plano: a chamada vira a lista de tarefas e o servidor a anuncia', () => {
+  const state = { text: '', finished: false };
+  const events = claudeAdapter.parse({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'p1', name: 'mcp__cardume__plano',
+    input: { passos: [{ texto: 'Localizar a skill', estado: 'feita' }, { texto: 'Ler a skill', ativo: 'Lendo a skill', estado: 'andamento' }, { texto: '', estado: 'pendente' }] } }] } }, state);
+  assert.deepEqual(events.filter((e) => e.type === 'plan'), [{ type: 'plan', steps: [
+    { texto: 'Localizar a skill', estado: 'feita' }, { texto: 'Ler a skill', estado: 'andamento', ativo: 'Lendo a skill' },
+  ] }]);
+  const com = claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', ask: true });
+  assert.ok(com.args.includes('mcp__cardume__plano'));
 });

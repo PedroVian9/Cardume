@@ -91,6 +91,7 @@ export async function* runTurn(opts: RunOptions): AsyncGenerator<EngineEvent> {
   let sent = 0;
   let replayed = 0;
   let accepting = false;
+  let background = 0;
   const sendUser = (text: string) => {
     send({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: opts.sessionId ?? '' });
     sent++;
@@ -124,6 +125,12 @@ export async function* runTurn(opts: RunOptions): AsyncGenerator<EngineEvent> {
       } catch {
         continue;
       }
+      // Tarefas em segundo plano (Bash com run_in_background): o CLI continua com um novo turno quando elas
+      // terminam, mas só se a entrada seguir aberta. Um `result` com tarefa pendente não encerra o turno.
+      if (claudeStream && obj.type === 'system' && obj.subtype === 'background_tasks_changed') {
+        background = Array.isArray(obj.tasks) ? obj.tasks.length : 0;
+      }
+      if (claudeStream && obj.type === 'result' && background > 0 && !signal.aborted) continue;
       if (counting && obj.type === 'user' && obj.isReplay) {
         replayed++;
         continue;

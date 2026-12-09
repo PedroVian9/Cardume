@@ -12,6 +12,7 @@
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { extractQuestion, QUESTION_INSTRUCTION } from './question.ts';
+import { ASK_TOOL, PLAN_TOOL } from '../engine/ask.ts';
 import { confirmProposal, extractProposal, plannerInstructions, type Proposal } from './planner.ts';
 import { workflowProblems, type Agent, type Config, type Skill } from './config.ts';
 import { answersInstruction, describeCondition, evalCondition, extractAnswers, formatValue, RECEBE_PADRAO, type AnswerField, type Recebe, type Vars } from './workflow.ts';
@@ -732,12 +733,15 @@ export class Runner {
           engine: t.motor, prompt, cwd: t.cwd, model: t.modelo || undefined, effort: t.esforco || undefined, permission: t.permissao,
           instructions: t.instructions, sessionId: saved?.sessionId, accountDir: conta || undefined, signal: t.signal,
           approvalCommands: this.deps.approvalCommands?.(),
+          ask: t.pedido !== undefined,
           steer: (deliver) => this.setSteer(t.chatId, deliver),
         })) {
           if (ev.type === 'session') sessionId = ev.sessionId;
           else if (ev.type === 'text') {
             texto += ev.text;
             emit({ tipo: 'texto', chatId: t.chatId, texto: ev.text });
+          } else if (ev.type === 'tool' && (ev.name === ASK_TOOL || ev.name === PLAN_TOOL)) {
+            // A pergunta vira o cartão e o plano vira a lista de tarefas; nenhum dos dois entra na lista de ações.
           } else if (ev.type === 'tool') {
             const f = { name: ev.name, detail: toolDetail(ev.input) };
             // O Claude avisa quando a ação começa (sem detalhe) e repete com o detalhe: mesma ação, mesmo id.
@@ -754,7 +758,7 @@ export class Runner {
               emit({ tipo: 'tarefas', chatId: t.chatId, tarefas: lista });
             }
           } else if (ev.type === 'plan') {
-            tarefas = ev.steps.map((p) => ({ texto: p.texto, estado: p.estado }));
+            tarefas = ev.steps.map((p) => ({ texto: p.texto, estado: p.estado, ...(p.ativo && { ativo: p.ativo }) }));
             emit({ tipo: 'tarefas', chatId: t.chatId, tarefas });
           } else if (ev.type === 'approval') {
             ev.respond(t.permissao === 'comandos' && await this.waitForApproval(t.chatId, ev, t.signal));
