@@ -1,1 +1,63 @@
-IyBDaGFuZ2Vsb2cKCiMjIDAuMTQuMAoKLSBObyBjaGF0IGRlIHVtIHByb2pldG8sIGTDoSBwYXJhIGVzY29saGVyIG8gbW9kZWxvIG1lc21vIHF1YW5kbyBvIGFnZW50ZSB0ZW0gdW0gbW9kZWxvIGRlZmluaWRvLCBpbmNsdXNpdmUgdW0gbW9kZWxvIGRvIG91dHJvIG1vdG9yIChwb3IgZXhlbXBsbywgcm9kYXIgdW0gYWdlbnRlIGRvIENsYXVkZSBjb20gdW0gbW9kZWxvIGRvIENvZGV4KS4gQSBlc2NvbGhhIHZhbGUgc8OzIHBhcmEgYXF1ZWxhIGNvbnZlcnNhOyBhbyB0cm9jYXIgZGUgYWdlbnRlLCB2b2x0YSBvIG1vZGVsbyBkbyBhZ2VudGUuCgojIyAwLjEzLjEKCi0gTm8gY2hhdCBkaXJldG8gKHPDsyBvIENsYXVkZSBDb2RlIG91IG8gQ29kZXgsIHNlbSBhZ2VudGUpLCBhIHBlcmd1bnRhIHRhbWLDqW0gYXBhcmVjZSBjb21vIGNhcmQgY29tIG9ww6fDtWVzIGUgYSBsaXN0YSBkZSB0YXJlZmFzIHRhbWLDqW0gw6kgbW9zdHJhZGEuCgojIyAwLjEzLjAKCi0gTyBDbGF1ZGUgYWdvcmEgZmF6IHBlcmd1bnRhcyBwZWxhIGZlcnJhbWVudGEgYHBlcmd1bnRhcmAsIGlndWFsIMOgIGRvIENsYXVkZSBhcHAsIGUgbyBjYXJkIGFwYXJlY2Ugc2VtcHJlLCBtZXNtbyBzZSBvIGFnZW50ZSBlc2NyZXZlciBtYWlzIHRleHRvIG5hIHJlc3Bvc3RhLiBBcyBwZXJndW50YXMgYXBhcmVjZW0gY29tbyBubyBDbGF1ZGU6IG9ww6fDtWVzIG51bWVyYWRhcyBjb20gZXhwbGljYcOnw6NvLCBlc2NvbGhhIG3Dumx0aXBsYSBxdWFuZG8gZml6ZXIgc2VudGlkbyBlIGEgb3DDp8OjbyBkZSByZXNwb25kZXIgZW0gdGV4dG8gbGl2cmUuIEFudGVzLCBzZSBvIGFnZW50ZSBlc2NyZXZlc3NlIGFsZ28gZGVwb2lzIGRhIHBlcmd1bnRhLCBvIEpTT04gYXBhcmVjaWEgY3J1IG5hIG1lbnNhZ2VtLgotIFF1YW5kbyBvIENsYXVkZSBkZWl4YSB1bSBjb21hbmRvIHJvZGFuZG8gZW0gc2VndW5kbyBwbGFubywgbyBjaGF0IGVzcGVyYSBvIHTDqXJtaW5vIGUgbW9zdHJhIGEgcmVzcG9zdGEgcXVlIGVsZSBkw6EgYW8gZmluYWwuIEFudGVzLCBvIHR1cm5vIGFjYWJhdmEgbmEgaG9yYSBlIG8gYXZpc28gInZvbHRvIHF1YW5kbyB0ZXJtaW5hciIgbnVuY2EgY2hlZ2F2YS4KLSBPIENsYXVkZSBhZ29yYSBtb3N0cmEgYSBsaXN0YSBkZSB0YXJlZmFzIChjaGVja2xpc3QpIGRvIHRyYWJhbGhvLCBjb20gbyBwYXNzbyBhdHVhbCBlbSBkZXN0YXF1ZSwgY29tbyBubyBDbGF1ZGUgYXBwLiBBIGxpc3RhIGRlIGNvbWFuZG9zIHF1ZSBlbGUgcm9kYSBmaWNhIHJlY29saGlkYTogYXBhcmVjZSBzw7MgYSDDumx0aW1hIGHDp8OjbywgZSB2b2PDqiBhYnJlIHNlIHF1aXNlciB2ZXIuCgojIyAwLjEyLjAKCi0gTyBhZ2VudGUgY2hhbWFkbyBjb20gYEBub21lYCBhcGFyZWNlIG5hIHN1YSBtZW5zYWdlbSBjb20gbyBhdmF0YXIgZSBvIG5vbWUgZGUgZXhpYmnDp8Ojby4KLSBDYWRhIHJlc3Bvc3RhIG5vIGNoYXQgY29tZcOnYSBjb20gbyBhdmF0YXIgZSBvIG5vbWUgZGUgcXVlbSByZXNwb25kZXUsIHRhbWLDqW0gbmEgY29udmVyc2EgY29tIHVtIGFnZW50ZSBzw7MuCgojIyAwLjExLjAKCi0gQ2hhbWFkYSBkZSBhZ2VudGUgY29tIGBAbm9tZWAgbm8gY2hhdDogbyBhZ2VudGUgbWVuY2lvbmFkbyByZXNwb25kZSBzw7MgYXF1ZWxhIG1lbnNhZ2VtLCBlIGEgY29udmVyc2EgY29udGludWEgY29tIG8gbWVzbW8gYWdlbnRlIG91IHdvcmtmbG93LgoKIyMgMC4xMC4wCgotIENyaWHDp8OjbyBkbyByZXBvc2l0w7NyaW8gZGEgZXF1aXBlIGRvIHplcm8gbmEgdGVsYSBpbmljaWFsLCBqw6EgY29tIGFzIHBhc3RhcyBkZSBhZ2VudGVzLCBza2lsbHMgZSB3b3JrZmxvd3MuCi0gU2tpbGwgbm92YSBjb21lw6dhIGNvbSB1bSBlc3F1ZWxldG86IHF1YW5kbyB1c2FyLCBwcm9jZWRpbWVudG8sIHJlZ3JhcyBlIHJlc3VsdGFkbyBlc3BlcmFkby4KLSBNZW51IGRlIGNhZGEgYWdlbnRlIG5hIGxpc3RhIGNvbSBDb25maWd1cmFyIGUgQXBhZ2FyLgoKIyMgMC45LjEKCi0gQ8OzZGlnbyBhYmVydG8gc29iIGEgbGljZW7Dp2EgTUlULCBjb20gUkVBRE1FLCBndWlhIGRlIGNvbnRyaWJ1acOnw6NvIGUgcG9sw610aWNhIGRlIHNlZ3VyYW7Dp2EuCi0gVGVsYSBkZSBBanVkYSBjb20gcHJpbWVpcm9zIHBhc3NvcywgZMO6dmlkYXMgZnJlcXVlbnRlcyBlIGhpc3TDs3JpY28gZGUgdmVyc8O1ZXMuCi0gTGlzdGEgZGUgdGFyZWZhcyBkbyBhZ2VudGUgbm8gY2hhdCwgY29tIGEgYcOnw6NvIGVtIGFuZGFtZW50by4KCiMjIDAuOS4wCgotIEVzY29saGEgZGEgY29udGEgcG9yIGNvbnZlcnNhIGUgaW5kaWNhw6fDo28gZGEgY29udGEgZW0gdXNvLgotIFNlbGXDp8OjbyBkZSBza2lsbHMgYXZ1bHNhcyBwZWxvIG1lbnUgYC9gIG5vIGNoYXQuCi0gUHLDqXZpYSBkZSBpbWFnZW5zIGUgc3Vwb3J0ZSBhIGFuZXhvcyBhbyBpbmljaWFyIHVtYSBzZXNzw6NvLgotIFBhaW5lbCBsYXRlcmFsIGNvbSBpbmZvcm1hw6fDtWVzIGRhIGNvbnZlcnNhIGRvIHByb2pldG8uCgojIyAwLjguMgoKLSBJbmRpY2Fkb3JlcyBkZSB1c28gcG9yIGNvbnRhLCDDrWNvbmUgYXR1YWxpemFkbyBlIG1lbnUgZGUgYWdlbnRlcyBtYWlvci4KCiMjIDAuOC4xCgotIEFjZXNzbyBkaXJldG8gw6BzIGNvbnRhcyBlIGF2aXNvIGRvIG7DrXZlbCBkZSBwZXJtaXNzw6NvIG5vcyBjaGF0cy4KCiMjIDAuOC4wCgotIEFuZXhvcyBubyBjaGF0IGUgbGlua3MgY2xpY8OhdmVpcyBwYXJhIGFycXVpdm9zLgotIE7DrXZlbCBkZSBwZXJtaXNzw6NvIGRlZmluaWRvIHBvciBtw6FxdWluYS4KCiMjIDAuNy4wCgotIE1vZG8gUGxhbmVqYXIgcGFyYSBwcm9wb3Igd29ya2Zsb3dzLgotIFBlcmd1bnRhcyBxdWUgcGF1c2FtIG8gd29ya2Zsb3cgYXTDqSBhIHJlc3Bvc3RhIGRvIHVzdcOhcmlvLgotIFBlZGlkb3MgZGUgYXByb3Zhw6fDo28gZGUgY29tYW5kb3MgZGlyZXRvIG5vIGNoYXQuCgo=
+# Changelog
+
+## 0.14.0
+
+- No chat de um projeto, dá para escolher o modelo mesmo quando o agente tem um modelo definido, inclusive um modelo do outro motor (por exemplo, rodar um agente do Claude com um modelo do Codex). A escolha vale só para aquela conversa; ao trocar de agente, volta o modelo do agente.
+
+## 0.13.1
+
+- No chat direto (só o Claude Code ou o Codex, sem agente), a pergunta também aparece como card com opções e a lista de tarefas também é mostrada.
+
+## 0.13.0
+
+- O Claude agora faz perguntas pela ferramenta `perguntar`, igual à do Claude app, e o card aparece sempre, mesmo se o agente escrever mais texto na resposta. As perguntas aparecem como no Claude: opções numeradas com explicação, escolha múltipla quando fizer sentido e a opção de responder em texto livre. Antes, se o agente escrevesse algo depois da pergunta, o JSON aparecia cru na mensagem.
+- Quando o Claude deixa um comando rodando em segundo plano, o chat espera o término e mostra a resposta que ele dá ao final. Antes, o turno acabava na hora e o aviso "volto quando terminar" nunca chegava.
+- O Claude agora mostra a lista de tarefas (checklist) do trabalho, com o passo atual em destaque, como no Claude app. A lista de comandos que ele roda fica recolhida: aparece só a última ação, e você abre se quiser ver.
+
+## 0.12.0
+
+- O agente chamado com `@nome` aparece na sua mensagem com o avatar e o nome de exibição.
+- Cada resposta no chat começa com o avatar e o nome de quem respondeu, também na conversa com um agente só.
+
+## 0.11.0
+
+- Chamada de agente com `@nome` no chat: o agente mencionado responde só aquela mensagem, e a conversa continua com o mesmo agente ou workflow.
+
+## 0.10.0
+
+- Criação do repositório da equipe do zero na tela inicial, já com as pastas de agentes, skills e workflows.
+- Skill nova começa com um esqueleto: quando usar, procedimento, regras e resultado esperado.
+- Menu de cada agente na lista com Configurar e Apagar.
+
+## 0.9.1
+
+- Código aberto sob a licença MIT, com README, guia de contribuição e política de segurança.
+- Tela de Ajuda com primeiros passos, dúvidas frequentes e histórico de versões.
+- Lista de tarefas do agente no chat, com a ação em andamento.
+
+## 0.9.0
+
+- Escolha da conta por conversa e indicação da conta em uso.
+- Seleção de skills avulsas pelo menu `/` no chat.
+- Prévia de imagens e suporte a anexos ao iniciar uma sessão.
+- Painel lateral com informações da conversa do projeto.
+
+## 0.8.2
+
+- Indicadores de uso por conta, ícone atualizado e menu de agentes maior.
+
+## 0.8.1
+
+- Acesso direto às contas e aviso do nível de permissão nos chats.
+
+## 0.8.0
+
+- Anexos no chat e links clicáveis para arquivos.
+- Nível de permissão definido por máquina.
+
+## 0.7.0
+
+- Modo Planejar para propor workflows.
+- Perguntas que pausam o workflow até a resposta do usuário.
+- Pedidos de aprovação de comandos direto no chat.
+

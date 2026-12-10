@@ -1,1 +1,110 @@
-ewogICJuYW1lIjogImNhcmR1bWUiLAogICJ2ZXJzaW9uIjogIjAuMTQuMCIsCiAgInByaXZhdGUiOiB0cnVlLAogICJ0eXBlIjogIm1vZHVsZSIsCiAgImRlc2NyaXB0aW9uIjogIkFwcCBkZXNrdG9wIHBhcmEgdGltZXMgdHJhYmFsaGFyZW0gY29tIGFnZW50ZXMgZGUgSUEgdmVyc2lvbmFkb3Mgbm8gR2l0LiIsCiAgImxpY2Vuc2UiOiAiTUlUIiwKICAiaG9tZXBhZ2UiOiAiaHR0cHM6Ly9naXRodWIuY29tL1BlZHJvVmlhbjkvQ2FyZHVtZSNyZWFkbWUiLAogICJyZXBvc2l0b3J5IjogewogICAgInR5cGUiOiAiZ2l0IiwKICAgICJ1cmwiOiAiZ2l0K2h0dHBzOi8vZ2l0aHViLmNvbS9QZWRyb1ZpYW45L0NhcmR1bWUuZ2l0IgogIH0sCiAgImJ1Z3MiOiB7CiAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9QZWRyb1ZpYW45L0NhcmR1bWUvaXNzdWVzIgogIH0sCiAgImVuZ2luZXMiOiB7CiAgICAibm9kZSI6ICI+PTIyLjE4IgogIH0sCiAgInNjcmlwdHMiOiB7CiAgICAiZGV2IjogImVsZWN0cm9uLXZpdGUgZGV2IiwKICAgICJidWlsZCI6ICJlbGVjdHJvbi12aXRlIGJ1aWxkIiwKICAgICJzdGFydCI6ICJlbGVjdHJvbi12aXRlIHByZXZpZXciLAogICAgInR5cGVjaGVjayI6ICJ0c2MgLS1ub0VtaXQgLXAgdHNjb25maWcuanNvbiIsCiAgICAidGVzdCI6ICJub2RlIC0tdGVzdCB0ZXN0LyoudGVzdC50cyIsCiAgICAidHJ5IjogIm5vZGUgc2NyaXB0cy90cnktZW5naW5lLnRzIiwKICAgICJhY2NvdW50cyI6ICJub2RlIHNjcmlwdHMvYWNjb3VudHMudHMiLAogICAgImRpc3QiOiAiZWxlY3Ryb24tdml0ZSBidWlsZCAmJiBlbGVjdHJvbi1idWlsZGVyIiwKICAgICJkaXN0OmRpciI6ICJlbGVjdHJvbi12aXRlIGJ1aWxkICYmIGVsZWN0cm9uLWJ1aWxkZXIgLS1kaXIiLAogICAgInJlbGVhc2UiOiAiZWxlY3Ryb24tdml0ZSBidWlsZCAmJiBlbGVjdHJvbi1idWlsZGVyIC0td2luIC0tcHVibGlzaCBhbHdheXMiCiAgfSwKICAiZGV2RGVwZW5kZW5jaWVzIjogewogICAgIkB0YWlsd2luZGNzcy92aXRlIjogIl40LjMuNSIsCiAgICAiQHR5cGVzL25vZGUiOiAiXjI2LjYuMTEiLAogICAgIkB0eXBlcy9yZWFjdCI6ICJeMTkuMy4zIiwKICAgICJAdHlwZXMvcmVhY3QtZG9tIjogIl4xOS4zLjAiLAogICAgIkB2aXRlanMvcGx1Z2luLXJlYWN0IjogIl42LjMuMSIsCiAgICAiZWxlY3Ryb24iOiAiXjQ1LjYuMSIsCiAgICAiZWxlY3Ryb24tYnVpbGRlciI6ICJeMjYuMTguMCIsCiAgICAiZWxlY3Ryb24tdml0ZSI6ICJeNi4wLjAiLAogICAgInRhaWx3aW5kY3NzIjogIl40LjMuNSIsCiAgICAidHlwZXNjcmlwdCI6ICJeNy4wLjIiLAogICAgInZpdGUiOiAiXjguNC4xIgogIH0sCiAgImRlcGVuZGVuY2llcyI6IHsKICAgICJAZm9udHNvdXJjZS12YXJpYWJsZS9pbnRlciI6ICJeNS4zLjEiLAogICAgIkBub3JiZXJ0X2JvZHppb255L2Jsb3ViIjogIl4wLjcuMCIsCiAgICAiQHNvbGlkanMvd2ViIjogIl4yLjAuNSIsCiAgICAiY2xhc3MtdmFyaWFuY2UtYXV0aG9yaXR5IjogIl4wLjcuMSIsCiAgICAiY2xzeCI6ICJeMi4xLjEiLAogICAgImVsZWN0cm9uLXVwZGF0ZXIiOiAiXjYuOC4xMSIsCiAgICAibHVjaWRlLXJlYWN0IjogIl4xLjg4LjAiLAogICAgInJhZGl4LXVpIjogIl4xLjguNCIsCiAgICAicmVhY3QiOiAiXjE5LjMuMSIsCiAgICAicmVhY3QtZG9tIjogIl4xOS4zLjEiLAogICAgInJlYWN0LW1hcmtkb3duIjogIl4xMC4xLjAiLAogICAgInJlbWFyay1nZm0iOiAiXjQuMC4xIiwKICAgICJzb2xpZC1qcyI6ICJeMi4wLjUiLAogICAgInRhaWx3aW5kLW1lcmdlIjogIl4zLjcuMyIsCiAgICAieWFtbCI6ICJeMi45LjEiCiAgfSwKICAibWFpbiI6ICJvdXQvbWFpbi9pbmRleC5qcyIsCiAgImJ1aWxkIjogewogICAgImFwcElkIjogImRldi5jYXJkdW1lLmFwcCIsCiAgICAicHJvZHVjdE5hbWUiOiAiQ2FyZHVtZSIsCiAgICAiZGlyZWN0b3JpZXMiOiB7CiAgICAgICJvdXRwdXQiOiAiZGlzdCIsCiAgICAgICJidWlsZFJlc291cmNlcyI6ICJyZXNvdXJjZXMiCiAgICB9LAogICAgImZpbGVzIjogWwogICAgICAib3V0LyoqIiwKICAgICAgInJlc291cmNlcy8qKiIsCiAgICAgICJwYWNrYWdlLmpzb24iCiAgICBdLAogICAgIndpbiI6IHsKICAgICAgInRhcmdldCI6IFsKICAgICAgICAibnNpcyIKICAgICAgXSwKICAgICAgImljb24iOiAicmVzb3VyY2VzL2ljb24uaWNvIgogICAgfSwKICAgICJuc2lzIjogewogICAgICAib25lQ2xpY2siOiBmYWxzZSwKICAgICAgInBlck1hY2hpbmUiOiBmYWxzZSwKICAgICAgImFsbG93VG9DaGFuZ2VJbnN0YWxsYXRpb25EaXJlY3RvcnkiOiB0cnVlLAogICAgICAiY3JlYXRlRGVza3RvcFNob3J0Y3V0IjogdHJ1ZSwKICAgICAgInNob3J0Y3V0TmFtZSI6ICJDYXJkdW1lIgogICAgfSwKICAgICJtYWMiOiB7CiAgICAgICJ0YXJnZXQiOiBbCiAgICAgICAgImRtZyIKICAgICAgXSwKICAgICAgImljb24iOiAicmVzb3VyY2VzL2ljb24ucG5nIiwKICAgICAgImNhdGVnb3J5IjogInB1YmxpYy5hcHAtY2F0ZWdvcnkuZGV2ZWxvcGVyLXRvb2xzIgogICAgfSwKICAgICJsaW51eCI6IHsKICAgICAgInRhcmdldCI6IFsKICAgICAgICAiQXBwSW1hZ2UiCiAgICAgIF0sCiAgICAgICJpY29uIjogInJlc291cmNlcy9pY29uLnBuZyIsCiAgICAgICJjYXRlZ29yeSI6ICJEZXZlbG9wbWVudCIKICAgIH0sCiAgICAicHVibGlzaCI6IHsKICAgICAgInByb3ZpZGVyIjogImdpdGh1YiIsCiAgICAgICJvd25lciI6ICJQZWRyb1ZpYW45IiwKICAgICAgInJlcG8iOiAiQ2FyZHVtZSIsCiAgICAgICJyZWxlYXNlVHlwZSI6ICJyZWxlYXNlIgogICAgfQogIH0sCiAgImF1dGhvciI6ICJQZWRybyBWaWFuYSIKfQoK
+{
+  "name": "cardume",
+  "version": "0.14.0",
+  "private": true,
+  "type": "module",
+  "description": "App desktop para times trabalharem com agentes de IA versionados no Git.",
+  "license": "MIT",
+  "homepage": "https://github.com/PedroVian9/Cardume#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PedroVian9/Cardume.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PedroVian9/Cardume/issues"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test test/*.test.ts",
+    "try": "node scripts/try-engine.ts",
+    "accounts": "node scripts/accounts.ts",
+    "dist": "electron-vite build && electron-builder",
+    "dist:dir": "electron-vite build && electron-builder --dir",
+    "release": "electron-vite build && electron-builder --win --publish always"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@norbert_bodziony/bloub": "^0.7.0",
+    "@solidjs/web": "^2.0.5",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "electron-updater": "^6.8.11",
+    "lucide-react": "^1.88.0",
+    "radix-ui": "^1.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "solid-js": "^2.0.5",
+    "tailwind-merge": "^3.7.3",
+    "yaml": "^2.9.1"
+  },
+  "main": "out/main/index.js",
+  "build": {
+    "appId": "dev.cardume.app",
+    "productName": "Cardume",
+    "directories": {
+      "output": "dist",
+      "buildResources": "resources"
+    },
+    "files": [
+      "out/**",
+      "resources/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Cardume"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "resources/icon.png",
+      "category": "public.app-category.developer-tools"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "resources/icon.png",
+      "category": "Development"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "PedroVian9",
+      "repo": "Cardume",
+      "releaseType": "release"
+    }
+  },
+  "author": "Pedro Viana"
+}
+
