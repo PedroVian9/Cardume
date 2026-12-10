@@ -130,14 +130,15 @@ export function mentionedSkills(texto: string, skills: Skill[], jaTem: string[])
   return skills.filter((s) => nomes.has(s.nome.toLowerCase()) && !jaTem.includes(s.nome));
 }
 
-/** Agente chamado no texto com `@nome`: o primeiro mencionado que existe no catálogo. */
+/**
+ * Agente chamado com `@nome` no começo da mensagem. Um `@nome` no meio do texto é só uma referência
+ * ("peça ao @qa para testar"): quem responde continua sendo o alvo do chat, que pode delegar.
+ */
 export function mentionedAgent<A extends Pick<Agent, 'nome'>>(texto: string, agents: A[]): A | undefined {
-  for (const m of texto.matchAll(/(?:^|\s)@([\w-]+)/g)) {
-    const nome = m[1]!.toLowerCase();
-    const agent = agents.find((a) => a.nome.toLowerCase() === nome);
-    if (agent) return agent;
-  }
-  return undefined;
+  const m = /^\s*@([\w-]+)/.exec(texto);
+  if (!m) return undefined;
+  const nome = m[1]!.toLowerCase();
+  return agents.find((a) => a.nome.toLowerCase() === nome);
 }
 
 /**
@@ -231,6 +232,22 @@ async function comLimite<T>(p: Promise<T> | undefined, ms: number): Promise<T | 
     clearTimeout(timer);
   }
 }
+
+/**
+ * Conversa até aqui, para um turno que perdeu a sessão do CLI (troca de conta, sessão apagada):
+ * o CLI começa do zero e não lembraria de nada. Entram as últimas mensagens de texto, sem a que está sendo respondida.
+ */
+export function historicoDaConversa(msgs: Pick<Message, 'papel' | 'texto' | 'autor'>[], pedido: string): string {
+  const antes = msgs.slice(0, msgs.findLastIndex((m) => m.papel === 'user') >= 0 ? msgs.findLastIndex((m) => m.papel === 'user') : msgs.length);
+  const linhas = antes
+    .filter((m) => (m.papel === 'user' || m.papel === 'assistant') && m.texto.trim())
+    .slice(-HISTORICO_MENSAGENS)
+    .map((m) => `### ${m.papel === 'user' ? 'Usuário' : m.autor ?? 'Assistente'}\n${m.texto.length > HISTORICO_CHARS ? `${m.texto.slice(0, HISTORICO_CHARS)}\n[…cortado]` : m.texto}`);
+  if (!linhas.length) return pedido;
+  return [`## Conversa até aqui\nA sessão anterior não está disponível nesta conta. Use a conversa abaixo como contexto.`, linhas.join('\n\n'), `## Pedido atual\n${pedido}`].join('\n\n');
+}
+const HISTORICO_MENSAGENS = 12;
+const HISTORICO_CHARS = 6_000;
 
 const SESSAO_PERDIDA = /no (?:saved )?(?:conversation|session|thread|rollout) found|(?:session|thread).*not found|could not find (?:session|thread)/i;
 
@@ -742,7 +759,9 @@ export class Runner {
       ? [`## Pedido original\n${t.pausa.pedido}`, `## Contexto do turno\n${t.pausa.prompt}`,
           `## Pergunta\n${t.pausa.pergunta.pergunta}`, `## Resposta do usuário\n${t.prompt}`].join('\n\n')
       : t.prompt;
-    let prompt = t.pausa && !saved?.sessionId ? fallbackPrompt() : t.prompt;
+    // Sessão que não continua (troca de conta, sessão apagada): o turno de conversa leva o histórico no prompt.
+    const comHistorico = () => t.pausa || t.workflow !== undefined || t.passo !== undefined ? fallbackPrompt() : historicoDaConversa(store.listMessages(t.chatId), t.prompt);
+    let prompt = t.pausa && !saved?.sessionId ? fallbackPrompt() : trocou ? comHistorico() : t.prompt;
     let retried = false;
     let corrected = false;
     let primeira = true;
@@ -825,7 +844,7 @@ export class Runner {
           if (t.chave) store.clearSession(t.chatId, t.chave);
           saved = undefined;
           retried = true;
-          prompt = fallbackPrompt();
+          prompt = comHistorico();
           continue;
         }
         emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'error', autor: t.autor, texto: erro, ferramentas, subagentes, ...(tarefas && { tarefas }), ...meta, ...(await arquivosDoTurno()) }) });

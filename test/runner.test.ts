@@ -557,9 +557,10 @@ test('conta escolhida no chat chega ao accountDir e fica salva', async () => {
   store.close();
 });
 
-test('mentionedAgent acha o primeiro @nome que existe, sem pegar e-mail', () => {
+test('mentionedAgent só vale com @nome no começo da mensagem, sem pegar e-mail', () => {
   assert.equal(mentionedAgent('@QA confere isso', config.agents)?.nome, 'qa');
-  assert.equal(mentionedAgent('pede pro @ninguem e depois @backend, valeu', config.agents)?.nome, 'backend');
+  assert.equal(mentionedAgent('pede pro @backend olhar', config.agents), undefined);
+  assert.equal(mentionedAgent('@ninguem e depois @backend', config.agents), undefined);
   assert.equal(mentionedAgent('manda para fulano@backend.com', config.agents), undefined);
   assert.equal(mentionedAgent('sem menção', config.agents), undefined);
 });
@@ -641,4 +642,26 @@ test('@agente no Planejar roda só em leitura', async () => {
   assert.equal(calls[0]!.permission, 'leitura');
   assert.equal(store.listMessages(chat.id).at(-1)?.autor, 'backend');
   store.close();
+});
+
+test('troca de conta: o turno novo leva a conversa anterior no prompt', async () => {
+  const store = new Store(':memory:');
+  const calls: RunOptions[] = [];
+  let conta: string | { dir?: string; aviso?: string } = '/c1';
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => conta, emit: () => {},
+    runTurn: async function* (opts) {
+      calls.push(opts);
+      yield { type: 'done', sessionId: `s${calls.length}`, text: `resposta ${calls.length}` } as EngineEvent;
+    },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(chat.id, 'analise o login');
+  await runner.send(chat.id, 'concorda?');
+  assert.equal(calls[1]!.prompt, 'concorda?'); // mesma conta: a sessão continua, sem repetir o histórico
+  conta = { dir: '/c2', aviso: 'Conta c1 no limite.' };
+  await runner.send(chat.id, 'e agora, concorda?');
+  assert.equal(calls[2]!.sessionId, undefined);
+  assert.match(calls[2]!.prompt, /## Conversa até aqui[\s\S]*analise o login[\s\S]*resposta 1[\s\S]*concorda\?[\s\S]*resposta 2[\s\S]*## Pedido atual\ne agora, concorda\?$/);
 });

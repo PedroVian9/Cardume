@@ -210,11 +210,11 @@ export const splitMessages = (texto: string): string[] => texto.split(MESSAGE_BR
  */
 /**
  * Separa o texto da mensagem em volta do `@nome` do agente chamado (a mesma regra do runner:
- * início do texto ou depois de espaço, sem diferenciar maiúsculas). Sem a menção, `undefined`.
+ * só vale no começo da mensagem, sem diferenciar maiúsculas). Sem a chamada, `undefined`.
  */
 export function splitMention(texto: string, nome: string): { antes: string; depois: string } | undefined {
   const escaped = nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = new RegExp(`(^|\\s)@${escaped}(?![\\w-])`, 'i').exec(texto);
+  const m = new RegExp(`^(\\s*)@${escaped}(?![\\w-])`, 'i').exec(texto);
   if (!m) return undefined;
   const inicio = m.index + m[1]!.length;
   return { antes: texto.slice(0, inicio), depois: texto.slice(inicio + 1 + nome.length) };

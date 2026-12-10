@@ -1,5 +1,10 @@
 # Changelog
 
+## Próxima versão
+
+- Quando o Cardume troca de conta por causa do limite no meio de uma conversa, o agente agora recebe as últimas mensagens do chat e não perde mais o contexto (antes ele respondia como se a conversa tivesse acabado de começar).
+- `@agente` só chama o agente quando está no começo da mensagem. No meio do texto ("entre no projeto e chame o @operações para...") é só uma referência: quem responde continua sendo o agente do chat, com o avatar e o nome dele.
+
 ## 0.14.1
 
 - Depois que um workflow termina, o chat pede que você escolha quem responde (outro workflow ou agente no botão +, ou `@nome`) e não deixa mais uma mensagem solta rodar o workflow de novo. Para repetir o mesmo, use "Refazer" a partir de um passo.
