@@ -413,11 +413,11 @@ export class Runner {
     const { store } = this.deps;
     if (this.isRunning(chatId) || store.getPause(chatId)) throw new Error('A conversa está ocupada.');
     const chat = confirmProposal(store, repo, chatId, mensagemId, resumo);
-    return { chat, execucao: this.send(chatId, resumo.trim()) };
+    return { chat, execucao: this.send(chatId, resumo.trim(), true) };
   }
 
   /** Grava a mensagem do usuário e roda a resposta. Resolve quando tudo termina. */
-  async send(chatId: string, texto: string): Promise<void> {
+  async send(chatId: string, texto: string, novoPedido = false): Promise<void> {
     const { store, emit } = this.deps;
     if (this.running.has(chatId)) throw new Error('Esta conversa já está rodando.');
     const chat = store.getChat(chatId);
@@ -431,6 +431,14 @@ export class Runner {
       const pause = store.getPause(chatId);
       // Uma pergunta pendente vem antes do `@`: a mensagem é a resposta a ela.
       const chamado = pause ? undefined : this.mentionTarget(chat, texto);
+      // Workflow já concluído: mensagem solta não reinicia a fila. Só `@agente` ou outro workflow (ou "refazer").
+      if (!novoPedido && !pause && !chamado && chat.alvo.tipo === 'workflow' && this.workflowConcluded(chat)) {
+        emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({
+          chatId, papel: 'info',
+          texto: 'O workflow já terminou, então esta mensagem não rodou nada. Chame um agente com @nome ou escolha outro workflow no seletor; para rodar este de novo, use "Refazer" a partir de um passo.',
+        }) });
+        return;
+      }
       emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'user', texto, respostaPara: pause?.mensagemId, chamado: chamado?.nome }) });
       if (chat.titulo === 'Nova conversa') store.updateChat(chatId, { titulo: titleFrom(texto) });
 
@@ -451,6 +459,25 @@ export class Runner {
       emit({ tipo: 'fim', chatId });
       this.drain(chatId, ctrl.signal.aborted);
     }
+  }
+
+  /** O último pedido do workflow do chat chegou ao último passo (feito ou pulado), sem pergunta pendente. */
+  private workflowConcluded(chat: Chat): boolean {
+    if (chat.alvo.tipo !== 'workflow') return false;
+    const nome = chat.alvo.nome;
+    const total = this.deps.config().workflows.find((w) => w.nome === nome)?.passos.length;
+    if (!total) return false;
+    const msgs = this.deps.store.listMessages(chat.id);
+    const ultimo = msgs.findLastIndex(isRequest);
+    if (ultimo < 0) return false;
+    let concluido = false;
+    for (const m of msgs.slice(ultimo + 1)) {
+      if (m.workflow !== nome) continue;
+      if (m.evento === 'refazer' || m.evento === 'encerrado') concluido = false;
+      else if (m.passo === total && ((m.papel === 'assistant' && !m.pergunta && !/_\(interrompido\)_$/.test(m.texto)) || m.evento === 'pulado')) concluido = true;
+      else if (m.passo === total) concluido = false;
+    }
+    return concluido;
   }
 
   private chatDir(chat: Chat): string {

@@ -145,6 +145,11 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   const agentDefaults = agent && motor === agent.motor ? { modelo: agent.modelo, esforco: agent.esforco } : undefined;
   const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
   const missing = !!config && ((alvo.tipo === 'agente' && !agent) || (alvo.tipo === 'workflow' && !workflow));
+  // Workflow concluído: a próxima mensagem exige escolher quem responde (outro alvo no botão +, ou `@agente`).
+  const concluido = alvo.tipo === 'workflow' && !!workflow && !running && !pause
+    && ['feito', 'pulado'].includes(stepStates(workflow, messages, live, undefined).at(-1) ?? '');
+  const comMention = !!config && config.agents.some((a) => splitMention(draft, a.nome));
+  const travado = concluido && !comMention;
   const motorOf = (autor?: string): EngineName | undefined =>
     config?.agents.find((a) => a.nome === autor)?.motor ?? (autor === 'claude' || autor === 'codex' ? autor : undefined);
 
@@ -170,7 +175,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   // `value` explícito (resposta de um botão da pergunta) não leva os anexos do rascunho.
   const send = async (value?: string) => {
     const texto = (value ?? draft).trim();
-    if ((!texto && (value !== undefined || !attachments.files.length)) || submitting || (missing && !pause)) return;
+    if ((!texto && (value !== undefined || !attachments.files.length)) || submitting || (missing && !pause) || (travado && value === undefined)) return;
     setError(undefined);
     setSubmitting(true);
     stick.current = true;
@@ -368,6 +373,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
             onStop={() => void window.cardume.cancel(chat.id)}
             onRerun={rerun} onEnd={() => void discard()} />}
           {missing && !pause && <Notice tone="warning">“{alvoNome}” não existe mais no repositório da equipe.{!standalone && ' Escolha outro no botão +.'}</Notice>}
+          {concluido && <Notice tone="warning">O workflow terminou. Escolha quem responde no botão + (outro workflow ou um agente) ou chame um agente com @nome. Para rodar este de novo, use "Refazer" em um passo.</Notice>}
           {!!queue.length && (
             <ul className="mb-2 space-y-1">
               {queue.map((q) => (
@@ -413,7 +419,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                   void send();
                 }
               }}
-              placeholder={pause ? 'Responda à pergunta' : alvo.tipo === 'planejar' ? 'Descreva a tarefa' : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
+              placeholder={travado ? 'Workflow concluído: escolha quem responde' : pause ? 'Responda à pergunta' : alvo.tipo === 'planejar' ? 'Descreva a tarefa' : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
               className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
             />
             {running && (!!draft.trim() || !!attachments.files.length) && (
@@ -428,7 +434,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                 <Square className="size-2.5 fill-current" />
               </button>
             ) : (
-              <button title="Enviar (Enter)" disabled={(!draft.trim() && !attachments.files.length) || submitting || (missing && !pause)} onClick={() => void send()}
+              <button title="Enviar (Enter)" disabled={(!draft.trim() && !attachments.files.length) || submitting || (missing && !pause) || travado} onClick={() => void send()}
                 className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-canvas transition-opacity disabled:opacity-35">
                 <ArrowUp className="size-4" strokeWidth={2.4} />
               </button>

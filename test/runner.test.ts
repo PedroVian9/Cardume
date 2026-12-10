@@ -183,6 +183,27 @@ test('encerrar e refazer descartam a pausa e preservam o pedido original para re
   store.close();
 });
 
+test('workflow concluído: mensagem solta não reinicia; @agente responde e refazer roda de novo', async () => {
+  const { store, runner, calls, proj } = setup(() => [{ type: 'done', text: 'OK' }]);
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'corrigir' });
+  await runner.send(chat.id, 'Pedido');
+  assert.equal(calls.length, 2);
+  const antes = store.listMessages(chat.id).length;
+
+  await runner.send(chat.id, 'O QA nunca testa local?');
+  assert.equal(calls.length, 2, 'não rodou nenhum passo');
+  const msgs = store.listMessages(chat.id);
+  assert.equal(msgs.length, antes + 1);
+  assert.equal(msgs.at(-1)?.papel, 'info');
+
+  await runner.send(chat.id, '@backend e o QA testa local?');
+  assert.equal(calls.length, 3, 'o agente chamado respondeu');
+
+  await runner.rerun(chat.id, 1);
+  assert.equal(calls.length, 5, 'refazer roda o workflow de novo');
+  store.close();
+});
+
 test('agente direto: modelo do chat, instruções com skills, sessão guardada e retomada', async () => {
   const { store, runner, calls, proj } = setup((_o, n) => [
     { type: 'session', sessionId: 's1' },

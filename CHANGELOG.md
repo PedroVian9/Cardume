@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- Depois que um workflow termina, o chat pede que você escolha quem responde (outro workflow ou agente no botão +, ou `@nome`) e não deixa mais uma mensagem solta rodar o workflow de novo. Para repetir o mesmo, use "Refazer" a partir de um passo.
+
 ## 0.14.0
 
 - No chat de um projeto, dá para escolher o modelo mesmo quando o agente tem um modelo definido, inclusive um modelo do outro motor (por exemplo, rodar um agente do Claude com um modelo do Codex). A escolha vale só para aquela conversa; ao trocar de agente, volta o modelo do agente.
