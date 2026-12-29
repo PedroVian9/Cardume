@@ -12,7 +12,7 @@ export function LoadResultDialog({ result, onClose }: { result: LoadResult | nul
   const problems = !!result?.problemas?.length;
   return (
     <Dialog open={!!result} onOpenChange={(o) => !o && onClose()} title={news ? 'Atualizado' : 'Já estava em dia'}
-      description={news ? 'O que chegou do repositório da equipe:' : problems ? 'Nada novo, mas a configuração tem problemas:' : 'Nada novo no repositório da equipe.'}>
+      description={news ? 'O que chegou pelo git pull:' : problems ? 'Nada novo, mas a configuração tem problemas:' : 'Nada novo nesta pasta.'}>
       {result && (
         <div className="flex flex-col gap-5">
           {result.total > 0 && (
@@ -84,10 +84,13 @@ function Changes({ titulo, icon, g }: { titulo: string; icon: ReactNode; g: Conf
   );
 }
 
-/** Commit + push das edições feitas nas abas de Agentes e Workflows. */
-export function PushDialog({ open, onOpenChange, status, onDone }: {
+/** Commit + push das edições de agentes, skills e workflows de uma pasta. */
+export function PushDialog({ open, onOpenChange, pasta, nome, status, onDone }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  /** Pasta enviada; `nome` é como ela aparece na lista. */
+  pasta?: string;
+  nome?: string;
   status: RepoStatus | null;
   onDone: () => void;
 }) {
@@ -106,7 +109,8 @@ export function PushDialog({ open, onOpenChange, status, onDone }: {
     setBusy(true);
     setError(undefined);
     try {
-      await window.cardume.pushChanges(msg);
+      if (!pasta) throw new Error('Escolha a pasta.');
+      await window.cardume.pushChanges(pasta, msg);
       onDone();
       onOpenChange(false);
     } catch (err) {
@@ -118,8 +122,8 @@ export function PushDialog({ open, onOpenChange, status, onDone }: {
 
   const dirty = status?.dirty ?? [];
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Enviar para a equipe"
-      description="Faz commit das mudanças em agents/, skills/ e workflows/ e envia com git push.">
+    <Dialog open={open} onOpenChange={onOpenChange} title={nome ? `Enviar ${nome}` : 'Enviar para a equipe'}
+      description="Faz commit só das mudanças em agentes, skills e workflows desta pasta e envia com git push. O resto do projeto não entra.">
       <div className="flex flex-col gap-3">
         {dirty.length > 0 && (
           <Group className="max-h-40 overflow-y-auto">

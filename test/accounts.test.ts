@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  accountStatus, addAccount, loadAccounts, loginAccount, removeAccount, setDefaultAccount,
+  accountStatus, addAccount, loadAccounts, loginAccount, removeAccount, renameAccount, setDefaultAccount,
 } from '../src/engine/index.ts';
+import { Store } from '../src/core/db.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const fakeBin = join(fixtures, 'fake-cli.mjs');
@@ -45,6 +46,43 @@ test('troca a padrão e remove reatribuindo a padrão', async () => {
   assert.equal(data.claude!.accounts.b, undefined);
 });
 
+test('renomear troca só o nome: mesma pasta, mesma ordem e a padrão acompanha', async () => {
+  const { home, file } = sandbox();
+  await addAccount('claude', 'conta-1', undefined, file);
+  await addAccount('claude', 'conta-2', undefined, file);
+  await renameAccount('claude', 'conta-1', 'pessoal', file);
+
+  const data = await loadAccounts(file);
+  assert.deepEqual(Object.keys(data.claude!.accounts), ['pessoal', 'conta-2']);
+  assert.equal(data.claude!.accounts.pessoal, join(home, 'accounts', 'claude', 'conta-1'));
+  assert.equal(data.claude!.default, 'pessoal');
+
+  await assert.rejects(renameAccount('claude', 'pessoal', 'conta-2', file), /já existe/);
+  await assert.rejects(renameAccount('claude', 'pessoal', 'Nome Ruim', file), /inválido/);
+  await assert.rejects(renameAccount('claude', 'sumiu', 'outra', file), /não encontrada/);
+  await renameAccount('claude', 'pessoal', 'pessoal', file);
+  assert.equal((await loadAccounts(file)).claude!.default, 'pessoal');
+});
+
+test('renomear a conta leva junto os chats que a fixaram, só no mesmo motor', () => {
+  const store = new Store(':memory:');
+  const p = store.addProject('api', '/tmp/api');
+  const claude = store.updateChat(store.createChat(p.id, { tipo: 'direto', motor: 'claude' }).id, { conta: 'conta-1' });
+  const codex = store.updateChat(store.createChat(p.id, { tipo: 'direto', motor: 'codex' }).id, { conta: 'conta-1' });
+  const agente = store.updateChat(store.createChat(p.id, { tipo: 'agente', nome: 'backend' }).id, { conta: 'conta-1' });
+  store.renameChatAccount('claude', 'conta-1', 'pessoal');
+  assert.equal(store.getChat(claude.id)!.conta, 'pessoal');
+  assert.equal(store.getChat(codex.id)!.conta, 'conta-1');
+  assert.equal(store.getChat(agente.id)!.conta, 'pessoal');
+
+  // O Codex também tem uma "conta-1": o chat de agente (sem motor) fica como está.
+  store.updateChat(agente.id, { conta: 'conta-1' });
+  store.updateChat(claude.id, { conta: 'conta-1' });
+  store.renameChatAccount('claude', 'conta-1', 'outra', false);
+  assert.equal(store.getChat(claude.id)!.conta, 'outra');
+  assert.equal(store.getChat(agente.id)!.conta, 'conta-1');
+});
+
 test('login e status rodam o CLI oficial com a pasta da conta', async () => {
   const { record } = sandbox();
   process.env.FAKE_RECORD = record;
@@ -64,7 +102,7 @@ test('login e status rodam o CLI oficial com a pasta da conta', async () => {
   process.env.FAKE_OUTPUT = join(fixtures, 'claude-status.json');
   const st = await accountStatus('claude', '/contas/c2', fakeBin);
   assert.equal(st.loggedIn, true);
-  assert.equal(st.email, 'pedro@empresa.com');
+  assert.equal(st.email, 'ana@empresa.com');
 
   process.env.FAKE_EXIT = '1';
   delete process.env.FAKE_OUTPUT;

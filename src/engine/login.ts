@@ -54,6 +54,25 @@ export async function removeAccount(engine: EngineName, name: string, path = acc
   return data;
 }
 
+/**
+ * Troca só o nome da conta: a pasta de login continua a mesma (o login e o histórico das sessões
+ * ficam lá), a ordem das contas se mantém e a padrão acompanha o nome novo.
+ */
+export async function renameAccount(engine: EngineName, name: string, newName: string, path = accountsPath()) {
+  if (!NAME_RE.test(newName)) {
+    throw new Error('Nome de conta inválido: use letras minúsculas, números e hífen.');
+  }
+  const data = await loadAccounts(path);
+  const entry = data[engine];
+  if (!entry?.accounts[name]) throw new Error(`Conta "${name}" não encontrada para ${engine}.`);
+  if (newName === name) return data;
+  if (entry.accounts[newName]) throw new Error(`A conta "${newName}" já existe para ${engine}.`);
+  entry.accounts = Object.fromEntries(Object.entries(entry.accounts).map(([n, dir]) => [n === name ? newName : n, dir]));
+  if (entry.default === name) entry.default = newName;
+  await saveAccounts(data, path);
+  return data;
+}
+
 export async function setDefaultAccount(engine: EngineName, name: string, path = accountsPath()) {
   const data = await loadAccounts(path);
   if (!data[engine]?.accounts[name]) throw new Error(`Conta "${name}" não encontrada para ${engine}.`);
@@ -89,7 +108,7 @@ function lastLines(text: string, n: number): string {
 }
 
 /**
- * Login oficial do CLI, rodando em segundo plano (sem terminal), como o OpenBot faz:
+ * Login oficial do CLI, rodando em segundo plano (sem terminal):
  * Claude Code com `claude auth login --claudeai`, Codex com `codex login` (navegador) ou
  * `codex login --device-auth` (código). O CLI abre o navegador e espera; o Cardume só repassa
  * o endereço, o código e, se o CLI pedir, o código colado. Tokens nunca passam por aqui.
@@ -134,7 +153,7 @@ export function startLogin(
     child.stderr?.setEncoding('utf8').on('data', onData);
     child.on('error', (err) => {
       clearTimeout(timer);
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') reject(new Error(`Não encontrei o executável "${opts.bin ?? engine}". Instale o CLI primeiro.`));
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') reject(new Error(`Não encontrei o executável "${opts.bin ?? engine}". Clique em Instalar, em Contas.`));
       else reject(err);
     });
     child.on('close', (code) => {
@@ -224,7 +243,7 @@ function runCli(
     child.stderr?.setEncoding('utf8').on('data', (c: string) => { stderr += c; });
     child.on('error', (err) => {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        reject(new Error(`Não encontrei o executável "${bin ?? engine}". Instale o CLI primeiro.`));
+        reject(new Error(`Não encontrei o executável "${bin ?? engine}". Clique em Instalar, em Contas.`));
       } else reject(err);
     });
     child.on('close', (code) => resolve({ code, stdout, stderr }));

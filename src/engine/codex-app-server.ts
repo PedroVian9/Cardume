@@ -31,6 +31,7 @@ export function codexRpc(
     let nextId = 10;
     let buf = '';
     let done = false;
+    let iniciou = false;
     let stderr = '';
 
     const send = (msg: object) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
@@ -50,7 +51,9 @@ export function codexRpc(
     const timer = setTimeout(() => finish(new Error('O Codex demorou demais para responder.')), opts.timeoutMs ?? 25_000);
 
     child.on('error', (err) => finish(err));
-    child.on('close', () => finish(pending ? new Error(stderr.trim().split('\n').pop() || 'O Codex fechou antes de responder.') : undefined));
+    // CLI que fecha sem ler o pedido: quem avisa é o 'close'.
+    child.stdin.on('error', () => {});
+    child.on('close', () => finish(pending || !iniciou ? new Error(stderr.trim().split('\n').pop() || 'O Codex fechou antes de responder.') : undefined));
     child.stderr.setEncoding('utf8').on('data', (c: string) => { stderr = (stderr + c).slice(-4000); });
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       buf += chunk;
@@ -63,6 +66,7 @@ export function codexRpc(
         try { msg = JSON.parse(line); } catch { continue; }
         if (typeof msg.id !== 'number') continue;
         if (msg.id === 1) {
+          iniciou = true;
           // initialize respondido: avisa e manda os pedidos.
           send({ method: 'initialized' });
           for (const r of requests) request(r.method, r.params);

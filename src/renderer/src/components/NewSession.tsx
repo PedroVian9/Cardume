@@ -3,13 +3,14 @@ import { ArrowUp, ChevronDown, Folder, FolderPlus, Loader2, Paperclip, Workflow 
 import type { Agent, Chat, ChatTarget, Config, EngineName, Project } from '../../../shared/api';
 import { withAttachments } from '../../../shared/attachments';
 import { cn, errMsg } from '@/lib/utils';
+import { findItem } from '@/lib/folders';
 import { ChatIntro } from './ChatView';
 import { Avatar } from './ui/avatar';
 import { agentTitle } from './ui/face';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { AccountPicker, ModelPicker, TargetMenu } from './Pickers';
-import { useComposerMenu } from './SkillMenu';
+import { useComposerMenu, useNativeSkills } from './SkillMenu';
 import { HeaderTab, ViewHeader } from './ViewHeader';
 import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './ComposerAttachments';
 
@@ -19,7 +20,9 @@ import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './Co
 const LAST_TARGET = 'cardume.sessoes.ultimoAlvo';
 const LAST_FOLDER = 'cardume.sessoes.ultimaPasta';
 
-export function NewSession({ projects, chats, config, projectId, fixedAgent, onCreated, onProjectAdded, headerActions }: {
+export function NewSession({ nome, projects, chats, config, projectId, fixedAgent, onCreated, onProjectAdded, onProjectChange, foco, headerActions }: {
+  /** Como a pessoa quer ser chamada (saudação). */
+  nome?: string;
   projects: Project[];
   chats: Record<string, Chat[]>;
   config: Config | null;
@@ -30,6 +33,10 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   onCreated: (c: Chat) => void;
   /** Pasta nova entrou: o app relê a lista de projetos. */
   onProjectAdded: () => Promise<void>;
+  /** A pasta escolhida mudou (a barra lateral mostra o envio do repositório só com pasta escolhida). */
+  onProjectChange?: (projetoId: string | undefined) => void;
+  /** Muda a cada pedido de sessão nova: com a tela já aberta, o cursor volta para o campo. */
+  foco?: unknown;
 }) {
   // Pastas mais usadas por último primeiro.
   const recent = [...projects].sort((a, b) => last(b) - last(a));
@@ -45,9 +52,10 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
     setPasta(projects.find((p) => p.id === localStorage.getItem(LAST_FOLDER))?.id ?? recent[0]?.id);
   }, [projects]); // eslint-disable-line react-hooks/exhaustive-deps
   const project = projects.find((p) => p.id === pasta);
+  useEffect(() => { onProjectChange?.(project?.id); }, [project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [target, setAlvo] = useState<ChatTarget>(() => initialTarget(config));
-  const alvo: ChatTarget = fixedAgent ? { tipo: 'agente', nome: fixedAgent.nome } : target;
+  const alvo: ChatTarget = fixedAgent ? { tipo: 'agente', nome: fixedAgent.nome, pasta: fixedAgent.origem } : target;
   const [modelo, setModelo] = useState<{ modelo?: string; esforco?: string }>({});
   /** Motor escolhido para o agente (vazio = o do agente). */
   const [motorAgente, setMotorAgente] = useState<EngineName>();
@@ -58,7 +66,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
   const [error, setError] = useState<string>();
   const attachments = useDraftAttachments(setError, busy);
   const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => input.current?.focus(), [pasta]);
+  useEffect(() => input.current?.focus(), [pasta, foco]);
 
   // A configuração pode chegar depois: troca um alvo que não existe pelo padrão.
   useEffect(() => {
@@ -71,11 +79,16 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
     if (!ok) setAlvo(initialTarget(config));
   }, [config, fixedAgent]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const agent = fixedAgent ?? (alvo.tipo === 'agente' ? config?.agents.find((a) => a.nome === alvo.nome) : undefined);
-  const workflow = alvo.tipo === 'workflow' ? config?.workflows.find((w) => w.nome === alvo.nome) : undefined;
+  const agent = fixedAgent ?? (alvo.tipo === 'agente' ? findItem(config?.agents, alvo.nome, alvo.pasta) : undefined);
+  const workflow = alvo.tipo === 'workflow' ? findItem(config?.workflows, alvo.nome, alvo.pasta) : undefined;
   const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : motorAgente ?? agent?.motor;
   const agentDefaults = agent && motor === agent.motor ? { modelo: agent.modelo, esforco: agent.esforco } : undefined;
-  const skillMenu = useComposerMenu(config, draft, setDraft, input, { agentSkills: agent?.skills, agentes: !fixedAgent, agenteAtual: alvo.tipo === 'agente' ? alvo.nome : undefined });
+  const nativas = useNativeSkills();
+  const skillMenu = useComposerMenu(config, draft, setDraft, input, {
+    agentSkills: agent?.skills, agentes: !fixedAgent, agenteAtual: alvo.tipo === 'agente' ? alvo.nome : undefined,
+    // As skills do Claude da máquina só rodam no Claude: no Codex o menu mostra só as do Cardume.
+    nativas: motor === 'codex' ? undefined : nativas,
+  });
   const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {
@@ -108,7 +121,8 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
     let chat: Chat | undefined;
     try {
       if (fixedAgent) {
-        chat = await window.cardume.createAgentChat(fixedAgent.nome, modelo.modelo, modelo.esforco);
+        if (!fixedAgent.origem) throw new Error('Este agente não está numa pasta de agentes.');
+        chat = await window.cardume.createAgentChat(fixedAgent.origem, fixedAgent.nome, modelo.modelo, modelo.esforco);
         if (conta || motorAgente) chat = await window.cardume.updateChat(chat.id, { ...(conta ? { conta } : {}), ...(motorAgente ? { motor: motorAgente } : {}) });
       } else {
         const proj = project ?? (await pickFolder());
@@ -161,7 +175,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
       </div>}
       <div className={cn('flex flex-col', fixedAgent ? 'shrink-0 px-1.5 pb-1.5' : 'min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 pb-[12vh]')}>
         <div className={cn('flex w-full flex-col', !fixedAgent && 'fade-up max-w-[680px]')}>
-          {!fixedAgent && <h1 className="mb-6 text-center text-[26px] font-semibold leading-8 tracking-tight">O que vamos fazer?</h1>}
+          {!fixedAgent && <h1 className="mb-6 text-center text-[26px] font-semibold leading-8 tracking-tight">{nome ? `O que vamos fazer, ${nome}?` : 'O que vamos fazer?'}</h1>}
 
           {fixedAgent && error && <p role="alert" className="mb-2 px-2 text-sm text-danger-text">{error}</p>}
           <AttachmentDraftList files={attachments.files} disabled={busy} onRemove={attachments.remove} />
@@ -198,7 +212,7 @@ export function NewSession({ projects, chats, config, projectId, fixedAgent, onC
                 fixedAgent ? 'min-h-7 min-w-0 flex-1 py-1' : 'min-h-[60px]')}
             />
             <div className={cn('flex items-center gap-1', !fixedAgent && 'mt-2')}>
-              {!fixedAgent && <TargetMenu config={config} value={alvo} onChange={changeTarget} side="bottom">
+              {!fixedAgent && <TargetMenu config={config} value={alvo} onChange={changeTarget} side="bottom" pasta={project?.pasta}>
                 <button title="Quem trabalha nesta sessão"
                   className="flex h-7 min-w-0 items-center gap-1.5 rounded-full bg-white/[0.06] pl-1 pr-2.5 text-xs font-medium text-text-secondary hover:bg-white/[0.1] hover:text-text data-[state=open]:bg-white/[0.1]">
                   {alvo.tipo === 'workflow'
@@ -261,10 +275,10 @@ function initialTarget(config: Config | null): ChatTarget {
       || (saved.tipo === 'workflow' && config.workflows.some((w) => w.nome === saved.nome)))) return saved;
   } catch { /* valor velho */ }
   const first = config?.agents[0];
-  return first ? { tipo: 'agente', nome: first.nome } : { tipo: 'direto', motor: 'claude' };
+  return first ? { tipo: 'agente', nome: first.nome, ...(first.origem ? { pasta: first.origem } : {}) } : { tipo: 'direto', motor: 'claude' };
 }
 
-/** C:\Users\pedro\GitHub\Cardume → ~\GitHub\Cardume */
+/** C:\Users\voce\GitHub\Cardume → ~\GitHub\Cardume */
 function shortPath(p: string): string {
   return p.replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~').replace(/^\/(Users|home)\/[^/]+/, '~');
 }

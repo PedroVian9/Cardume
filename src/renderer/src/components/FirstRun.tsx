@@ -1,88 +1,131 @@
-import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, Copy, Loader2, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import type { EngineName } from '../../../shared/api';
-import { cn } from '@/lib/utils';
+import { useInstalls } from '@/lib/install';
+import { loadModels } from '@/lib/models';
+import { cn, errMsg } from '@/lib/utils';
 import { Dialog } from './ui/dialog';
-import { Group } from './ui/settings';
+import { ENGINE_INFO, InstallEngine, LoginButtons, LoginPanel, type LoginState } from './EngineSetup';
 import { EngineIcon, ENGINE_LABEL } from './EngineDot';
 
 export const FIRST_RUN_KEY = 'cardume.primeiroUso';
 
-const INSTALL: Record<EngineName, string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code',
-  codex: 'npm install -g @openai/codex',
-};
+const MOTORES: EngineName[] = ['claude', 'codex'];
 
 interface EngineCheck {
   instalado: boolean;
   versao?: string;
   logado?: boolean;
   detalhe?: string;
+  /** Conta padrão do motor (vazio: o login da máquina). */
+  conta: string;
 }
 
-/** Primeiro uso: confere se `claude` e `codex` estão instalados e logados antes de começar. */
+/** Primeiro uso: instala o Claude Code e o Codex e faz o login, sem terminal e sem sair daqui. */
 export function FirstRun({ open, onOpenChange, onAccounts }: { open: boolean; onOpenChange: (o: boolean) => void; onAccounts: () => void }) {
   const [checks, setChecks] = useState<Partial<Record<EngineName, EngineCheck>>>({});
+  const [logins, setLogins] = useState<Partial<Record<EngineName, LoginState>>>({});
+  const [erros, setErros] = useState<Partial<Record<EngineName, string>>>({});
+  const [erro, setErro] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const { por, concluidas } = useInstalls();
+  const pedido = useRef(0);
 
   const check = useCallback(async () => {
+    // Só a conferência mais nova vale: a de antes da instalação pode terminar depois.
+    const vez = ++pedido.current;
     setBusy(true);
+    setErro(undefined);
     try {
       const [versions, accounts] = await Promise.all([window.cardume.cliVersions(), window.cardume.accounts()]);
-      const out: Partial<Record<EngineName, EngineCheck>> = {};
-      await Promise.all((['claude', 'codex'] as EngineName[]).map(async (m) => {
+      await Promise.all(MOTORES.map(async (m) => {
         const v = versions[m];
-        if (!v.instalado) { out[m] = { instalado: false }; return; }
-        const conta = accounts.find((a) => a.motor === m && a.padrao);
-        const st = conta ? await window.cardume.accountStatus(m, conta.nome).catch(() => undefined) : undefined;
-        out[m] = { instalado: true, versao: v.versao, logado: st?.loggedIn, detalhe: st?.email ?? st?.detail };
+        const conta = accounts.find((a) => a.motor === m && a.padrao)?.nome ?? '';
+        const st = v.instalado ? await window.cardume.accountStatus(m, conta).catch(() => undefined) : undefined;
+        if (vez !== pedido.current) return;
+        setChecks((c) => ({ ...c, [m]: { instalado: v.instalado, versao: v.versao, logado: st?.loggedIn, detalhe: st?.email ?? st?.detail, conta } }));
       }));
-      setChecks(out);
+    } catch (err) {
+      if (vez === pedido.current) setErro(errMsg(err));
     } finally {
-      setBusy(false);
+      if (vez === pedido.current) setBusy(false);
     }
   }, []);
 
-  useEffect(() => { if (open) void check(); }, [open, check]);
+  useEffect(() => { if (open) void check(); }, [open, check, concluidas]);
+
+  useEffect(() => window.cardume.onLoginProgress((ev) => {
+    setLogins((l) => (l[ev.motor] ? { ...l, [ev.motor]: { ...l[ev.motor]!, progress: ev } } : l));
+  }), []);
+
+  const login = async (m: EngineName, conta: string, dispositivo = false) => {
+    setErros((e) => ({ ...e, [m]: undefined }));
+    setLogins((l) => ({ ...l, [m]: { dispositivo } }));
+    try {
+      await window.cardume.loginAccount(m, conta, { dispositivo });
+      void loadModels(true);
+    } catch (err) {
+      const msg = errMsg(err);
+      if (!/cancelado/i.test(msg)) setErros((e) => ({ ...e, [m]: msg }));
+    } finally {
+      setLogins((l) => ({ ...l, [m]: undefined }));
+      void check();
+    }
+  };
 
   const done = () => {
     localStorage.setItem(FIRST_RUN_KEY, '1');
     onOpenChange(false);
   };
-  const algumPronto = Object.values(checks).some((c) => c?.instalado && c.logado);
+  const pronto = (m: EngineName) => !!checks[m]?.instalado && !!checks[m]?.logado;
+  const algumPronto = MOTORES.some(pronto);
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(o) : done())} title="Bem-vindo ao Cardume"
-      description="Os agentes rodam pelos CLIs oficiais, com as suas contas. Basta um dos dois pronto para começar.">
-      <div className="flex flex-col gap-4">
-        <Group>
-          {(['claude', 'codex'] as EngineName[]).map((m) => {
-            const c = checks[m];
-            const ok = !!c?.instalado && !!c.logado;
-            return (
-              <div key={m} className="flex items-start gap-3 border-b border-border px-3 py-3 last:border-b-0">
-                <EngineIcon motor={m} className="mt-0.5 size-5 shrink-0" />
+    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(o) : done())} title="Vamos preparar o Cardume"
+      description="Quem responde aos seus pedidos é o Claude ou o Codex. Instale um deles e entre com a sua conta. Basta um para começar.">
+      <div className="flex flex-col gap-3">
+        {MOTORES.map((m) => {
+          const c = checks[m];
+          const lg = logins[m];
+          return (
+            <section key={m} aria-label={ENGINE_LABEL[m]} className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4">
+              <div className="flex items-center gap-3">
+                <EngineIcon motor={m} className="size-6 shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-sm font-medium">
+                  <div className="flex items-baseline gap-2 text-sm font-medium">
                     {ENGINE_LABEL[m]}
-                    {c?.versao && <span className="text-xs font-normal text-text-muted">{c.versao}</span>}
+                    <span className="text-xs font-normal text-text-muted">{ENGINE_INFO[m].de}{c?.versao ? ` · v${c.versao}` : ''}</span>
                   </div>
-                  {!c ? <p className="text-xs text-text-muted">Verificando…</p>
-                    : !c.instalado ? (
-                      <div className="mt-1 text-xs text-text-muted">
-                        Não instalado. No terminal:
-                        <CopyLine text={INSTALL[m]} />
-                      </div>
-                    ) : c.logado ? <p className="truncate text-xs text-text-muted">Logado{c.detalhe ? ` · ${c.detalhe}` : ''}</p>
-                    : <p className="text-xs text-text-muted">Instalado, mas sem login. Entre pela tela de Contas.</p>}
+                  {pronto(m)
+                    ? <p className="truncate text-xs text-text-muted">{c?.detalhe}</p>
+                    : (
+                      <p className="text-xs text-text-muted">
+                        {ENGINE_INFO[m].conta}{' '}
+                        <a href={ENGINE_INFO[m].planos} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Ver planos <ExternalLink className="size-3" /></a>
+                      </p>
+                    )}
                 </div>
-                <span className={cn('mt-0.5 flex shrink-0 items-center gap-1 text-xs font-medium', ok ? 'text-success' : 'text-warning')}>
-                  {!c ? <Loader2 className="size-4 animate-spin text-text-muted" /> : ok ? <><CheckCircle2 className="size-4" /> Pronto</> : <><CircleAlert className="size-4" /> Falta</>}
-                </span>
+                {!c ? <Loader2 aria-label="Verificando" className="size-4 shrink-0 animate-spin text-text-muted" />
+                  : pronto(m) && <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-success"><CheckCircle2 className="size-4" /> Pronto</span>}
               </div>
-            );
-          })}
-        </Group>
+              {c && !pronto(m) && (
+                <>
+                  <Steps instalado={c.instalado} />
+                  {!c.instalado || por[m]?.inicio ? <InstallEngine motor={m} />
+                    : lg ? <LoginPanel motor={m} state={lg} onSubmit={(code) => void window.cardume.loginSubmit(m, c.conta, code)} onCancel={() => void window.cardume.loginCancel(m, c.conta)} />
+                    : (
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <LoginButtons motor={m} onLogin={(d) => void login(m, c.conta, d)} />
+                        <span className="text-xs text-text-muted">Abre o navegador para você entrar na sua conta.</span>
+                      </div>
+                    )}
+                  {erros[m] && <p role="alert" className="selectable whitespace-pre-wrap text-xs text-danger-text">{erros[m]}</p>}
+                </>
+              )}
+            </section>
+          );
+        })}
+        {erro && <p role="alert" className="text-xs text-danger-text">{erro}</p>}
         <div className="flex items-center justify-between gap-2">
           <button onClick={() => void check()} disabled={busy}
             className="flex h-8 items-center gap-1.5 rounded-full px-3 text-sm text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-50">
@@ -90,8 +133,8 @@ export function FirstRun({ open, onOpenChange, onAccounts }: { open: boolean; on
           </button>
           <div className="flex gap-1.5">
             <button onClick={onAccounts} className="h-8 rounded-full px-4 text-sm text-text hover:bg-surface-hover">Contas</button>
-            <button onClick={done} className="h-8 rounded-full bg-light px-4 text-sm font-semibold text-light-fg hover:bg-white">
-              {algumPronto ? 'Começar' : 'Continuar assim'}
+            <button onClick={done} className={cn('h-8 rounded-full px-4 text-sm', algumPronto ? 'bg-light font-semibold text-light-fg hover:bg-white' : 'text-text-muted hover:bg-surface-hover hover:text-text')}>
+              {algumPronto ? 'Começar' : 'Deixar para depois'}
             </button>
           </div>
         </div>
@@ -100,13 +143,19 @@ export function FirstRun({ open, onOpenChange, onAccounts }: { open: boolean; on
   );
 }
 
-function CopyLine({ text }: { text: string }) {
-  const [ok, setOk] = useState(false);
+/** Onde a pessoa está: instalar, depois entrar. */
+function Steps({ instalado }: { instalado: boolean }) {
+  const atual = instalado ? 1 : 0;
   return (
-    <button onClick={() => { void navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1200); }}
-      title="Copiar" className="mt-1 flex max-w-full items-center gap-2 rounded-md bg-canvas px-2 py-1 font-mono text-[11px] text-text-secondary hover:text-text">
-      <span className="selectable truncate">{text}</span>
-      {ok ? <CheckCircle2 className="size-3.5 shrink-0 text-success" /> : <Copy className="size-3.5 shrink-0" />}
-    </button>
+    <ol className="flex items-center gap-2 text-xs">
+      {['Instalar', 'Entrar na conta'].map((t, i) => (
+        <li key={t} aria-current={i === atual ? 'step' : undefined} className={cn('flex items-center gap-1.5', i === atual ? 'font-medium text-text' : 'text-text-dim')}>
+          {i > 0 && <span aria-hidden className="mr-0.5 h-px w-5 bg-border-strong" />}
+          {i < atual ? <CheckCircle2 className="size-4 text-success" />
+            : <span className={cn('flex size-4 items-center justify-center rounded-full border text-[10px]', i === atual ? 'border-accent text-accent' : 'border-border-strong')}>{i + 1}</span>}
+          {t}
+        </li>
+      ))}
+    </ol>
   );
 }

@@ -9,12 +9,22 @@ export interface Proposal {
   resumo: string;
 }
 
-export function plannerInstructions(config: Config, repo?: string): string {
+/** Onde gravar um workflow novo: a configuração vista do projeto e a raiz de arquivos da pasta. */
+export interface ProposalTarget {
+  config: Config;
+  /** Raiz onde fica workflows/ (a pasta de agentes ou o .cardume dela). */
+  root: string;
+  /** Pasta de agentes que o alvo da conversa passa a citar. */
+  pasta?: string;
+}
+
+export function plannerInstructions(config: Config, repo?: string | string[]): string {
+  const pastas = repo === undefined ? [] : Array.isArray(repo) ? repo : [repo];
   const agentes = config.agents.map(({ nome, titulo, motor }) => ({ nome, titulo, motor }));
   const workflows = config.workflows.map(({ nome, descricao, passos }) => ({ nome, descricao, passos }));
   return [
     'Você é o planejador do Cardume. Inspecione o projeto atual somente em leitura.',
-    repo ? `O repositório de configuração da equipe fica em ${repo}.` : '',
+    pastas.length ? `Os agentes, skills e workflows ficam nestas pastas: ${pastas.join(', ')}.` : '',
     'Entenda a tarefa. Faça perguntas quando faltar contexto e recomende um workflow existente quando ele servir.',
     'Se nenhum servir, proponha um novo usando somente os agentes do catálogo. Se faltar um agente, diga qual é necessário.',
     'Quando houver uma proposta, termine a resposta com exatamente um bloco proposta contendo JSON.',
@@ -23,7 +33,7 @@ export function plannerInstructions(config: Config, repo?: string): string {
     '{"tipo":"existente","workflow":"nome-do-workflow","resumo":"Pedido completo para executar"}',
     '```',
     'Para um workflow novo, use tipo "novo" e workflow {"nome":"novo-workflow","descricao":"O que ele faz","passos":[{"agente":"agente-do-catalogo","instrucao":"Tarefa deste passo","recebe":["pedido","anterior"]}]}.',
-    'Os passos são executados em ordem. Use recebe com pedido, anterior ou respostas, conforme o contexto necessário. Campos opcionais de um passo incluem modelo, esforco, respostas e se, no formato dos workflows da equipe.',
+    'Os passos são executados em ordem. Use recebe com pedido, anterior ou respostas, conforme o contexto necessário. Campos opcionais de um passo incluem motor (claude ou codex, quando o passo deve usar outro motor que o do agente), modelo, esforco, respostas e se, no formato dos workflows da equipe.',
     'O app gravará e executará após confirmação. Não grave arquivos nem execute o workflow.',
     `Agentes: ${JSON.stringify(agentes)}`,
     `Workflows: ${JSON.stringify(workflows)}`,
@@ -55,7 +65,8 @@ export function extractProposal(texto: string, config: Config): { texto: string;
   return { texto: block.texto, proposta: validateProposal(JSON.parse(block.payload), config) };
 }
 
-export function confirmProposal(store: Store, pasta: string, chatId: string, mensagemId: string, resumo: string): Chat {
+export function confirmProposal(store: Store, pasta: string | ProposalTarget, chatId: string, mensagemId: string, resumo: string): Chat {
+  const alvo: ProposalTarget = typeof pasta === 'string' ? { config: readConfig(pasta), root: pasta } : pasta;
   const chat = store.getChat(chatId);
   if (chat?.alvo.tipo !== 'planejar' || !chat.projetoId) throw new Error('Abra a proposta em uma conversa de projeto no modo Planejar.');
   const mensagem = store.listMessages(chatId).at(-1);
@@ -64,7 +75,7 @@ export function confirmProposal(store: Store, pasta: string, chatId: string, men
   const projeto = store.getProject(chat.projetoId);
   if (!projeto || !existsSync(projeto.pasta)) throw new Error('A pasta do projeto não existe.');
 
-  const cfg = readConfig(pasta);
+  const cfg = alvo.config;
   const proposta = mensagem.proposta;
   const nome = proposta.workflow.nome;
   const yaml = serializeWorkflow(proposta.workflow);
@@ -79,7 +90,8 @@ export function confirmProposal(store: Store, pasta: string, chatId: string, men
   if (problemas.length) throw new Error(problemas.join('\n'));
   if (proposta.tipo === 'novo') {
     if (cfg.workflows.some((w) => w.nome === nome)) throw new Error(`Já existe um workflow "${nome}".`);
-    saveWorkflow(pasta, workflow);
+    saveWorkflow(alvo.root, workflow);
   }
-  return store.updateChat(chatId, { alvo: { tipo: 'workflow', nome }, modelo: undefined, esforco: undefined });
+  const origem = proposta.tipo === 'novo' ? alvo.pasta : workflow.origem;
+  return store.updateChat(chatId, { alvo: { tipo: 'workflow', nome, ...(origem ? { pasta: origem } : {}) }, modelo: undefined, esforco: undefined });
 }

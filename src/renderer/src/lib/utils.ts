@@ -10,6 +10,8 @@ export function errMsg(err: unknown): string {
   return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
 
+export const fmtNum = (n: number) => n.toLocaleString('pt-BR');
+
 /** Hora de hoje, "ontem", ou data curta, como nas listas de chat. */
 export function timeLabel(ts: number): string {
   const d = new Date(ts);

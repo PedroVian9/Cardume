@@ -4,38 +4,43 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electr
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, join } from 'node:path';
-import { configPaths, readConfig, saveAgent, saveSkill, saveWorkflow, deleteFile, deleteSkill } from '../core/config.ts';
+import { basename, delimiter, join, relative } from 'node:path';
+import { configPaths, readConfig, saveAgent, saveSkill, saveWorkflow, deleteFile, deleteSkill, type Config } from '../core/config.ts';
+import { CARDUME_DIR, folderName, folderRoot, locate, normalizeFolder, readLibraries, samePath, scopedConfig, type AgentFolder } from '../core/library.ts';
 import { Store } from '../core/db.ts';
+import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
 import { cloneRepo, git, initRepo, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
+import { prepareSkillBridge } from '../core/skill-bridge.ts';
+import type { ProposalTarget } from '../core/planner.ts';
 import { changesSince, fileDiff, snapshot } from '../core/changes.ts';
 import { findTarget, isRiskyFile, parseTarget, stageBytes, stageFile, type Staged } from '../core/stage.ts';
-import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
 import { appUpdate, installUpdate, startUpdater } from './updater.ts';
+import { createSecrets } from './secrets.ts';
+import { githubHandlers } from './github.ts';
+import { scheduleModule } from './schedules.ts';
+import { browserModule } from './browser.ts';
+import { agentToolsModule } from '../core/agent-tools.ts';
+import { createSupportTeam, readSupportProfile, supportTeamPlan } from '../core/support-team.ts';
+import { cleanProfile } from '../shared/support-profile.ts';
+import { pythonStatus } from './python.ts';
+import { caseSummaries } from '../core/cases.ts';
+import { hubIdentity, profileHandlers } from './profile.ts';
+import { hubModule } from './hub.ts';
+import { officeModule } from './office.ts';
+import type { Scheduler } from '../core/schedule.ts';
 import {
-  accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, createUsageGate, readUsage, removeAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
+  accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, createUsageGate, readUsage, removeAccount, renameAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
 } from '../engine/index.ts';
 import type { LoginRun } from '../engine/login.ts';
 import { chooseAccount, LIMITE_TROCA } from '../engine/switch.ts';
-import { isPermissionLevel, type PermissionLevel } from '../engine/types.ts';
+import { isPermissionLevel, type EngineEvent, type PermissionLevel } from '../engine/types.ts';
 import { DEFAULT_APPROVAL_COMMANDS, parseApprovalCommands } from '../engine/approvals.ts';
-import { findOnPath, isWin, killTree, spawnable } from '../engine/platform.ts';
-import type { AccountInfo, AutoSwitchConfig, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
+import { parseReadFolders } from '../engine/host-permissions.ts';
+import { findOnPath, isWin, killTree, spawnable, widenPath } from '../engine/platform.ts';
+import { installCli, isStandaloneCodex, type InstallRun } from '../engine/install.ts';
+import type { AccountInfo, AgentFolderInfo, AutoSwitchConfig, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
 
-// Um app aberto pelo Finder/menu não herda o PATH do terminal: acrescenta onde os CLIs costumam ficar.
-function widenPath(): void {
-  const home = homedir();
-  const extra = [
-    join(home, '.local', 'bin'),
-    ...(isWin
-      ? [process.env.APPDATA && join(process.env.APPDATA, 'npm'), 'C:\\Program Files\\nodejs']
-      : ['/opt/homebrew/bin', '/usr/local/bin', join(home, '.npm-global', 'bin')]),
-  ].filter((d): d is string => !!d && existsSync(d));
-  const key = isWin && process.env.Path !== undefined ? 'Path' : 'PATH';
-  const have = (process.env[key] ?? '').split(delimiter).filter(Boolean);
-  process.env[key] = [...have, ...extra.filter((d) => !have.includes(d))].join(delimiter);
-}
 widenPath();
 
 const DB_FILE = 'cardume.db';
@@ -59,18 +64,121 @@ let win: BrowserWindow | null = null;
 let store: Store;
 let runner: Runner;
 
+// Pastas de agentes: cada agente, skill e workflow mora numa pasta escolhida ao criar (a de um
+// projeto ou a de um repositório da equipe). Antes havia um repositório só (`configRepo`).
 const REPO_KEY = 'configRepo';
-const repo = (): ConfigRepo | null => store.getSetting<ConfigRepo>(REPO_KEY) ?? null;
-const agentRepo = (): string | undefined => {
-  const r = repo();
-  return r?.url || r?.pasta;
+const FOLDERS_KEY = 'pastasAgentes';
+const folders = (): AgentFolder[] => store.getSetting<AgentFolder[]>(FOLDERS_KEY) ?? [];
+const folderPaths = (): string[] => folders().map((f) => f.pasta);
+const isDir = (p: string) => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
 };
-const repoDir = (): string => {
-  const r = repo();
-  if (!r) throw new Error('Configure o repositório da equipe primeiro.');
-  if (!existsSync(r.pasta)) throw new Error(`A pasta do repositório de configuração não existe mais: ${r.pasta}`);
-  return r.pasta;
+function addFolder(pasta: string, url?: string): AgentFolder {
+  const p = normalizeFolder(pasta);
+  if (!isDir(p)) throw new Error('A pasta não existe.');
+  const lista = folders();
+  const existente = lista.find((f) => samePath(f.pasta, p));
+  if (existente) {
+    if (url && !existente.url) store.setSetting(FOLDERS_KEY, lista.map((f) => (f === existente ? { ...f, url } : f)));
+    return { ...existente, ...(url && !existente.url ? { url } : {}) };
+  }
+  const nova: AgentFolder = { pasta: p, ...(url ? { url } : {}) };
+  store.setSetting(FOLDERS_KEY, [...lista, nova]);
+  return nova;
+}
+/** Pasta já cadastrada (a interface não escolhe onde gravar fora da lista). */
+function registered(pasta: string): string {
+  const f = folders().find((x) => samePath(x.pasta, pasta));
+  if (!f) throw new Error('Essa pasta não está na lista de pastas de agentes.');
+  if (!existsSync(f.pasta)) throw new Error(`A pasta não existe mais: ${f.pasta}`);
+  return f.pasta;
+}
+/** Pasta onde gravar um item novo: uma da lista ou a de um projeto (que entra na lista). */
+function writableFolder(pasta: string): string {
+  const f = folders().find((x) => samePath(x.pasta, pasta));
+  if (f) return registered(f.pasta);
+  const projeto = store.listProjects().find((p) => samePath(p.pasta, pasta));
+  if (projeto) return addFolder(projeto.pasta).pasta;
+  throw new Error('Escolha a pasta de um projeto ou uma pasta de agentes.');
+}
+/** Pasta da lista ou de um projeto, sem cadastrar (Carregar e Enviar no rodapé da conversa). */
+function knownFolder(pasta: string): string {
+  const f = folders().find((x) => samePath(x.pasta, pasta))?.pasta ?? store.listProjects().find((p) => samePath(p.pasta, pasta))?.pasta;
+  if (!f) throw new Error('Pasta desconhecida.');
+  if (!existsSync(f)) throw new Error(`A pasta não existe mais: ${f}`);
+  return f;
+}
+/**
+ * Pasta de projeto (agentes em .cardume/ dentro de um repositório de código): devolve o caminho do
+ * .cardume relativo à raiz do repositório, para Carregar e Enviar não tocarem no código.
+ */
+async function projectGuard(dir: string): Promise<string | undefined> {
+  const root = folderRoot(dir);
+  if (samePath(root, dir)) return undefined;
+  const topo = (await git(dir, ['rev-parse', '--show-toplevel'])).trim();
+  return relative(topo, root).split(/[\\/]/).join('/');
+}
+/** Arquivos do `git status --porcelain` (relativos à raiz do repositório). */
+const porcelainFiles = (out: string) => out.split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  .map((l) => l.slice(3).split(' -> ').pop()!.replace(/^"|"$/g, ''));
+const outside = (files: string[], prefixo: string) => files.filter((f) => f !== prefixo && !f.startsWith(`${prefixo}/`));
+/** Onde ficam agentes, skills e workflows dentro da pasta (para contar só essas alterações). */
+function configDirs(dir: string): string[] {
+  const root = folderRoot(dir);
+  return samePath(root, dir) ? ['agents', 'skills', 'workflows', 'plugins', 'casos'] : [relative(dir, root).split(/[\\/]/).join('/')];
+}
+/** Arquivo de agente, skill ou workflow: a pasta cadastrada que o contém e o caminho relativo. */
+function located(arquivo: string): { pasta: string; root: string; rel: string } {
+  const l = locate(folderPaths(), String(arquivo));
+  if (!l) throw new Error('Arquivo fora das pastas de agentes.');
+  return l;
+}
+/** Agentes, skills e workflows de todas as pastas. */
+let configLida: { cfg: Config; em: number } | undefined;
+const allConfig = (): Config => {
+  const cfg = readLibraries(folderPaths());
+  configLida = { cfg, em: Date.now() };
+  return cfg;
 };
+/** A última leitura, se tem poucos segundos. Para quem só quer nomes a cada evento (o escritório); um turno lê sempre do disco. */
+const recentConfig = (): Config => (configLida && Date.now() - configLida.em < 5000 ? configLida.cfg : allConfig());
+const folderInfo = (f: AgentFolder): AgentFolderInfo => {
+  const projeto = store.listProjects().find((p) => samePath(p.pasta, f.pasta));
+  const root = folderRoot(f.pasta);
+  return { ...f, nome: projeto?.nome ?? folderName(f.pasta), local: relative(f.pasta, root).split(/[\\/]/).join('/') || '.', existe: existsSync(f.pasta), projetoId: projeto?.id };
+};
+/**
+ * Uma vez só: o repositório único de antes (`configRepo`) vira a primeira pasta de agentes, e as
+ * conversas de agente que eram dele passam a apontar para a pasta.
+ */
+function migrateConfigRepo(): void {
+  if (store.getSetting<AgentFolder[]>(FOLDERS_KEY) !== undefined) return;
+  const antigo = store.getSetting<ConfigRepo>(REPO_KEY);
+  const lista: AgentFolder[] = [];
+  if (antigo?.pasta) {
+    const pasta = normalizeFolder(antigo.pasta);
+    lista.push({ pasta, ...(antigo.url ? { url: antigo.url } : {}) });
+    store.moveAgentChats(antigo.url || antigo.pasta, pasta);
+  }
+  store.setSetting(FOLDERS_KEY, lista);
+}
+/** Pasta de projeto com .cardume/ entra na lista de pastas de agentes (sem perguntar). */
+function discoverFolder(pasta: string): void {
+  if (folders().some((f) => samePath(f.pasta, pasta))) return;
+  if (isDir(join(pasta, CARDUME_DIR))) addFolder(pasta);
+}
+/** Onde o Planejar grava um workflow novo: a pasta do projeto da conversa (que entra na lista). */
+function proposalTarget(chatId: string): ProposalTarget {
+  const chat = store.getChat(chatId);
+  const projeto = chat?.projetoId ? store.getProject(chat.projetoId) : undefined;
+  const pasta = projeto ? addFolder(projeto.pasta).pasta : chat?.repoAgente ? registered(chat.repoAgente) : undefined;
+  if (!pasta) throw new Error('Esta conversa não tem pasta para gravar o workflow.');
+  return { config: scopedConfig(allConfig(), pasta), root: folderRoot(pasta), pasta };
+}
 
 // Anexos do chat: cópias dos arquivos, para o agente ler sem mexer no projeto.
 const attachmentsRoot = () => join(appHome(), 'anexos');
@@ -79,13 +187,23 @@ const attachmentsRoot = () => join(appHome(), 'anexos');
 function chatCwd(chatId: string): string | undefined {
   const chat = store.getChat(chatId);
   if (!chat) return undefined;
-  if (chat.repoAgente) return join(app.getPath('userData'), 'agent-chats', chat.id);
+  if (chat.repoAgente) {
+    const antiga = join(app.getPath('userData'), 'agent-chats', chat.id);
+    return existsSync(antiga) ? antiga : chat.repoAgente;
+  }
   return chat.projetoId ? store.getProject(chat.projetoId)?.pasta : undefined;
 }
+
+let scheduler: Scheduler | undefined;
+let officeMod: ReturnType<typeof officeModule> | undefined;
+let browserMod: ReturnType<typeof browserModule> | undefined;
+let toolsMod: ReturnType<typeof agentToolsModule> | undefined;
 
 function emit(ev: RunEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('run-event', ev);
   trackForNotification(ev);
+  scheduler?.onEvent(ev);
+  officeMod?.onEvent(ev);
 }
 
 // Notificação do sistema quando uma execução longa termina com a janela em segundo plano.
@@ -95,12 +213,14 @@ const runFailed = new Set<string>();
 function trackForNotification(ev: RunEvent): void {
   if (ev.tipo === 'inicio' && !runStarted.has(ev.chatId)) runStarted.set(ev.chatId, Date.now());
   if (ev.tipo === 'mensagem' && ev.mensagem.papel === 'error') runFailed.add(ev.chatId);
-  const pergunta = ev.tipo === 'mensagem' ? ev.mensagem.pergunta?.pergunta : undefined;
-  const aprovar = ev.tipo === 'approval' && !!ev.pedido;
+  // Pergunta no fim do turno (bloco `pergunta`) ou no meio dele (cartão "O agente perguntou").
+  const pergunta = ev.tipo === 'mensagem' ? ev.mensagem.pergunta?.pergunta
+    : ev.tipo === 'approval' && ev.pedido?.tipo === 'pergunta' ? ev.pedido.perguntas?.[0]?.question ?? 'O agente fez uma pergunta.' : undefined;
+  const aprovar = ev.tipo === 'approval' && !!ev.pedido && ev.pedido.tipo !== 'pergunta';
   if (ev.tipo !== 'fim' && !pergunta && !aprovar) return;
   const inicio = runStarted.get(ev.chatId);
   const falhou = runFailed.has(ev.chatId);
-  if (!aprovar) {
+  if (ev.tipo !== 'approval') { // cartão no meio do turno: o aviso de "terminou" ainda vem no fim
     runStarted.delete(ev.chatId);
     runFailed.delete(ev.chatId);
   }
@@ -120,7 +240,7 @@ function trackForNotification(ev: RunEvent): void {
     win.show();
     win.focus();
     const current = store.getChat(chat.id);
-    if (current && (!current.repoAgente || current.repoAgente === agentRepo())) {
+    if (current && (!current.repoAgente || folders().some((f) => samePath(f.pasta, current.repoAgente)))) {
       win.webContents.send('open-chat', { chatId: current.id, projetoId: current.projetoId, alvo: current.alvo });
     }
   });
@@ -144,8 +264,22 @@ function modelsFor(motor: EngineName, dir: string | undefined, atualizar: boolea
   return p;
 }
 
-// Limites de uso: o ritmo das leituras e a última boa ficam no usage-gate.
-const usageGate = createUsageGate();
+// Limites de uso: o ritmo das leituras e a última boa ficam no usage-gate. A última boa de cada conta
+// fica nos ajustes (só porcentagens e datas), para o anel não abrir vazio se a primeira leitura falhar.
+const USO_KEY = 'usoLido';
+const usageGate = createUsageGate(Date.now, { onChange: (boas) => { try { store?.setSetting(USO_KEY, boas); } catch { /* banco fechando */ } } });
+const usageKey = (motor: EngineName, dir: string | undefined) => `${motor}:${(dir ?? '').replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase()}`;
+
+/** Turno com o uso que o CLI informa no meio dele: atualiza a leitura da conta e avisa a tela. */
+async function* withLimits(motor: EngineName, dir: string | undefined, turn: AsyncIterable<EngineEvent>): AsyncGenerator<EngineEvent> {
+  for await (const ev of turn) {
+    if (ev.type === 'limits') {
+      if (usageGate.patch(usageKey(motor, dir), motor, ev.janelas)) sendToUi('usage-changed', null);
+      continue;
+    }
+    yield ev;
+  }
+}
 const emailCache = new Map<string, string>();
 /** E-mail da conta pelo status do CLI; só guarda quando achou (conta logada depois também aparece). */
 async function emailOf(motor: EngineName, dir: string | undefined): Promise<string | undefined> {
@@ -157,13 +291,22 @@ async function emailOf(motor: EngineName, dir: string | undefined): Promise<stri
   return email;
 }
 function usageFor(motor: EngineName, dir: string | undefined, atualizar: boolean): Promise<UsageInfo> {
-  return usageGate.get(`${motor}:${dir ?? ''}`, () => readUsage(motor, dir), atualizar);
+  return usageGate.get(usageKey(motor, dir), () => readUsage(motor, dir), atualizar);
 }
 
 // Teto de permissão dos agentes nesta máquina (nunca vai para o Git). Padrão: editar.
 const PERM_KEY = 'permissaoMaxima';
 const APPROVAL_COMMANDS_KEY = 'comandosComAprovacao';
+// Pastas que os agentes leem sem o cartão Aprovar leitura (Contas > Leitura liberada; só desta máquina).
+const READ_FOLDERS_KEY = 'leituraLiberada';
+/** Modelos das ferramentas da equipe (scripts e guias), copiados para a pasta de agentes pelo assistente do time de suporte. */
+const SUPPORT_TOOLS_PATH = join(import.meta.dirname, '../../resources/support-tools');
+
 const approvalCommands = () => store.getSetting<string[]>(APPROVAL_COMMANDS_KEY) ?? [...DEFAULT_APPROVAL_COMMANDS];
+const readFolders = (): string[] => {
+  const v = store.getSetting<unknown>(READ_FOLDERS_KEY);
+  try { return parseReadFolders(Array.isArray(v) ? v : []); } catch { return []; }
+};
 const permissionCeiling = (): PermissionLevel => {
   const v = store.getSetting<string>(PERM_KEY);
   return isPermissionLevel(v) ? v : 'editar';
@@ -221,6 +364,26 @@ function capture(bin: string, args: string[], timeoutMs = 20_000): Promise<{ cod
   });
 }
 
+// Instalações em andamento (uma por motor): o segundo clique espera a primeira.
+const installs = new Map<EngineName, { run: InstallRun; done: Promise<CliVersionInfo> }>();
+
+/** Instala pelo instalador oficial e confere se o programa abre. Pedido explícito da pessoa. */
+function runInstall(motor: EngineName): Promise<CliVersionInfo> {
+  const atual = installs.get(motor);
+  if (atual) return atual.done;
+  const run = installCli(motor, { onStage: (etapa) => sendToUi('install-progress', { motor, etapa }) });
+  const done = run.done.then(async () => {
+    widenPath();
+    const v = await cliVersion(motor);
+    if (!v.instalado || !v.versao) throw new Error('A instalação terminou, mas o programa não abriu. Feche e abra o Cardume e confira de novo.');
+    modelCache.clear();
+    usageGate.clear();
+    return v;
+  }).finally(() => installs.delete(motor));
+  installs.set(motor, { run, done });
+  return done;
+}
+
 const NPM_PACKAGE: Record<EngineName, string> = { claude: '@anthropic-ai/claude-code', codex: '@openai/codex' };
 const semver = (s: string) => s.match(/\d+\.\d+\.\d+/)?.[0];
 const newer = (a: string, b: string) => {
@@ -262,56 +425,97 @@ async function cliVersion(motor: EngineName): Promise<CliVersionInfo> {
 
 type Handler = (...args: any[]) => unknown;
 const handlers: Record<string, Handler> = {
-  // Repositório de configuração ------------------------------------------------
-  repo: () => repo(),
+  // Pastas de agentes ------------------------------------------------------------
+  agentFolders: () => folders().map(folderInfo),
+  addAgentFolder: (pasta: string) => folderInfo(addFolder(pasta)),
+  removeAgentFolder: (pasta: string) => {
+    store.setSetting(FOLDERS_KEY, folders().filter((f) => !samePath(f.pasta, pasta)));
+  },
   defaultRepoDir: (url: string) => {
     const nome = basename(String(url).trim().replace(/[\\/]+$/, '').replace(/\.git$/, '')) || 'config';
     return join(appHome(), 'repos', nome.replace(/[^\w.-]/g, '-'));
   },
   cloneRepo: async (url: string, pasta: string) => {
     await cloneRepo(url, pasta);
-    const r: ConfigRepo = { url: url.trim(), pasta };
-    store.setSetting(REPO_KEY, r);
-    return r;
+    return folderInfo(addFolder(pasta, url.trim()));
   },
   createRepo: async (pasta: string, url?: string) => {
     await initRepo(pasta, url);
-    const r: ConfigRepo = { url: url?.trim() || undefined, pasta };
-    store.setSetting(REPO_KEY, r);
-    return r;
+    return folderInfo(addFolder(pasta, url?.trim() || undefined));
   },
   useRepo: async (pasta: string) => {
-    if (!(await isRepo(pasta))) throw new Error('Essa pasta não é um repositório Git.');
-    const r: ConfigRepo = { url: await remoteUrl(pasta), pasta };
-    store.setSetting(REPO_KEY, r);
-    return r;
+    const url = (await isRepo(pasta)) ? await remoteUrl(pasta) : undefined;
+    return folderInfo(addFolder(pasta, url));
   },
-  forgetRepo: () => store.setSetting(REPO_KEY, undefined),
-  config: () => readConfig(repoDir()),
-  repoStatus: (fetch: boolean) => repoStatus(repoDir(), fetch),
-  loadUpdates: () => loadUpdates(repoDir()),
-  pushChanges: async (mensagem: string) => {
-    const dir = repoDir();
-    const paths = configPaths(dir);
+  config: () => allConfig(),
+  // Sem Git: null (a interface não oferece Carregar nem Enviar).
+  repoStatus: async (pasta: string, fetch: boolean) => {
+    const dir = knownFolder(pasta);
+    if (!(await isRepo(dir))) return null;
+    return repoStatus(dir, fetch, configDirs(dir));
+  },
+  loadUpdates: async (pasta: string) => {
+    const dir = knownFolder(pasta);
+    const guarda = await projectGuard(dir);
+    if (guarda) {
+      // Numa pasta de projeto o pull é do repositório do projeto: não mexe em edições do código.
+      const fora = outside(porcelainFiles(await git(dir, ['status', '--porcelain', '--untracked-files=no'])), guarda);
+      if (fora.length) throw new Error(`Há alterações no projeto fora de ${guarda}/ (${fora.slice(0, 3).join(', ')}${fora.length > 3 ? '...' : ''}). Faça commit ou guarde antes de Carregar.`);
+    }
+    return loadUpdates(folderRoot(dir));
+  },
+  pushChanges: async (pasta: string, mensagem: string) => {
+    const dir = knownFolder(pasta);
+    const root = folderRoot(dir);
+    const guarda = await projectGuard(dir);
+    if (guarda) {
+      // Numa pasta de projeto, o envio não pode levar junto commits do código.
+      const st = await repoStatus(dir, false);
+      if (!st.hasUpstream) throw new Error('Este branch ainda não existe no remoto. Publique o branch pelo fluxo normal do projeto antes de enviar os agentes.');
+      const fora = outside((await git(dir, ['log', '@{u}..HEAD', '--name-only', '--format='])).split('\n').map((l) => l.trim()).filter(Boolean), guarda);
+      if (fora.length) throw new Error(`Há commits do projeto ainda não enviados (${fora.slice(0, 3).join(', ')}${fora.length > 3 ? '...' : ''}). Envie pelo fluxo normal do projeto; o Cardume só envia agentes, skills e workflows.`);
+    }
+    // Só os arquivos de agentes, skills e workflows (numa pasta de projeto, o .cardume dela).
+    const paths = configPaths(root).map((x) => relative(dir, join(root, x)).split(/[\\/]/).join('/'));
+    if (!paths.length) throw new Error('Nada de agentes, skills ou workflows nesta pasta.');
     await git(dir, ['add', '-A', '--', ...paths]);
     const staged = (await git(dir, ['diff', '--cached', '--name-only'])).trim();
-    if (staged) await git(dir, ['commit', '-m', mensagem.trim() || 'Atualiza agentes e workflows']);
+    if (staged) await git(dir, ['commit', '-m', mensagem.trim() || 'Atualiza agentes e workflows', '--', ...paths]);
     // Repositório criado aqui ainda não tem branch no remoto: o primeiro envio cria e liga.
     if ((await repoStatus(dir, false)).hasUpstream) await git(dir, ['push'], 300_000);
     else if (await remoteUrl(dir)) await git(dir, ['push', '-u', 'origin', 'HEAD'], 300_000);
     else throw new Error('Este repositório não tem remoto. Crie o repositório no GitHub e rode: git remote add origin <url>');
   },
-  saveAgent: (a, antigo?: string) => {
-    const dir = repoDir();
-    const anterior = antigo ? readConfig(dir).agents.find((agent) => agent.arquivo === antigo) : undefined;
-    const arquivo = saveAgent(dir, a, antigo);
-    if (anterior && anterior.nome !== a.nome) store.renameChatAgent(agentRepo()!, anterior.nome, a.nome);
-    return arquivo;
+  saveAgent: (pasta: string, a, antigo?: string) => {
+    if (antigo) {
+      const l = located(antigo);
+      const anterior = readConfig(l.root).agents.find((agent) => agent.arquivo === l.rel);
+      const rel = saveAgent(l.root, a, l.rel);
+      if (anterior && anterior.nome !== a.nome) store.renameChatAgent(l.pasta, anterior.nome, a.nome);
+      return join(l.root, rel).split(/[\\/]/).join('/');
+    }
+    const dir = writableFolder(pasta);
+    const root = folderRoot(dir);
+    return join(root, saveAgent(root, a)).split(/[\\/]/).join('/');
   },
-  saveWorkflow: (w, antigo?: string) => saveWorkflow(repoDir(), w, antigo),
-  deleteConfigFile: (arquivo: string) => deleteFile(repoDir(), arquivo),
-  saveSkill: (k, antigo?: string) => saveSkill(repoDir(), k, antigo),
-  deleteSkill: (arquivo: string) => deleteSkill(repoDir(), arquivo),
+  saveWorkflow: (pasta: string, w, antigo?: string) => {
+    const l = antigo ? located(antigo) : undefined;
+    const root = l?.root ?? folderRoot(writableFolder(pasta));
+    return join(root, saveWorkflow(root, w, l?.rel)).split(/[\\/]/).join('/');
+  },
+  deleteConfigFile: (arquivo: string) => {
+    const l = located(arquivo);
+    deleteFile(l.root, l.rel);
+  },
+  saveSkill: (pasta: string, k, antigo?: string) => {
+    const l = antigo ? located(antigo) : undefined;
+    const root = l?.root ?? folderRoot(writableFolder(pasta));
+    return join(root, saveSkill(root, k, l?.rel)).split(/[\\/]/).join('/');
+  },
+  deleteSkill: (arquivo: string) => {
+    const l = located(arquivo);
+    deleteSkill(l.root, l.rel);
+  },
 
   // Projetos e chats -------------------------------------------------------------
   projects: () => store.listProjects(),
@@ -319,7 +523,9 @@ const handlers: Record<string, Handler> = {
     if (!existsSync(pasta)) throw new Error('A pasta não existe.');
     const existente = store.findProjectByFolder(pasta);
     if (existente) return existente;
-    return store.addProject(nome?.trim() || basename(pasta), pasta);
+    const p = store.addProject(nome?.trim() || basename(pasta), pasta);
+    discoverFolder(p.pasta);
+    return p;
   },
   renameProject: (id: string, nome: string) => store.renameProject(id, nome),
   deleteProject: (id: string) => {
@@ -332,14 +538,12 @@ const handlers: Record<string, Handler> = {
     return git(project.pasta, ['branch', '--show-current'], 5000).then((branch) => branch.trim() || undefined).catch(() => undefined);
   },
   chats: (projetoId: string) => store.listChats(projetoId),
-  agentChats: () => {
-    const key = agentRepo();
-    return key ? store.listAgentChats(key) : [];
-  },
+  agentChats: () => folderPaths().flatMap((p) => store.listAgentChats(p)).sort((a, b) => b.atualizadoEm - a.atualizadoEm),
   createChat: (projetoId: string, alvo, modelo?: string) => store.createChat(projetoId, alvo, modelo),
-  createAgentChat: (nome: string, modelo?: string, esforco?: string) => {
-    if (!readConfig(repoDir()).agents.some((a) => a.nome === nome)) throw new Error('Agente não encontrado.');
-    return store.createAgentChat(agentRepo()!, nome, modelo, esforco);
+  createAgentChat: (pasta: string, nome: string, modelo?: string, esforco?: string) => {
+    const dir = registered(pasta);
+    if (!allConfig().agents.some((a) => a.nome === nome && samePath(a.origem, dir))) throw new Error('Agente não encontrado.');
+    return store.createAgentChat(dir, nome, modelo, esforco);
   },
   updateChat: (id: string, patch, descartarPausa) => {
     if (patch.alvo && JSON.stringify(store.getChat(id)?.alvo) !== JSON.stringify(patch.alvo)) {
@@ -357,7 +561,7 @@ const handlers: Record<string, Handler> = {
     rmSync(join(attachmentsRoot(), String(id).replace(/[^\w-]/g, '_')), { recursive: true, force: true });
   },
   messages: (chatId: string) => store.listMessages(chatId),
-  searchMessages: (termo: string) => store.searchMessages(String(termo ?? ''), 40, agentRepo()),
+  searchMessages: (termo: string) => store.searchMessagesSoon(String(termo ?? ''), 40, folderPaths()),
   fileDiff: async (projetoId: string, caminho: string) => {
     const p = store.getProject(projetoId);
     if (!p) throw new Error('Projeto não encontrado.');
@@ -388,7 +592,7 @@ const handlers: Record<string, Handler> = {
   },
   discardPause: (chatId: string) => runner.discardPause(chatId),
   confirmProposal: (chatId: string, mensagemId: string, resumo: string) => {
-    const { chat, execucao } = runner.confirmProposal(chatId, repoDir(), mensagemId, resumo);
+    const { chat, execucao } = runner.confirmProposal(chatId, proposalTarget(chatId), mensagemId, resumo);
     void execucao.catch((err) => {
       emit({ tipo: 'mensagem', chatId, mensagem: store.addMessage({ chatId, papel: 'error', texto: (err as Error).message }) });
     });
@@ -398,6 +602,8 @@ const handlers: Record<string, Handler> = {
   running: () => runner.runningChats(),
   pendingApproval: (chatId: string) => runner.pendingApproval(chatId) ?? null,
   answerApproval: (chatId: string, id: string, approved: boolean) => runner.answerApproval(chatId, id, approved === true),
+  answerQuestion: (chatId: string, id: string, respostas: Record<string, string> | null) => runner.answerQuestion(chatId, id, respostas && typeof respostas === 'object' ? respostas : null),
+  nativeSkills: () => runner.nativeSkills(),
   liveState: (chatId: string) => runner.liveState(chatId) ?? null,
   queue: (chatId: string) => runner.queue(chatId),
   unqueue: (chatId: string, id: string) => runner.unqueue(chatId, id),
@@ -425,8 +631,14 @@ const handlers: Record<string, Handler> = {
     await addAccount(motor, nome, pasta?.trim() || undefined);
   },
   removeAccount: (motor: EngineName, nome: string) => removeAccount(motor, nome),
+  renameAccount: async (motor: EngineName, nome: string, novo: string) => {
+    if (logins.has(`${motor}/${nome}`)) throw new Error('Espere o login desta conta terminar para renomear.');
+    const data = await renameAccount(motor, nome, novo.trim());
+    const outro: EngineName = motor === 'claude' ? 'codex' : 'claude';
+    store.renameChatAccount(motor, nome, novo.trim(), !data[outro]?.accounts[nome]);
+  },
   setDefaultAccount: (motor: EngineName, nome: string) => setDefaultAccount(motor, nome),
-  // Login como o OpenBot: o CLI oficial roda em segundo plano, abre o navegador e o Cardume
+  // Login: o CLI oficial roda em segundo plano, abre o navegador e o Cardume
   // só mostra o progresso (endereço, código do dispositivo, pedido de código colado).
   loginAccount: async (motor: EngineName, nome: string, opcoes?: { dispositivo?: boolean }) => {
     const dir = await accountDir(motor, nome);
@@ -464,11 +676,20 @@ const handlers: Record<string, Handler> = {
     usageGate.clear();
   },
   cliVersions: async () => {
+    // Alguém pode ter instalado por fora com o app aberto.
+    widenPath();
     const [claude, codex] = await Promise.all([cliVersion('claude'), cliVersion('codex')]);
     return { claude, codex };
   },
+  installCli: (motor: EngineName) => {
+    if (motor !== 'claude' && motor !== 'codex') throw new Error('Programa desconhecido.');
+    return runInstall(motor);
+  },
+  cancelInstall: (motor: EngineName) => { installs.get(motor)?.run.cancel(); },
   // Atualiza o CLI oficial (pedido explícito do usuário, pelo botão "Atualizar").
   updateCli: async (motor: EngineName) => {
+    const codex = motor === 'codex' ? findOnPath('codex') : undefined;
+    if (motor === 'codex' && (!findOnPath('npm') || (codex && isStandaloneCodex(codex)))) return runInstall('codex');
     const r = motor === 'claude'
       ? await capture('claude', ['update'], 5 * 60_000)
       : await capture(npmBin(), ['install', '-g', `${NPM_PACKAGE.codex}@latest`], 5 * 60_000);
@@ -505,6 +726,14 @@ const handlers: Record<string, Handler> = {
     const commands = parseApprovalCommands(value);
     store.setSetting(APPROVAL_COMMANDS_KEY, commands);
     return commands;
+  },
+  readFolders: () => readFolders(),
+  setReadFolders: (value: unknown) => {
+    const pastas = parseReadFolders(value);
+    const faltando = pastas.filter((p) => { try { return !statSync(p).isDirectory(); } catch { return true; } });
+    if (faltando.length) throw new Error(`Pasta não encontrada neste computador: ${faltando.join(', ')}`);
+    store.setSetting(READ_FOLDERS_KEY, pastas);
+    return pastas;
   },
   setPermissionCeiling: (nivel: string) => {
     if (!isPermissionLevel(nivel)) throw new Error('Nível de permissão inválido.');
@@ -566,8 +795,9 @@ const handlers: Record<string, Handler> = {
   installUpdate: () => installUpdate(),
 };
 
-function registerIpc(): void {
-  for (const [canal, fn] of Object.entries(handlers)) {
+/** Registra os handlers daqui e os dos módulos (que dependem do banco aberto). */
+function registerIpc(extra: Record<string, Handler>): void {
+  for (const [canal, fn] of Object.entries({ ...handlers, ...extra })) {
     ipcMain.handle(canal, async (_e, ...args) => {
       try {
         return await fn(...args);
@@ -606,6 +836,7 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show());
   win.on('closed', () => {
     win = null;
+    browserMod?.windowClosed();
     runner.denyApprovals();
   });
   win.webContents.on('render-process-gone', () => runner.denyApprovals());
@@ -617,54 +848,117 @@ function createWindow(): void {
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
 }
 
+// Uma instância só por perfil: abrir de novo (atalho, barra de tarefas, notificação) traz a janela que já
+// está aberta, em vez de subir uma segunda cópia com a própria janela e agenda.
+const primeiraInstancia = app.requestSingleInstanceLock();
+if (!primeiraInstancia) app.quit();
+app.on('second-instance', () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
 app.whenReady().then(() => {
+  if (!primeiraInstancia) return;
   // No Windows, as notificações saem com o nome do app (o mesmo appId do instalador).
   if (isWin) app.setAppUserModelId('dev.cardume.app');
   store = new Store(join(app.getPath('userData'), DB_FILE));
+  usageGate.seed(store.getSetting<Record<string, UsageInfo>>(USO_KEY));
   // O repositório de configuração clonado em ~/.cardume/repos mudou de lugar junto com a pasta.
-  const r = repo();
-  if (homeMovida && r) {
-    const pasta = rebase(r.pasta, LEGACY_HOME, join(homedir(), '.cardume'));
-    if (pasta !== r.pasta) store.setSetting(REPO_KEY, { ...r, pasta });
+  const antigo = store.getSetting<ConfigRepo>(REPO_KEY);
+  if (homeMovida && antigo?.pasta) {
+    const pasta = rebase(antigo.pasta, LEGACY_HOME, join(homedir(), '.cardume'));
+    if (pasta !== antigo.pasta) store.setSetting(REPO_KEY, { ...antigo, pasta });
   }
+  migrateConfigRepo();
+  // Projeto que já veio com agentes (.cardume/ no repositório, de um git pull): entra na lista.
+  for (const p of store.listProjects()) discoverFolder(p.pasta);
   runner = new Runner({
     store,
     agentChatDir: (chat) => {
-      if (chat.repoAgente !== agentRepo()) throw new Error('Esta conversa pertence a outro repositório de configuração.');
-      const pasta = join(app.getPath('userData'), 'agent-chats', chat.id);
-      mkdirSync(pasta, { recursive: true });
-      return pasta;
+      // Conversa de antes das pastas de agentes: continua na pasta própria onde a sessão começou.
+      const antiga = join(app.getPath('userData'), 'agent-chats', chat.id);
+      if (existsSync(antiga)) return antiga;
+      if (!chat.repoAgente || !isDir(chat.repoAgente)) throw new Error('A pasta deste agente não existe mais.');
+      return chat.repoAgente;
     },
-    config: () => readConfig(repoDir()),
-    plannerConfig: () => {
-      const pasta = repo()?.pasta;
-      return { config: pasta ? readConfig(pasta) : { agents: [], skills: [], workflows: [], problemas: [] }, repo: pasta };
-    },
+    config: () => allConfig(),
+    plannerConfig: (origem) => ({ config: scopedConfig(allConfig(), origem), repo: folderPaths() }),
     runTurn: (opts) => {
       // O Claude só lê fora da pasta do projeto se a pasta for liberada: os anexos ficam em ~/.cardume/anexos.
       const anexos = attachmentsRoot();
       mkdirSync(anexos, { recursive: true });
-      return runTurn({ ...opts, addDirs: [...(opts.addDirs ?? []), anexos] });
+      return withLimits(opts.engine, opts.accountDir, runTurn({ ...opts, addDirs: [...(opts.addDirs ?? []), anexos] }));
     },
     accountDir: turnAccount,
     permissionCeiling,
     approvalCommands,
+    readFolders,
+    browserAccess: (req) => {
+      if (!browserMod) throw new Error('o navegador ainda não abriu.');
+      return browserMod.access(req);
+    },
+    toolsAccess: (req) => toolsMod?.access(req),
     canApprove: () => !!win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed(),
+    skillBridge: prepareSkillBridge,
     changes: {
       snapshot: (cwd) => snapshot(git, cwd),
       since: (cwd, antes) => changesSince(git, cwd, antes),
     },
     emit,
   });
-  registerIpc();
+  const secrets = createSecrets(store);
+  const agenda = scheduleModule({ store, runner, config: () => allConfig(), notify: () => sendToUi('schedules-changed', null) });
+  scheduler = agenda.scheduler;
+  browserMod = browserModule({ store, window: () => win, send: sendToUi });
+  toolsMod = agentToolsModule({ version: app.getVersion() });
+  officeMod = officeModule({ store, runner, config: recentConfig, scheduleName: agenda.nameOfChat, folder: chatCwd, send: sendToUi });
+  const perfil = profileHandlers({ store });
+  // Hub de agentes: servidor à parte (npm run hub), cadastrado na tela; o app só chama e instala nas pastas.
+  const hubMod = hubModule({ store, secrets, config: () => allConfig(), login: () => hubIdentity(store), nome: () => perfil.profile().nome, writableFolder, version: app.getVersion(), dev: !app.isPackaged });
+  registerIpc({
+    ...browserMod.handlers,
+    /** Perfil da equipe gravado na pasta (skill perfil-da-equipe), para o assistente começar dele. */
+    supportProfile: (pasta: string) => readSupportProfile(folderRoot(knownFolder(String(pasta ?? '')))) ?? null,
+    /** O que "Montar o time de suporte" faria na pasta, sem gravar nada (caminhos relativos à pasta). */
+    supportTeamPlan: (motor: 'claude' | 'codex', pasta: string, perfil: unknown) => {
+      const dir = knownFolder(String(pasta ?? ''));
+      const root = folderRoot(dir);
+      return supportTeamPlan(root, { motor: motor === 'codex' ? 'codex' : 'claude', perfil: cleanProfile(perfil), ferramentasDir: SUPPORT_TOOLS_PATH },
+        (rel) => relative(dir, join(root, rel)).split(/[\\/]/).join('/'));
+    },
+    /** Grava o time de suporte na pasta: cria o que falta, regrava o perfil e substitui só o pedido (sem commit). */
+    createSupportTeam: (motor: 'claude' | 'codex', pasta: string, perfil?: unknown, substituir?: unknown) => {
+      const dir = writableFolder(String(pasta ?? ''));
+      const lista = Array.isArray(substituir) ? substituir.filter((s): s is string => typeof s === 'string') : [];
+      return createSupportTeam(folderRoot(dir), { motor: motor === 'codex' ? 'codex' : 'claude', perfil: cleanProfile(perfil), substituir: lista, ferramentasDir: SUPPORT_TOOLS_PATH });
+    },
+    /** Python 3 na máquina (as ferramentas da equipe rodam scripts .py). */
+    pythonStatus: () => pythonStatus(),
+    listCases: (pasta: string, consulta?: string) => caseSummaries(folderRoot(knownFolder(String(pasta ?? ''))), typeof consulta === 'string' ? consulta : undefined),
+    ...perfil,
+    ...hubMod.handlers,
+    ...githubHandlers({ store, secrets, capture }),
+    ...agenda.handlers,
+    ...officeMod.handlers,
+  });
   createWindow();
   startUpdater((info) => sendToUi('app-update', info));
+  // Agendamentos só rodam com o app aberto; o relógio confere a cada 20 s.
+  scheduler.start();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-app.on('before-quit', () => runner?.cancelAll());
+app.on('before-quit', () => {
+  scheduler?.stop();
+  officeMod?.stop();
+  runner?.cancelAll();
+  browserMod?.stop();
+  toolsMod?.stop();
+});
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
