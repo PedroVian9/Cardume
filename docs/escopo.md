@@ -8,14 +8,22 @@ Os agentes, as skills e os workflows ficam num repositório compartilhado: um `g
 
 Dentro:
 - Projetos ligados a pastas do computador, com chats separados por projeto (como o Claude).
-- Aba de Agentes: criar e editar agentes (instruções, skills, motor e modelo).
+- Aba de Agentes: criar e editar agentes (instruções, skills, motor e modelo), cada um numa pasta escolhida ao criar.
 - Aba de Workflows: sequências simples de agentes.
-- Botão "Carregar": atualiza agentes, skills e workflows a partir do repositório de configuração.
+- Botão "Carregar": atualiza agentes, skills e workflows de uma pasta com Git (`git pull`).
+- Aba de Agenda: um agente ou workflow roda sozinho num projeto em horários escolhidos (só com o app aberto).
+- Aba de Navegador: navegador embutido com os logins feitos nele (Zendesk, Jira...), usado pelos agentes com `navegador:` e aberto também ao lado de qualquer conversa.
+- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, equipes, reuniões e jornal do dia).
+- Time de suporte: assistente que monta, numa pasta de agentes, o time que analisa chamados (Zendesk, código, SQL) e leva a correção até o PR,
+  com uma base igual para todas as equipes e um perfil com o que é de cada uma.
+- Conta do GitHub: login do `gh`/`git` da máquina ou token pessoal, para clonar e escolher repositórios.
+- Hub do time (subaba **Hub do time** das abas Agentes e Skills): pastas por produto onde o time publica, avalia, comenta e instala agentes e skills. Opcional, com servidor próprio (abaixo).
 
 Fora (não implementar):
-- Automações, rotinas, gatilhos agendados.
+- Gatilhos por evento (webhook, push, e-mail). A agenda é só por horário.
 - Conectores de e-mail, Slack e afins.
-- Servidor próprio ou sincronização em nuvem. Tudo é local; o compartilhamento é pelo Git.
+- Servidor próprio ou sincronização em nuvem para os dados do app. Tudo é local; o compartilhamento é pelo Git.
+  Única exceção: o hub do time, opcional, que só guarda os agentes e as skills publicados, as notas e os comentários.
 
 ## Projetos de referência
 
@@ -33,6 +41,7 @@ Antes de implementar algo, olhe como estes projetos resolveram:
   - Suporte a várias contas de Claude Code e Codex.
   - Export/import do time em arquivo Markdown (PR #136) como referência para o botão "Carregar".
 - O que NÃO trazer: canais, rotinas, conectores MCP, aprovações, memória, computador em Docker, browser.
+  A agenda, o navegador e a base de casos do Cardume são próprios, sem código de lá.
 
 ### OpenBot — referência de interface
 - Repositório: https://github.com/nightly-labs/openbot
@@ -41,6 +50,14 @@ Antes de implementar algo, olhe como estes projetos resolveram:
 - O que reaproveitar: o visual e a experiência, recriados do zero. Layout, hierarquia, espaçamentos,
   tipografia e a ideia de tema por tokens de cor (o README dele lista os tokens).
 - As bibliotecas que ele usa por baixo são livres e podem ser usadas: Kobalte (MIT) e Lucide (ISC).
+
+### AgentOps — projeto irmão
+- Repositório: https://github.com/Raikyr4/AgentOps
+- Licença: MIT. Partiu do Cardume 0.10.0, e o que cresceu lá voltou para cá: pastas de agentes, agenda, navegador, escritório virtual,
+  time de suporte, hub do time e a instalação dos CLIs pelo app. Origem registrada no `NOTICE`.
+- Ao trazer algo de lá: nomes do Cardume em tudo (`.cardume/`, `~/.cardume`, `CARDUME_*`, `cardume_*`) e a marca daqui.
+- O que NÃO trazer: Logs (Kibana), Ambientes e Qualidade (SonarQube). `logs:` e `sonar:` no frontmatter não têm efeito, mas `saveAgent` mantém as duas
+  chaves no arquivo (`CHAVES_MANTIDAS` em `src/core/config.ts`): a pasta pode ser compartilhada com quem usa.
 
 ## Stack
 
@@ -61,76 +78,7 @@ Antes de implementar algo, olhe como estes projetos resolveram:
   oficial (`claude auth login`, `codex login`) e checa o status, sem nunca ler os tokens (`src/engine/login.ts`).
   Na interface: uma tela de Contas com adicionar, logar, status e conta padrão de cada motor.
 
-## Interface
+## Interface, formatos e regras
 
-- Visual moderno e limpo, estilo ferramenta de dev. Referência principal: a interface do OpenBot,
-  recriada do zero (ver "Projetos de referência").
-- Layout em duas colunas:
-  - Esquerda: abas Projetos / Agentes / Workflows no topo, lista do item selecionado abaixo, botão "Carregar" fixo no rodapé com indicador de atualização disponível.
-  - Direita: conteúdo. Projetos → chat com seletor de agente ou workflow. Agentes → formulário. Workflows → lista de passos reordenável.
-- Tema escuro por padrão, cores definidas como tokens (canvas, sidebar, surface, text, textMuted, border, accent, success, warning, danger).
-
-## Repositório de configuração (versionado)
-
-O repositório do Cardume contém só o código da ferramenta. Agentes, skills e workflows NUNCA são commitados aqui.
-Cada equipe tem o próprio repositório de configuração, no GitHub da equipe. Na primeira vez, o Cardume pede a URL
-desse repositório, clona numa pasta local e guarda o caminho nos dados locais. Equipes diferentes podem usar
-repositórios diferentes.
-
-Estrutura esperada no repositório da equipe:
-
-```
-<repo-da-equipe>/
-  agents/       backend.md, frontend.md, qa.md
-  skills/       <nome>/SKILL.md
-  workflows/    corrigir-tarefa.yaml, novo-projeto.yaml
-```
-
-Agente (frontmatter + instruções em markdown):
-
-```markdown
----
-nome: backend
-motor: claude        # claude | codex
-modelo: opus
-skills: [backend, testes]
----
-Instruções do agente...
-```
-
-Workflow:
-
-```yaml
-nome: corrigir-tarefa
-passos:
-  - agente: backend
-  - agente: qa
-    modelo: sonnet   # override opcional
-```
-
-Regras:
-- Nada de contas, tokens ou dados pessoais no repositório de configuração.
-- "Carregar" = `git pull` no repositório de configuração + recarregar a lista + mostrar o que mudou.
-
-## Dados locais (não versionados)
-
-- URL e caminho local do repositório de configuração da equipe.
-- Mapeamento motor → conta, por máquina (ex.: `claude → conta-1`).
-- Projetos: nome + caminho da pasta.
-- Chats: mensagens no SQLite + ID da sessão do CLI, para continuar a conversa depois.
-
-## Regras de execução
-
-- Prioridade de modelo:
-  1. Rodando workflow: override do passo, senão o modelo do agente.
-  2. Agente chamado direto no chat: modelo selecionado no chat, de qualquer motor; o agente entra só com instruções e skills.
-- Workflow é sequencial: cada passo recebe o pedido original + a saída do passo anterior. Sem ramificações nem condições.
-- Os agentes rodam na pasta do projeto do chat.
-
-## Ordem de construção
-
-1. Motor do chat sem interface: rodar `claude` e `codex` numa pasta, ler o streaming, retomar sessão, alternar conta.
-2. Repositório de configuração + leitura de agentes, skills e workflows + botão "Carregar".
-3. Interface: layout de duas colunas, projetos e chats.
-4. Aba de Agentes (formulário que grava o arquivo).
-5. Aba de Workflows e execução sequencial.
+A interface, as pastas de agentes, os formatos de agente e workflow, os dados locais e as regras de execução estão no
+[CLAUDE.md](../CLAUDE.md), que é o que vale. Este arquivo fica só com o que o projeto é e o que fica de fora.

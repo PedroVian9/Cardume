@@ -1,10 +1,11 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, Flag, GitBranch, GripVertical, ListChecks, MessageSquareText, Plus, Trash2, X, Zap,
 } from 'lucide-react';
 import type { AnswerField, Condition, Config, FieldType, Operator, Recebe, Rule, Workflow, WorkflowStep } from '../../../shared/api';
 import {
-  describeCondition, FIELD_RE, FIELD_TYPES, formatValue, RECEBE, RECEBE_PADRAO, RESERVED_FIELDS, ruleProblem,
+  conditionAvailability, describeCondition, FIELD_RE, FIELD_TYPES, formatValue, freeFieldName, priorFields, RECEBE, RECEBE_PADRAO,
+  RESERVED_FIELDS, ruleProblem, type ConditionAvailability, type PriorField,
 } from '../../../core/workflow';
 import { cn, errMsg } from '@/lib/utils';
 import { Avatar, Tag } from './ui/avatar';
@@ -15,8 +16,10 @@ import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from './ui/menu';
 import { ENGINE_LABEL } from './EngineDot';
 import { ModelPicker } from './Pickers';
 import { FormShell } from './FormShell';
+import { FolderSelect } from './FolderSelect';
+import { defaultFolder, displayPath, scoped, useFolders } from '@/lib/folders';
 
-// Editor de workflow no jeito do OpenBot, mas em fila: um nó de início (o pedido do chat), os
+// Editor de workflow em fila: um nó de início (o pedido do chat), os
 // passos (cada um um agente) e o fim. Cada passo escolhe o que recebe, pode ter instrução própria,
 // pedir respostas estruturadas e só rodar se as regras sobre as respostas anteriores mandarem.
 // Nada de variáveis nem expressões digitadas: campos e valores saem de listas.
@@ -38,11 +41,10 @@ const TYPE_HINT: Record<FieldType, string> = {
 const RECEBE_LABEL: Record<Recebe, string> = { pedido: 'Pedido do chat', anterior: 'Saída do passo anterior', respostas: 'Respostas anteriores' };
 const OP_LABEL: Record<Operator, string> = { '=': 'é', '!=': 'não é', '>': 'maior que', '>=': 'pelo menos', '<': 'menor que', '<=': 'no máximo' };
 
-type PriorField = AnswerField & { passo: number };
-
 /** Mesma forma que o core grava: o que está vazio ou no padrão não vai para o arquivo. */
-function plainStep({ agente, modelo, esforco, instrucao, recebe, respostas, se }: StepRow): WorkflowStep {
+function plainStep({ agente, motor, modelo, esforco, instrucao, recebe, respostas, se }: StepRow): WorkflowStep {
   const out: WorkflowStep = { agente };
+  if (motor) out.motor = motor;
   if (modelo?.trim()) out.modelo = modelo.trim();
   if (esforco?.trim()) out.esforco = esforco.trim();
   if (instrucao?.trim()) out.instrucao = instrucao.trim();
@@ -67,20 +69,23 @@ function defaultRule(f: AnswerField): Rule {
   return { campo: f.nome, op: '=', valor: true };
 }
 
-/** Campos dos passos de cima, o mais novo vencendo quando o nome se repete. */
-function priorFields(passos: WorkflowStep[], i: number): PriorField[] {
-  const map = new Map<string, PriorField>();
-  passos.slice(0, i).forEach((q, j) => (q.respostas ?? []).filter((f) => f.nome.trim()).forEach((f) => map.set(f.nome, { ...f, passo: j + 1 })));
-  return [...map.values()];
+/** Quem virou o primeiro passo (ao mover ou tirar o de cima) perde a condição: o primeiro sempre roda. */
+function firstAlwaysRuns(antes: StepRow[], depois: StepRow[]): StepRow[] {
+  const [p, ...resto] = depois;
+  return p && p.key !== antes[0]?.key && p.se ? [{ ...p, se: undefined }, ...resto] : depois;
 }
 
-export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
+export function WorkflowEditor({ workflow, config, pastaInicial, onSaved, onDeleted }: {
   workflow?: Workflow;
   config: Config | null;
+  pastaInicial?: string;
   onSaved: (arquivo: string) => void;
   onDeleted: () => void;
 }) {
-  const agents = config?.agents ?? [];
+  const { folders, projects } = useFolders();
+  const [pasta, setPasta] = useState(() => workflow?.origem ?? defaultFolder(folders, projects, pastaInicial));
+  // Os passos usam os agentes da mesma pasta primeiro (é assim que o workflow roda).
+  const agents = scoped(config?.agents ?? [], pasta);
   const [nome, setNome] = useState(workflow?.nome ?? '');
   const [descricao, setDescricao] = useState(workflow?.descricao ?? '');
   const [passos, setPassos] = useState<StepRow[]>(() => (workflow?.passos ?? (agents[0] ? [{ agente: agents[0].nome }] : [])).map(withKey));
@@ -112,19 +117,30 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
       const n = [...ps];
       const [x] = n.splice(from, 1);
       n.splice(to, 0, x!);
-      return n;
+      return firstAlwaysRuns(ps, n);
     });
   };
+  const removeStep = (i: number) => setPassos((ps) => firstAlwaysRuns(ps, ps.filter((_, j) => j !== i)));
+  // Atalho da condição: o passo de cima passa a responder um campo sim/não novo e a condição deste já usa ele.
+  const askAnswer = (i: number) => setPassos((ps) => {
+    const f: AnswerField = { nome: freeFieldName(ps, 'seguir'), tipo: 'sim/nao' };
+    return ps.map((p, j) => {
+      if (j === i - 1) return { ...p, respostas: [...(p.respostas ?? []), f] };
+      if (j === i) return { ...p, se: { modo: p.se?.modo ?? 'todas', regras: [...(p.se?.regras ?? []), defaultRule(f)] } };
+      return p;
+    });
+  });
 
   const save = async () => {
     if (firstProblem >= 0) {
       setError(`Passo ${firstProblem + 1}: ${problems[firstProblem]}`);
       return;
     }
+    if (!pasta) return setError('Escolha a pasta onde o workflow vai ficar.');
     setSaving(true);
     setError(undefined);
     try {
-      const arquivo = await window.cardume.saveWorkflow({ nome: nome.trim(), descricao: descricao.trim() || undefined, passos: plain }, workflow?.arquivo);
+      const arquivo = await window.cardume.saveWorkflow(pasta, { nome: nome.trim(), descricao: descricao.trim() || undefined, passos: plain }, workflow?.arquivo);
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
       onSaved(arquivo);
@@ -136,7 +152,7 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
   };
 
   const remove = async () => {
-    if (!workflow || !confirm(`Apagar o workflow "${workflow.nome}" (${workflow.arquivo})?`)) return;
+    if (!workflow || !confirm(`Apagar o workflow "${workflow.nome}" (${workflow.local ?? workflow.arquivo})?`)) return;
     try {
       await window.cardume.deleteConfigFile(workflow.arquivo);
       onDeleted();
@@ -150,12 +166,12 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
       wide
       icon={<Avatar name={nome || 'workflow'} size={20} kind="workflow" />}
       title={workflow ? workflow.nome : 'Novo workflow'}
-      sub={workflow ? workflow.arquivo : `workflows/${nome.trim() || '<nome>'}.yaml`}
+      sub={displayPath(folders, projects, pasta, workflow?.local ?? `workflows/${nome.trim() || '<nome>'}.yaml`)}
       error={error}
       dirty={dirty}
       saving={saving}
       saved={saved}
-      canSave={!!nome.trim() && passos.length > 0}
+      canSave={!!nome.trim() && passos.length > 0 && !!pasta}
       onSave={save}
       extra={workflow && (
         <button onClick={remove} title="Apagar workflow" className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-danger-text">
@@ -163,6 +179,7 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
         </button>
       )}
     >
+      <FolderSelect what="o workflow" value={pasta} onChange={setPasta} fixed={!!workflow} onError={setError} />
       <div className="grid grid-cols-[220px_1fr] gap-3">
         <Field label="Nome">
           <Input value={nome} autoFocus={!workflow} placeholder="corrigir-tarefa" onChange={(e) => setNome(e.target.value.toLowerCase().replace(/\s+/g, '-'))} />
@@ -225,25 +242,28 @@ export function WorkflowEditor({ workflow, config, onSaved, onDeleted }: {
                         <MenuContent>
                           {agents.map((a) => (
                             <MenuItem key={a.nome} icon={<Avatar name={a.nome} size={22} />} hint={ENGINE_LABEL[a.motor]} checked={a.nome === p.agente}
-                              onSelect={() => setStep(i, { agente: a.nome, modelo: undefined, esforco: undefined })}>{a.titulo ?? a.nome}</MenuItem>
+                              onSelect={() => setStep(i, { agente: a.nome, motor: undefined, modelo: undefined, esforco: undefined })}>{a.titulo ?? a.nome}</MenuItem>
                           ))}
                         </MenuContent>
                       </MenuRoot>
                       {agent && (
-                        <ModelPicker motor={agent.motor} value={{ modelo: p.modelo, esforco: p.esforco }}
-                          fallback={{ modelo: agent.modelo, esforco: agent.esforco }} align="start"
-                          onChange={(v) => setStep(i, { modelo: v.modelo, esforco: v.esforco })} className="-ml-1 h-6 text-text-muted" />
+                        // O motor do passo pode ser outro que o do agente; o modelo do agente só vale no motor dele.
+                        <ModelPicker motor={p.motor ?? agent.motor} value={{ modelo: p.modelo, esforco: p.esforco }}
+                          fallback={{ modelo: agent.modelo, esforco: agent.esforco }} fallbackMotor={agent.motor} align="start"
+                          onChange={(v) => setStep(i, { modelo: v.modelo, esforco: v.esforco })}
+                          onMotorChange={(m, v) => setStep(i, { motor: m === agent.motor ? undefined : m, modelo: v.modelo, esforco: v.esforco })}
+                          className="-ml-1 h-6 text-text-muted" />
                       )}
                     </div>
                     <div className="flex items-center opacity-0 transition-opacity group-hover:opacity-100">
                       <IconBtn title="Subir" disabled={i === 0} onClick={() => move(i, i - 1)}><ArrowUp /></IconBtn>
                       <IconBtn title="Descer" disabled={i === passos.length - 1} onClick={() => move(i, i + 1)}><ArrowDown /></IconBtn>
-                      <IconBtn title="Tirar passo" onClick={() => setPassos((ps) => ps.filter((_, j) => j !== i))}><X /></IconBtn>
+                      <IconBtn title="Tirar passo" onClick={() => removeStep(i)}><X /></IconBtn>
                     </div>
                   </div>
 
-                  <StepDetails step={p} index={i} fields={fields} problem={problems[i]} onChange={(patch) => setStep(i, patch)}
-                    onRename={(antigo, novo) => renameField(i, antigo, novo)} />
+                  <StepDetails step={p} index={i} fields={fields} avail={conditionAvailability(passos, i)} problem={problems[i]}
+                    onChange={(patch) => setStep(i, patch)} onRename={(antigo, novo) => renameField(i, antigo, novo)} onAskAnswer={() => askAnswer(i)} />
                 </div>
               </div>
             );
@@ -278,6 +298,7 @@ function stepProblem(p: WorkflowStep, i: number, fields: PriorField[]): string |
   const recebe = p.recebe ?? RECEBE_PADRAO;
   const recebeAlgo = recebe.includes('pedido') || (i > 0 && recebe.includes('anterior')) || (fields.length > 0 && recebe.includes('respostas'));
   if (!p.instrucao?.trim() && !recebeAlgo) return 'o passo não recebe nada: escreva uma instrução ou marque o que ele recebe.';
+  if (i === 0 && (p.se?.expressao?.trim() || p.se?.regras.length)) return 'o primeiro passo sempre roda: tire a condição dele.';
   if (p.se && !p.se.expressao) {
     for (const r of p.se.regras) {
       const prob = ruleProblem(r, fields.find((f) => f.nome === r.campo));
@@ -288,17 +309,21 @@ function stepProblem(p: WorkflowStep, i: number, fields: PriorField[]): string |
 }
 
 /** Instrução, o que recebe, respostas e condição de um passo. As partes opcionais aparecem quando o usuário liga. */
-function StepDetails({ step, index, fields, problem, onChange, onRename }: {
+function StepDetails({ step, index, fields, avail, problem, onChange, onRename, onAskAnswer }: {
   step: StepRow;
   index: number;
   fields: PriorField[];
+  avail: ConditionAvailability;
   problem?: string;
   onChange: (patch: Partial<WorkflowStep>) => void;
   onRename: (antigo: string, novo: string) => void;
+  onAskAnswer: () => void;
 }) {
   const [open, setOpen] = useState<{ se: boolean; instrucao: boolean; respostas: boolean }>(() => ({
     se: !!step.se, instrucao: !!step.instrucao, respostas: !!step.respostas?.length,
   }));
+  // "+ Condição" clicado quando ainda não havia campo para usar: a regra padrão entra assim que houver.
+  const [wantsRule, setWantsRule] = useState(false);
   const condFields = fields.filter((f) => f.tipo !== 'texto');
   const recebe = step.recebe ?? RECEBE_PADRAO;
   const toggleRecebe = (r: Recebe) => onChange({ recebe: recebe.includes(r) ? recebe.filter((x) => x !== r) : RECEBE.filter((x) => x === r || recebe.includes(x)) });
@@ -317,14 +342,27 @@ function StepDetails({ step, index, fields, problem, onChange, onRename }: {
     if (f) setRegras([...se.regras, defaultRule(f)]);
   };
 
-  const toggles: { id: keyof typeof open; icon: ReactNode; label: string; disabled?: boolean; title?: string }[] = [
+  const temSe = !!(se.expressao?.trim() || se.regras.length);
+  const closeSe = () => { onChange({ se: undefined }); setOpen((o) => ({ ...o, se: false })); setWantsRule(false); };
+  // O que está à mostra. Respostas com campos e condição gravada aparecem sempre: nada que impede salvar fica escondido.
+  const shown = { instrucao: open.instrucao, respostas: open.respostas || campos.length > 0, se: open.se || !!step.se };
+
+  useEffect(() => {
+    if (!wantsRule || !avail.ok) return;
+    setWantsRule(false);
+    if (!step.se) onChange({ se: { modo: 'todas', regras: [defaultRule(avail.campos.at(-1)!)] } });
+  }, [wantsRule, avail.ok]);
+  // Virou o primeiro passo: o editor já tirou a condição, então a parte dela fecha junto.
+  useEffect(() => {
+    if (index !== 0) return;
+    setOpen((o) => (o.se ? { ...o, se: false } : o));
+    setWantsRule(false);
+  }, [index]);
+
+  const toggles: { id: keyof typeof open; icon: ReactNode; label: string; title?: string }[] = [
     { id: 'instrucao', icon: <MessageSquareText />, label: 'Instrução', title: 'O que este agente deve fazer neste passo' },
     { id: 'respostas', icon: <ListChecks />, label: 'Respostas', title: 'Campos que o agente devolve para os próximos passos' },
-    {
-      id: 'se', icon: <GitBranch />, label: 'Condição',
-      disabled: index === 0 || !condFields.length,
-      title: index === 0 ? 'O primeiro passo sempre roda.' : !condFields.length ? 'Nenhum passo acima pede respostas sim/não, número ou opções.' : 'Rodar só se as respostas anteriores mandarem',
-    },
+    { id: 'se', icon: <GitBranch />, label: 'Condição', title: 'Rodar só se as respostas anteriores mandarem' },
   ];
 
   return (
@@ -358,7 +396,7 @@ function StepDetails({ step, index, fields, problem, onChange, onRename }: {
         </Part>
       )}
 
-      {open.respostas && (
+      {shown.respostas && (
         <Part icon={<ListChecks />} label="Respostas" onClose={() => { onChange({ respostas: undefined }); setOpen((o) => ({ ...o, respostas: false })); }}>
           <p className="text-[11px] text-text-dim">O agente termina a resposta com estes campos. Os passos de baixo usam nas condições.</p>
           <div className="flex flex-col gap-2">
@@ -389,9 +427,18 @@ function StepDetails({ step, index, fields, problem, onChange, onRename }: {
         </Part>
       )}
 
-      {open.se && index > 0 && (
-        <Part icon={<GitBranch />} label="Só roda se" onClose={() => { onChange({ se: undefined }); setOpen((o) => ({ ...o, se: false })); }}>
-          {se.expressao ? (
+      {shown.se && (
+        <Part icon={<GitBranch />} label="Só roda se" onClose={closeSe}>
+          {!avail.ok && avail.motivo === 'primeiro-passo' ? (
+            <div className="flex flex-col gap-1.5">
+              {temSe && <code className="rounded-md bg-white/[0.04] px-2 py-1.5 font-mono text-xs text-text-secondary">{describeCondition(se)}</code>}
+              <p className="text-xs text-text-muted">
+                {temSe
+                  ? 'O primeiro passo sempre roda, então esta condição não vale aqui. Tire com o X para poder salvar.'
+                  : 'O primeiro passo sempre roda. A condição vale do passo 2 em diante e usa as respostas dos passos de cima.'}
+              </p>
+            </div>
+          ) : se.expressao ? (
             <div className="flex flex-col gap-1.5">
               <code className="rounded-md bg-white/[0.04] px-2 py-1.5 font-mono text-xs text-text-secondary">{se.expressao}</code>
               <p className="text-[11px] text-text-dim">Condição do formato antigo, que mistura “e” com “ou” e não cabe nas regras. Ela continua valendo até você refazer.</p>
@@ -402,6 +449,7 @@ function StepDetails({ step, index, fields, problem, onChange, onRename }: {
             </div>
           ) : (
             <>
+              {!avail.ok && <ConditionHint avail={avail} index={index} onAskAnswer={onAskAnswer} />}
               {se.regras.length > 1 && (
                 <div className="flex items-center gap-1.5 text-[11px] text-text-dim">
                   Rodar se
@@ -423,11 +471,13 @@ function StepDetails({ step, index, fields, problem, onChange, onRename }: {
                     onRemove={() => setRegras(se.regras.filter((_, z) => z !== k))} />
                 ))}
               </div>
-              <button onClick={addRule} disabled={!condFields.length}
-                className="flex h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-40">
-                <Plus className="size-3.5" /> Regra
-              </button>
-              <p className="text-[11px] text-text-dim">Se a condição der falso, o passo é pulado e o fluxo segue.</p>
+              {avail.ok && (
+                <button onClick={addRule}
+                  className="flex h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+                  <Plus className="size-3.5" /> Regra
+                </button>
+              )}
+              {(avail.ok || se.regras.length > 0) && <p className="text-[11px] text-text-dim">Se a condição der falso, o passo é pulado e o fluxo segue.</p>}
             </>
           )}
         </Part>
@@ -436,18 +486,46 @@ function StepDetails({ step, index, fields, problem, onChange, onRename }: {
       {problem && <p className="text-xs text-danger-text">{problem}</p>}
 
       <div className="flex flex-wrap gap-1">
-        {toggles.filter((t) => !open[t.id] || (t.id === 'se' && index === 0)).map((t) => (
-          <button key={t.id} disabled={t.disabled} title={t.title}
+        {toggles.filter((t) => !shown[t.id]).map((t) => (
+          <button key={t.id} title={t.title}
             onClick={() => {
               setOpen((o) => ({ ...o, [t.id]: true }));
               if (t.id === 'respostas' && !campos.length) onChange({ respostas: [{ nome: '', tipo: 'sim/nao' }] });
-              if (t.id === 'se' && !step.se && condFields[0]) onChange({ se: { modo: 'todas', regras: [defaultRule(condFields.at(-1)!)] } });
+              // Sem campo para usar, a parte abre com o motivo e o atalho; a regra padrão entra quando o campo aparecer.
+              if (t.id === 'se' && !step.se) {
+                if (avail.ok) onChange({ se: { modo: 'todas', regras: [defaultRule(avail.campos.at(-1)!)] } });
+                else if (index > 0) setWantsRule(true);
+              }
             }}
-            className="flex h-7 items-center gap-1.5 rounded-full border border-border-strong px-2.5 text-xs text-text-muted transition-colors hover:border-text-dim hover:text-text disabled:pointer-events-none disabled:opacity-35 [&_svg]:size-3.5">
+            className="flex h-7 items-center gap-1.5 rounded-full border border-border-strong px-2.5 text-xs text-text-muted transition-colors hover:border-text-dim hover:text-text [&_svg]:size-3.5">
             <Plus className="!size-3" />{t.icon}{t.label}
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Por que a condição ainda não tem campo para usar, e o atalho que resolve: pedir uma resposta sim/não ao passo de cima. */
+function ConditionHint({ avail, index, onAskAnswer }: {
+  avail: Extract<ConditionAvailability, { passo: number }>;
+  index: number;
+  onAskAnswer: () => void;
+}) {
+  const texto = avail.motivo === 'campo-sem-nome'
+    ? `O passo ${avail.passo} tem um campo de resposta sem nome. Dê um nome a ele em Respostas, lá em cima, e a regra aparece aqui.`
+    : avail.motivo === 'so-texto'
+      ? `Os passos de cima só pedem respostas de texto, que não entram em condições. Troque o tipo de um campo do passo ${avail.passo} para sim/não, número ou opções, ou peça uma resposta nova.`
+      : 'A condição usa as respostas sim/não, número ou opções dos passos de cima, e nenhum deles pede respostas ainda.';
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs text-text-muted">{texto}</p>
+      {avail.motivo !== 'campo-sem-nome' && (
+        <button onClick={onAskAnswer}
+          className="flex h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-accent-text hover:bg-surface-hover">
+          <Plus className="size-3.5" /> Pedir uma resposta sim/não ao passo {index}
+        </button>
+      )}
     </div>
   );
 }

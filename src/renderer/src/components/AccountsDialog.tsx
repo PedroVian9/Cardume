@@ -1,39 +1,39 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowUpCircle, CheckCircle2, Copy, ExternalLink, Globe, KeyRound, Loader2, LogIn, LogOut, MoreHorizontal, Plus, RefreshCw, Star, Trash2, X,
+  ArrowUpCircle, CheckCircle2, Globe, KeyRound, Loader2, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Star, Trash2, UserRound,
 } from 'lucide-react';
 import { PERMISSIONS, PERMISSION_HINT, PERMISSION_LABEL } from '@/lib/permissions';
 import type { PermissionLevel } from '../../../shared/api';
-import type { AccountInfo, AccountStatusInfo, AutoSwitchConfig, CliVersionInfo, EngineName, LoginProgressEvent } from '../../../shared/api';
+import type { AccountInfo, AccountStatusInfo, AutoSwitchConfig, CliVersionInfo, EngineName } from '../../../shared/api';
+import { cleanName, MAX_NAME } from '../../../shared/profile';
 import { cn, errMsg } from '@/lib/utils';
+import { useInstalls } from '@/lib/install';
 import { loadModels } from '@/lib/models';
 import { Dialog } from './ui/dialog';
 import { Input } from './ui/input';
 import { Group, Row, Section, Switch } from './ui/settings';
 import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { EngineIcon, ENGINE_LABEL } from './EngineDot';
+import { InstallEngine, LoginButtons, LoginPanel, type LoginState } from './EngineSetup';
+import { GithubSection } from './GithubSection';
 
 type StatusMap = Record<string, AccountStatusInfo | 'checking'>;
 const k = (a: { motor: string; nome: string }) => `${a.motor}/${a.nome}`;
 const accountName = (a: AccountInfo) => (a.maquina ? 'Login desta máquina' : a.nome);
 
-interface LoginState {
-  progress?: LoginProgressEvent;
-  dispositivo: boolean;
-}
-
 /**
- * Contas: adicionar, logar, status e conta padrão de cada motor. O login roda o CLI oficial em
- * segundo plano (como o OpenBot): o navegador abre sozinho e aqui aparece o endereço, o código do
+ * Contas: adicionar, renomear, logar, status e conta padrão de cada motor. O login roda o CLI oficial
+ * em segundo plano: o navegador abre sozinho e aqui aparece o endereço, o código do
  * dispositivo e, se o CLI pedir, um campo para colar o código. O Cardume nunca vê os tokens.
  */
-export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+export function AccountsDialog({ open, onOpenChange, nome, onRenameMe }: { open: boolean; onOpenChange: (o: boolean) => void; nome?: string; onRenameMe: (nome: string) => Promise<void> }) {
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [status, setStatus] = useState<StatusMap>({});
   const [versions, setVersions] = useState<Partial<Record<EngineName, CliVersionInfo>>>({});
   const [updating, setUpdating] = useState<EngineName>();
   const [logins, setLogins] = useState<Record<string, LoginState>>({});
   const [error, setError] = useState<string>();
+  const { concluidas } = useInstalls();
 
   const check = useCallback(async (a: AccountInfo) => {
     setStatus((s) => ({ ...s, [k(a)]: 'checking' }));
@@ -56,7 +56,7 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     setError(undefined);
     void reload();
     void window.cardume.cliVersions().then(setVersions).catch(() => {});
-  }, [open, reload]);
+  }, [open, reload, concluidas]);
 
   useEffect(() => window.cardume.onLoginProgress((ev) => {
     setLogins((l) => (l[k(ev)] ? { ...l, [k(ev)]: { ...l[k(ev)]!, progress: ev } } : l));
@@ -107,9 +107,10 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Contas" className="w-[min(620px,calc(100vw-32px))]"
-      description="Cada conta é uma pasta de login separada do CLI. O Cardume só chama o login oficial e nunca lê os tokens. Fica só nesta máquina.">
+      description="Cada conta é uma pasta de login separada do CLI. O Cardume só chama o login oficial e nunca lê os tokens dos CLIs. Fica só nesta máquina.">
       {error && <p className="selectable mb-3 whitespace-pre-wrap rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">{error}</p>}
       <div className="flex flex-col gap-6">
+        {nome && <MySection nome={nome} onRename={onRenameMe} />}
         {(['claude', 'codex'] as EngineName[]).map((motor) => (
           <EngineSection
             key={motor}
@@ -121,22 +122,18 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             status={status}
             logins={logins}
             onCheck={check}
-            onAdd={(nome, pasta) => act(() => window.cardume.addAccount(motor, nome, pasta))}
-            onQuickAdd={async () => {
-              // Um clique: nome automático, pasta nova e já abre o login no navegador.
-              const taken = new Set(accounts.filter((a) => a.motor === motor).map((a) => a.nome));
-              let n = 1;
-              while (taken.has(`conta-${n}`)) n++;
-              const nome = `conta-${n}`;
+            onAdd={async (nome, pasta) => {
+              // Erro volta para o formulário, que mostra a mensagem ali mesmo.
               setError(undefined);
-              try {
-                await window.cardume.addAccount(motor, nome);
-                await reload();
-              } catch (err) {
-                setError(errMsg(err));
-                return;
-              }
-              void login({ motor, nome, pasta: '', padrao: false });
+              await window.cardume.addAccount(motor, nome, pasta);
+              await reload();
+              // Pasta nova: já abre o login no navegador. Pasta existente: só confere se já está logada.
+              if (!pasta) void login({ motor, nome, pasta: '', padrao: false });
+            }}
+            onRename={async (a, novo) => {
+              setError(undefined);
+              await window.cardume.renameAccount(a.motor, a.nome, novo);
+              await reload();
             }}
             onLogin={login}
             onSubmitCode={(a, code) => void window.cardume.loginSubmit(a.motor, a.nome, code)}
@@ -146,8 +143,10 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             onRemove={(a) => confirm(`Tirar a conta "${a.nome}" do Cardume? A pasta de login continua no disco.`) && act(() => window.cardume.removeAccount(a.motor, a.nome))}
           />
         ))}
+        <GithubSection />
         <PermissionSection />
         <ApprovalSection />
+        <ReadFoldersSection />
         <AutoSwitchSection />
       </div>
     </Dialog>
@@ -156,7 +155,7 @@ export function AccountsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
 /**
  * Teto de permissão dos agentes nesta máquina. O agente pode pedir menos no arquivo dele;
- * vale sempre o menor. Fica só aqui, nunca no repositório da equipe.
+ * vale sempre o menor. Fica só aqui, nunca nas pastas de agentes.
  */
 function PermissionSection() {
   const [nivel, setNivel] = useState<PermissionLevel>();
@@ -182,7 +181,7 @@ function PermissionSection() {
           </button>
         ))}
       </Group>
-      <p className="px-1 text-xs text-text-dim">Vale para todos os agentes e chats desta máquina. A permissão é de quem usa, não vem do repositório da equipe.</p>
+      <p className="px-1 text-xs text-text-dim">Vale para todos os agentes e chats desta máquina. A permissão é de quem usa, não vem do arquivo do agente.</p>
     </Section>
   );
 }
@@ -228,6 +227,91 @@ function ApprovalSection() {
   );
 }
 
+/**
+ * Pastas que os agentes leem sem o cartão Aprovar leitura (Editar e Comandos), inclusive nos agendamentos,
+ * em que ninguém aprova. Só desta máquina; os arquivos de login e de credenciais continuam bloqueados.
+ */
+function ReadFoldersSection() {
+  const [saved, setSaved] = useState<string>();
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    void window.cardume.readFolders().then((pastas) => {
+      const text = pastas.join('\n');
+      setSaved(text);
+      setDraft(text);
+    }).catch((err) => setError(errMsg(err)));
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      const pastas = await window.cardume.setReadFolders(draft.split('\n').map((line) => line.trim()).filter(Boolean));
+      const text = pastas.join('\n');
+      setSaved(text);
+      setDraft(text);
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const add = async () => {
+    const pasta = await window.cardume.pickFolder('Pasta que os agentes podem ler sem pedir');
+    if (pasta) setDraft((d) => (d.trim() ? `${d.trimEnd()}\n${pasta}` : pasta));
+  };
+
+  return (
+    <Section title="Leitura liberada">
+      <p className="px-1 text-xs text-text-muted">
+        Nos níveis Editar e Comandos, os agentes leem estas pastas sem o cartão Aprovar leitura, inclusive nos agendamentos.
+        Use para a configuração que uma skill lê fora do projeto (como ~/.claude/minha-skill). Arquivos de login e de credenciais continuam bloqueados. Vale nesta máquina.
+      </p>
+      <textarea aria-label="Pastas que os agentes leem sem pedir" rows={3} value={draft}
+        placeholder="Uma pasta por linha (caminho completo)" disabled={saved === undefined || saving} onChange={(e) => setDraft(e.target.value)}
+        className="w-full rounded-md border border-border-strong bg-canvas px-3 py-2 font-mono text-sm text-text" />
+      {error && <p role="alert" className="px-1 text-xs text-danger-text">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <button onClick={() => void add()} disabled={saving || saved === undefined}
+          className="rounded-md border border-border-strong px-3 py-1.5 text-sm hover:bg-surface-hover disabled:opacity-50">Escolher pasta…</button>
+        <button onClick={() => void save()} disabled={saving || saved === undefined || draft === saved}
+          className="rounded-md border border-border-strong px-3 py-1.5 text-sm hover:bg-surface-hover disabled:opacity-50">Salvar pastas</button>
+      </div>
+    </Section>
+  );
+}
+
+/** Como a pessoa quer ser chamada: pedido no primeiro acesso, mudado aqui. */
+function MySection({ nome, onRename }: { nome: string; onRename: (nome: string) => Promise<void> }) {
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState<string>();
+  const save = async () => {
+    if (draft === undefined || !cleanName(draft)) return;
+    try { await onRename(draft); setDraft(undefined); setError(undefined); } catch (err) { setError(errMsg(err)); }
+  };
+  return (
+    <Section title="Você">
+      <Group>
+        {draft === undefined
+          ? <Row icon={<UserRound />} label={nome} sub="É assim que o Cardume chama você, aqui e no hub do time." chevron={false}
+              value={<button onClick={() => setDraft(nome)}
+                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+                <Pencil className="size-3.5" /> Mudar
+              </button>} />
+          : <form className="flex items-center gap-2 px-3 py-2.5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+              <Input aria-label="Seu nome ou apelido" value={draft} maxLength={MAX_NAME} autoFocus onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(undefined); setError(undefined); } }} />
+              <button type="button" onClick={() => { setDraft(undefined); setError(undefined); }} className="shrink-0 rounded-md px-3 py-1.5 text-sm text-text-muted hover:bg-surface-hover hover:text-text">Cancelar</button>
+              <button type="submit" disabled={!cleanName(draft)} className="shrink-0 rounded-md border border-border-strong px-3 py-1.5 text-sm hover:bg-surface-hover disabled:opacity-50">Salvar</button>
+            </form>}
+      </Group>
+      {error && <p role="alert" className="px-1 text-xs text-danger-text">{error}</p>}
+    </Section>
+  );
+}
+
 /** Troca automática de conta perto do limite da janela de 5 horas (vale para os dois motores). */
 function AutoSwitchSection() {
   const [cfg, setCfg] = useState<AutoSwitchConfig>();
@@ -268,7 +352,10 @@ function AutoSwitchSection() {
   );
 }
 
-function EngineSection({ motor, version, updating, onUpdate, accounts, status, logins, onCheck, onAdd, onQuickAdd, onLogin, onSubmitCode, onCancelLogin, onLogout, onDefault, onRemove }: {
+/** Nome de conta: minúsculas e hífen no lugar de espaço, como o cadastro exige. */
+const slug = (s: string) => s.toLowerCase().replace(/\s+/g, '-');
+
+function EngineSection({ motor, version, updating, onUpdate, accounts, status, logins, onCheck, onAdd, onRename, onLogin, onSubmitCode, onCancelLogin, onLogout, onDefault, onRemove }: {
   motor: EngineName;
   version?: CliVersionInfo;
   updating: boolean;
@@ -278,7 +365,7 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
   logins: Record<string, LoginState>;
   onCheck: (a: AccountInfo) => void;
   onAdd: (nome: string, pasta?: string) => Promise<void>;
-  onQuickAdd: () => Promise<void>;
+  onRename: (a: AccountInfo, novo: string) => Promise<void>;
   onLogin: (a: AccountInfo, dispositivo?: boolean) => void;
   onSubmitCode: (a: AccountInfo, code: string) => void;
   onCancelLogin: (a: AccountInfo) => void;
@@ -289,8 +376,53 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
   const [adding, setAdding] = useState(false);
   const [nome, setNome] = useState('');
   const [pasta, setPasta] = useState('');
+  const [usarPasta, setUsarPasta] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string>();
+  const [editing, setEditing] = useState<string>();
+  const [renameError, setRenameError] = useState<{ key: string; msg: string }>();
+  // Escolheu "Renomear": o foco fica no campo, e não volta para o botão do menu ao fechar.
+  const renameChosen = useRef(false);
   const home = motor === 'claude' ? '~/.claude' : '~/.codex';
   const registered = accounts.some((a) => !a.maquina);
+
+  // "+ Conta" abre o formulário já com um nome livre, que dá para trocar antes de entrar.
+  const openForm = () => {
+    if (adding) return setAdding(false);
+    const taken = new Set(accounts.map((a) => a.nome));
+    let n = 1;
+    while (taken.has(`conta-${n}`)) n++;
+    setNome(`conta-${n}`);
+    setPasta('');
+    setUsarPasta(false);
+    setFormError(undefined);
+    setAdding(true);
+  };
+
+  const submit = async () => {
+    setSaving(true);
+    setFormError(undefined);
+    try {
+      await onAdd(nome.trim(), (usarPasta && pasta.trim()) || undefined);
+      setAdding(false);
+    } catch (err) {
+      setFormError(errMsg(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const finishRename = async (a: AccountInfo, novo?: string) => {
+    setEditing(undefined);
+    const nomeNovo = novo?.trim();
+    if (!nomeNovo || nomeNovo === a.nome) return;
+    setRenameError(undefined);
+    try {
+      await onRename(a, nomeNovo);
+    } catch (err) {
+      setRenameError({ key: k(a), msg: errMsg(err) });
+    }
+  };
 
   return (
     <Section
@@ -300,20 +432,14 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
           {version?.versao && (
             <span className="font-mono text-[11px] text-text-dim" title={version.ultima ? `Última versão: ${version.ultima}` : undefined}>v{version.versao}</span>
           )}
-          <button onClick={() => void onQuickAdd()} title="Cria a conta e abre o login no navegador" className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
+          <button onClick={openForm} title={`Adicionar uma conta do ${ENGINE_LABEL[motor]}`} aria-expanded={adding}
+            className={cn('flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-text-muted hover:bg-surface-hover hover:text-text', adding && 'bg-surface-hover text-text')}>
             <Plus className="size-3.5" /> Conta
-          </button>
-          <button onClick={() => setAdding(!adding)} title="Escolher nome e pasta (ex.: reaproveitar um login existente)" className="h-6 rounded-md px-1.5 text-xs text-text-dim hover:bg-surface-hover hover:text-text">
-            avançado
           </button>
         </div>
       }
     >
-      {version && !version.instalado && (
-        <p className="rounded-lg bg-danger/12 px-3 py-2 text-sm text-danger-text">
-          O CLI “{motor}” não foi encontrado no PATH. Instale com <code className="font-mono text-xs">npm i -g {motor === 'claude' ? '@anthropic-ai/claude-code' : '@openai/codex'}</code>.
-        </p>
-      )}
+      {version && !version.instalado && <div className="rounded-lg border border-border bg-surface p-3"><InstallEngine motor={motor} /></div>}
       {version?.desatualizado && (
         <div className="flex items-center gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm">
           <ArrowUpCircle className="size-4 shrink-0 text-warning" />
@@ -331,14 +457,15 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
         {accounts.map((a) => {
           const st = status[k(a)];
           const lg = logins[k(a)];
+          const renaming = editing === k(a);
           return (
             <div key={k(a)} className="border-b border-border last:border-b-0">
               <div className="flex min-h-12 items-center gap-2.5 px-3 py-1.5">
                 <EngineIcon motor={motor} className="size-4" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 text-sm font-medium">
-                    {accountName(a)}
-                    {a.padrao && registered && <Star className="size-3 fill-warning text-warning" />}
+                    {renaming ? <RenameInput initial={a.nome} onDone={(novo) => void finishRename(a, novo)} /> : accountName(a)}
+                    {a.padrao && registered && !renaming && <Star className="size-3 fill-warning text-warning" />}
                   </div>
                   <div className="selectable truncate font-mono text-[11px] text-text-dim" title={a.pasta}>{a.pasta}</div>
                 </div>
@@ -349,16 +476,20 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
                     <><Loader2 className="size-3.5 animate-spin text-text-muted" /><span className="text-text-muted">verificando</span></>
                   ) : st.loggedIn ? (
                     <><CheckCircle2 className="size-3.5 shrink-0 text-success" /><span className="truncate text-success" title={st.detail}>{st.detail}</span></>
+                  ) : version && !version.instalado ? (
+                    <span className="text-text-dim">instale primeiro</span>
                   ) : (
                     <LoginButtons motor={motor} onLogin={(d) => onLogin(a, d)} />
                   )}
                 </span>
+                {!renaming && (
                 <MenuRoot>
                   <MenuTrigger asChild>
-                    <button className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text"><MoreHorizontal className="size-4" /></button>
+                    <button title={`Opções de ${accountName(a)}`} className="flex size-7 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text"><MoreHorizontal className="size-4" /></button>
                   </MenuTrigger>
-                  <MenuContent align="end">
+                  <MenuContent align="end" onCloseAutoFocus={(e) => { if (renameChosen.current) { renameChosen.current = false; e.preventDefault(); } }}>
                     {!a.padrao && !a.maquina && <MenuItem icon={<Star />} onSelect={() => onDefault(a)}>Usar como padrão</MenuItem>}
+                    {!a.maquina && !lg && <MenuItem icon={<Pencil />} onSelect={() => { renameChosen.current = true; setRenameError(undefined); setEditing(k(a)); }}>Renomear</MenuItem>}
                     <MenuItem icon={<Globe />} onSelect={() => onLogin(a)}>Entrar pelo navegador</MenuItem>
                     {motor === 'codex' && <MenuItem icon={<KeyRound />} onSelect={() => onLogin(a, true)}>Entrar com código do dispositivo</MenuItem>}
                     <MenuItem icon={<RefreshCw />} onSelect={() => onCheck(a)}>Verificar status</MenuItem>
@@ -371,29 +502,41 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
                     )}
                   </MenuContent>
                 </MenuRoot>
+                )}
               </div>
-              {lg && <LoginPanel motor={motor} state={lg} onSubmit={(c) => onSubmitCode(a, c)} onCancel={() => onCancelLogin(a)} />}
+              {renameError?.key === k(a) && <p role="alert" className="selectable px-3 pb-2 text-xs text-danger-text">{renameError.msg}</p>}
+              {lg && <div className="mx-3 mb-3"><LoginPanel motor={motor} state={lg} onSubmit={(c) => onSubmitCode(a, c)} onCancel={() => onCancelLogin(a)} /></div>}
             </div>
           );
         })}
         {adding && (
           <form
-            className={cn('flex flex-col gap-2 p-3', accounts.length > 0 && 'border-t border-border')}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await onAdd(nome.trim(), pasta.trim() || undefined);
-              setNome('');
-              setPasta('');
-              setAdding(false);
-            }}
+            className={cn('flex flex-col gap-2.5 p-3', accounts.length > 0 && 'border-t border-border')}
+            onSubmit={(e) => { e.preventDefault(); void submit(); }}
           >
-            <div className="flex gap-2">
-              <Input autoFocus value={nome} onChange={(e) => setNome(e.target.value.toLowerCase().replace(/\s+/g, '-'))} placeholder="nome (ex.: conta-2)" className="h-8 w-40 text-sm" />
-              <Input value={pasta} onChange={(e) => setPasta(e.target.value)} placeholder={`pasta (vazio = nova · ${home} = login atual)`} className="h-8 flex-1 font-mono text-xs" />
-            </div>
-            <div className="flex justify-end gap-1.5">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-text-muted">Nome da conta</span>
+              <Input autoFocus onFocus={(e) => e.currentTarget.select()} value={nome} onChange={(e) => setNome(slug(e.target.value))}
+                placeholder="ex.: pessoal, trabalho" className="h-8 text-sm" />
+            </label>
+            {usarPasta ? (
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-text-muted">Pasta de login que já existe (vazio = pasta nova)</span>
+                <Input autoFocus value={pasta} onChange={(e) => setPasta(e.target.value)} placeholder={`${home} = login atual do ${ENGINE_LABEL[motor]}`} className="h-8 font-mono text-xs" />
+              </label>
+            ) : (
+              <button type="button" onClick={() => setUsarPasta(true)} className="self-start px-0.5 text-xs text-text-dim hover:text-text">
+                Usar uma pasta de login que já existe
+              </button>
+            )}
+            {formError && <p role="alert" className="selectable text-xs text-danger-text">{formError}</p>}
+            <div className="flex items-center justify-end gap-1.5">
+              <span className="mr-auto text-[11px] text-text-dim">Minúsculas, números e hífen.</span>
               <button type="button" onClick={() => setAdding(false)} className="h-7 rounded-full px-3 text-xs text-text-muted hover:bg-surface-hover hover:text-text">Cancelar</button>
-              <button type="submit" disabled={!nome.trim()} className="h-7 rounded-full bg-light px-3 text-xs font-semibold text-light-fg hover:bg-white disabled:opacity-35">Adicionar</button>
+              <button type="submit" disabled={!nome.trim() || saving} className="flex h-7 items-center gap-1.5 rounded-full bg-light px-3 text-xs font-semibold text-light-fg hover:bg-white disabled:opacity-35">
+                {saving && <Loader2 className="size-3.5 animate-spin" />}
+                {usarPasta && pasta.trim() ? 'Adicionar' : 'Adicionar e entrar'}
+              </button>
             </div>
           </form>
         )}
@@ -403,57 +546,30 @@ function EngineSection({ motor, version, updating, onUpdate, accounts, status, l
   );
 }
 
-function LoginButtons({ motor, onLogin }: { motor: EngineName; onLogin: (dispositivo?: boolean) => void }) {
+/** Campo de renomear no lugar do nome: Enter ou sair do campo salva, Esc cancela (sem fechar a janela). */
+function RenameInput({ initial, onDone }: { initial: string; onDone: (novo?: string) => void }) {
+  const [value, setValue] = useState(initial);
+  const input = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
+  const finish = (novo?: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(novo);
+  };
   return (
-    <span className="flex items-center gap-1">
-      <button onClick={() => onLogin(false)} className="flex items-center gap-1.5 rounded-full bg-light px-2.5 py-1 font-semibold text-light-fg hover:bg-white">
-        <LogIn className="size-3.5" /> Entrar
-      </button>
-      {motor === 'codex' && (
-        <button onClick={() => onLogin(true)} title="Entrar com código do dispositivo" className="flex items-center gap-1 rounded-full px-2 py-1 text-text-muted hover:bg-surface-hover hover:text-text">
-          <KeyRound className="size-3.5" /> Código
-        </button>
-      )}
-    </span>
-  );
-}
-
-/** Progresso do login: o que o CLI mandou abrir, o código do dispositivo e, se pedido, o campo de código. */
-function LoginPanel({ motor, state, onSubmit, onCancel }: { motor: EngineName; state: LoginState; onSubmit: (code: string) => void; onCancel: () => void }) {
-  const [code, setCode] = useState('');
-  const p = state.progress;
-  return (
-    <div className="mx-3 mb-3 flex flex-col gap-2.5 rounded-lg border border-border bg-canvas p-3 text-sm">
-      <div className="flex items-start gap-2">
-        <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-accent" />
-        <div className="flex-1">
-          {state.dispositivo
-            ? <>Abra o endereço abaixo e digite o código para conectar o {ENGINE_LABEL[motor]}.</>
-            : <>O navegador foi aberto para você entrar no {ENGINE_LABEL[motor]}. Termine o login lá e volte aqui.</>}
-        </div>
-        <button onClick={onCancel} title="Cancelar login" className="flex size-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text"><X className="size-3.5" /></button>
-      </div>
-      {p?.code && (
-        <div className="flex items-center gap-2">
-          <span className="selectable rounded-md bg-surface px-3 py-1.5 font-mono text-lg font-semibold tracking-[0.2em]">{p.code}</span>
-          <button onClick={() => void navigator.clipboard.writeText(p.code!)} className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-text-muted hover:bg-surface-hover hover:text-text">
-            <Copy className="size-3.5" /> Copiar
-          </button>
-        </div>
-      )}
-      {p?.url && (
-        <a href={p.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1.5 text-xs text-accent hover:underline">
-          <ExternalLink className="size-3.5 shrink-0" />
-          <span className="truncate">{p.url}</span>
-        </a>
-      )}
-      {p?.needsCode && (
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (code.trim()) { onSubmit(code); setCode(''); } }}>
-          <Input autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="Cole aqui o código que apareceu no navegador" className="h-8 flex-1 font-mono text-xs" />
-          <button type="submit" disabled={!code.trim()} className="h-8 rounded-full bg-light px-3 text-xs font-semibold text-light-fg hover:bg-white disabled:opacity-35">Enviar</button>
-        </form>
-      )}
-      {!p?.url && !p?.code && <p className="text-xs text-text-dim">Esperando o {motor}…</p>}
-    </div>
+    <input
+      ref={input}
+      data-local-escape
+      aria-label="Novo nome da conta"
+      value={value}
+      onChange={(e) => setValue(slug(e.target.value))}
+      onBlur={() => finish(value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); finish(value); }
+        if (e.key === 'Escape') { e.preventDefault(); finish(undefined); }
+      }}
+      className="h-6 w-48 min-w-0 rounded-sm bg-canvas px-1.5 text-sm font-medium outline-none ring-1 ring-border-strong"
+    />
   );
 }

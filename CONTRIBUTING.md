@@ -6,7 +6,7 @@ Obrigado pelo interesse! Algumas combinações para a contribuição andar rápi
 
 - Leia o [CLAUDE.md](CLAUDE.md): ele tem o escopo, as decisões de arquitetura e o que fica de fora.
 - Siga os [padrões de desenvolvimento](docs/padroes.md): testes, CHANGELOG, documentação, commits e o checklist de pronto.
-  Recursos fora do escopo (automações agendadas, conectores, servidor ou nuvem) não serão aceitos.
+  Recursos fora do escopo (gatilhos por evento, conectores ou nuvem) não serão aceitos.
 - Para mudanças grandes, abra uma issue antes para combinar a abordagem.
 
 ## Ambiente
@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-Requer Node 22.18 ou mais novo e Git. Para usar o app de verdade, `claude` e/ou `codex` instalados e logados.
+Requer Node 22.18 ou mais novo e Git. Para usar o app de verdade, `claude` e/ou `codex` logados (o próprio app instala os dois).
 
 ## Antes de abrir o PR
 

@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { markdownBlocks } from '@/lib/markdown-blocks';
 import { looksLikePath } from '../../../shared/attachments';
 import { errMsg } from '@/lib/utils';
 
@@ -51,22 +52,26 @@ function InlineCode({ children }: { children: ReactNode }) {
   return <OpenLink alvo={text} className="md-path"><code>{children}</code></OpenLink>;
 }
 
+// Fora do componente: com funções novas a cada desenho, o React montaria os links e códigos do zero.
+const PLUGINS = [remarkGfm];
+const COMPONENTES: Components = {
+  a: ({ href, children }) => !href || WEB.test(href)
+    ? <a href={href} target="_blank" rel="noreferrer">{children}</a>
+    : <OpenLink alvo={href}>{children}</OpenLink>,
+  code: ({ className, children }) => className ? <code className={className}>{children}</code> : <InlineCode>{children}</InlineCode>,
+};
+// O padrão apaga tudo que não é http/mailto (inclusive C:\pasta\arquivo): a decisão fica no OpenLink.
+const mantem = (url: string) => url;
+
+const Corpo = memo(function Corpo({ text }: { text: string }) {
+  return <ReactMarkdown remarkPlugins={PLUGINS} urlTransform={mantem} components={COMPONENTES}>{text}</ReactMarkdown>;
+});
+
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return (
-    <div className="md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        // O padrão apaga tudo que não é http/mailto (inclusive C:\pasta\arquivo): a decisão fica no OpenLink.
-        urlTransform={(url) => url}
-        components={{
-          a: ({ href, children }) => !href || WEB.test(href)
-            ? <a href={href} target="_blank" rel="noreferrer">{children}</a>
-            : <OpenLink alvo={href}>{children}</OpenLink>,
-          code: ({ className, children }) => className ? <code className={className}>{children}</code> : <InlineCode>{children}</InlineCode>,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
+  return <div className="md"><Corpo text={text} /></div>;
+});
+
+/** Resposta que ainda está chegando: os blocos prontos ficam como estão e só o último é lido de novo. */
+export const LiveMarkdown = memo(function LiveMarkdown({ text }: { text: string }) {
+  return <div className="md">{markdownBlocks(text).map((b, i) => <Corpo key={i} text={b} />)}</div>;
 });

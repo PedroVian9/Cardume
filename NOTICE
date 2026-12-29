@@ -10,6 +10,14 @@ https://github.com/eduwxyz/tucano
 Licensed under the Apache License, Version 2.0 (texto em LICENSES/Apache-2.0.txt).
 Arquivos adaptados: src/engine/platform.ts.
 
+AgentOps
+https://github.com/Raikyr4/AgentOps
+Licensed under the MIT License. Copyright (c) 2026 Raiky Novaes.
+Partiu do Cardume 0.10.0. Vieram de lá, com os nomes trocados: pastas de agentes (src/core/library.ts), agenda, navegador embutido
+(src/core/browser, src/main/browser*.ts), escritório virtual (src/core/office, src/shared/office*.ts), hub do time (src/hub, src/core/hub.ts),
+time de suporte (src/core/support-*.ts, src/shared/support-*.ts, resources/support-tools), ponte de skills, base de casos,
+instalação dos CLIs (src/engine/install.ts) e as telas correspondentes em src/renderer.
+
 Lobe Icons (@lobehub/icons-static-svg)
 https://github.com/lobehub/lobe-icons
 Licensed under the MIT License. Copyright (c) 2023 LobeHub.

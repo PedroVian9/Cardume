@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Store } from '../src/core/db.ts';
 import { extractQuestion } from '../src/core/question.ts';
 import { Runner, buildInstructions, mentionedAgent } from '../src/core/runner.ts';
-import type { RunEvent } from '../src/core/runner.ts';
+import type { RunEvent, RunnerDeps } from '../src/core/runner.ts';
 import type { Config } from '../src/core/config.ts';
 import type { EngineEvent, RunOptions } from '../src/engine/types.ts';
 
@@ -29,13 +29,17 @@ const config: Config = {
   agents: [
     { nome: 'backend', motor: 'claude', modelo: 'opus', skills: ['api'], instrucoes: 'Cuide da API.', arquivo: 'agents/backend.md' },
     { nome: 'qa', motor: 'codex', modelo: 'gpt-5', skills: [], instrucoes: 'Teste.', arquivo: 'agents/qa.md' },
+    { nome: 'cacador', motor: 'claude', skills: [], instrucoes: 'Ache bugs.', arquivo: 'agents/cacador.md' },
   ],
   skills: [{ nome: 'api', descricao: 'REST', conteudo: 'Use JSON.', pasta: '/skills/api', arquivo: 'skills/api/SKILL.md' }],
-  workflows: [{ nome: 'corrigir', passos: [{ agente: 'backend' }, { agente: 'qa', modelo: 'sonnet' }], arquivo: 'workflows/corrigir.yaml' }],
+  workflows: [
+    { nome: 'corrigir', passos: [{ agente: 'backend' }, { agente: 'qa', modelo: 'sonnet' }], arquivo: 'workflows/corrigir.yaml' },
+    { nome: 'caca', passos: [{ agente: 'cacador' }, { agente: 'qa' }], arquivo: 'workflows/caca.yaml' },
+  ],
   problemas: [],
 };
 
-function setup(script: (opts: RunOptions, n: number) => EngineEvent[]) {
+function setup(script: (opts: RunOptions, n: number) => EngineEvent[], extra: Partial<RunnerDeps> = {}) {
   const store = new Store(':memory:');
   const calls: RunOptions[] = [];
   const events: RunEvent[] = [];
@@ -53,6 +57,7 @@ function setup(script: (opts: RunOptions, n: number) => EngineEvent[]) {
       calls.push(opts);
       for (const e of script(opts, calls.length)) yield e;
     },
+    ...extra,
   });
   const proj = store.addProject('api', pasta);
   return { store, runner, calls, events, proj };
@@ -299,7 +304,7 @@ test('conversas sem projeto têm histórico, pasta e sessão próprios', async (
   assert.deepEqual(store.searchMessages('exclusivo', 40, 'outra-equipe'), []);
   assert.throws(() => store.updateChat(chat.id, { alvo: { tipo: 'agente', nome: 'qa' } }), /pertence ao agente/);
   store.renameChatAgent('equipe', 'backend', 'backend-novo');
-  assert.deepEqual(store.getChat(chat.id)?.alvo, { tipo: 'agente', nome: 'backend-novo' });
+  assert.deepEqual(store.getChat(chat.id)?.alvo, { tipo: 'agente', nome: 'backend-novo', pasta: 'equipe' });
   assert.equal(store.getSession(chat.id, 'agente')?.sessionId, 's3');
   store.deleteProject(proj.id);
   assert.equal(store.getChat(normal.id), undefined);
@@ -664,4 +669,226 @@ test('troca de conta: o turno novo leva a conversa anterior no prompt', async ()
   await runner.send(chat.id, 'e agora, concorda?');
   assert.equal(calls[2]!.sessionId, undefined);
   assert.match(calls[2]!.prompt, /## Conversa até aqui[\s\S]*analise o login[\s\S]*resposta 1[\s\S]*concorda\?[\s\S]*resposta 2[\s\S]*## Pedido atual\ne agora, concorda\?$/);
+});
+
+test('agente com navegador: um acesso por turno, encerrado no fim, e retomado após pergunta', async () => {
+  const pedidos: { chatId: string; agente: string; permissao: string; sites?: string[] }[] = [];
+  let soltos = 0;
+  let n = 0;
+  const comNavegador: Config = {
+    ...config,
+    agents: [...config.agents, { nome: 'suporte', motor: 'claude', skills: [], navegador: { sites: ['zendesk.com'] }, instrucoes: 'Analise chamados.', arquivo: 'agents/suporte.md' }],
+    workflows: [...config.workflows, { nome: 'chamados', passos: [{ agente: 'suporte' }, { agente: 'qa' }], arquivo: 'workflows/chamados.yaml' }],
+  };
+  const { store, runner, calls, proj } = setup((_o, i) => (i === 1 ? [{ type: 'done', text: question }] : [{ type: 'done', text: 'ok' }]), {
+    config: () => comNavegador,
+    browserAccess: (req) => {
+      pedidos.push({ chatId: req.chatId, agente: req.agente, permissao: req.permissao, sites: req.navegador.sites });
+      const token = `t${++n}`;
+      return { server: { name: 'cardume_navegador', url: 'http://127.0.0.1:1/mcp', token }, instructions: 'Navegador do Cardume.', release: () => { soltos++; } };
+    },
+  });
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'suporte' });
+  await runner.send(chat.id, 'analise o chamado 1');
+  assert.equal(calls[0]!.mcpServers?.[0]?.token, 't1');
+  assert.match(calls[0]!.instructions!, /Analise chamados\.[\s\S]*Navegador do Cardume\./);
+  assert.equal(soltos, 1, 'o acesso acaba com o turno, mesmo parando numa pergunta');
+  // a resposta à pergunta retoma com navegador
+  await runner.send(chat.id, 'Teste');
+  assert.equal(calls[1]!.mcpServers?.[0]?.token, 't2');
+  assert.equal(soltos, 2);
+  assert.deepEqual(pedidos[0], { chatId: chat.id, agente: 'suporte', permissao: 'editar', sites: ['zendesk.com'] });
+
+  // workflow: só o passo do agente com navegador recebe o servidor
+  const wf = store.createChat(proj.id, { tipo: 'workflow', nome: 'chamados' });
+  await runner.send(wf.id, 'chamados de hoje');
+  assert.equal(calls[2]!.mcpServers?.[0]?.token, 't3');
+  assert.equal(calls[3]!.mcpServers, undefined, 'o qa não tem navegador');
+  assert.equal(soltos, 3);
+
+  // agente sem navegador não pede acesso
+  const outro = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(outro.id, 'oi');
+  assert.equal(pedidos.length, 3);
+  assert.equal(calls.at(-1)!.mcpServers, undefined);
+
+  // falha ao abrir o acesso não derruba o turno
+  const quebrado = setup(() => [{ type: 'done', text: 'ok' }], { config: () => comNavegador, browserAccess: () => { throw new Error('porta ocupada'); } });
+  const c2 = quebrado.store.createChat(quebrado.proj.id, { tipo: 'agente', nome: 'suporte' });
+  await quebrado.runner.send(c2.id, 'oi');
+  assert.equal(quebrado.calls.length, 1);
+  assert.equal(quebrado.calls[0]!.mcpServers, undefined);
+  assert.ok(quebrado.store.listMessages(c2.id).some((m) => m.papel === 'info' && /navegador não está disponível neste turno: porta ocupada/.test(m.texto)));
+  store.close();
+});
+
+test('agente com casos: ferramentas do Cardume num servidor próprio, junto com o navegador, encerradas no fim', async () => {
+  const pedidos: { casos?: string; permissao: string }[] = [];
+  let soltos = 0;
+  const comExtras: Config = {
+    ...config,
+    agents: [...config.agents, {
+      nome: 'analista', motor: 'claude', skills: [], origem: pasta, navegador: { modo: 'leitura' }, casos: true,
+      instrucoes: 'Analise chamados.', arquivo: 'agents/analista.md',
+    }],
+  };
+  const { store, runner, calls, proj } = setup(() => [{ type: 'done', text: 'ok', usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 900, cacheCreationTokens: 40 } }], {
+    config: () => comExtras,
+    browserAccess: () => ({ server: { name: 'cardume_navegador', url: 'http://127.0.0.1:1/mcp', token: 'nav' }, release: () => { soltos++; } }),
+    toolsAccess: (req) => {
+      pedidos.push({ casos: req.casos, permissao: req.permissao });
+      return { server: { name: 'cardume_ferramentas', url: 'http://127.0.0.1:2/mcp', token: 'ferr' }, instructions: 'Ferramentas do Cardume.', release: () => { soltos++; } };
+    },
+  });
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'analista' });
+  await runner.send(chat.id, 'chamado 10');
+  assert.deepEqual(calls[0]!.mcpServers?.map((s) => s.token), ['nav', 'ferr']);
+  assert.match(calls[0]!.instructions!, /Ferramentas do Cardume\./);
+  assert.deepEqual(pedidos[0], { casos: join(pasta, '.cardume'), permissao: 'editar' });
+  assert.equal(soltos, 2);
+  const resposta = store.listMessages(chat.id).find((m) => m.papel === 'assistant')!;
+  assert.deepEqual(resposta.uso, { entrada: 10, saida: 5, cacheLida: 900, cacheCriada: 40 });
+
+  // agente sem casos não pede as ferramentas
+  const outro = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(outro.id, 'oi');
+  assert.equal(pedidos.length, 1);
+  store.close();
+});
+
+test('limite de ações: o Cardume para o turno do agente que passa do teto, e o workflow para junto', async () => {
+  const tool = (id: string, name = 'Read'): EngineEvent => ({ type: 'tool', id, name, input: { file_path: `/x/${id}` } });
+  const comLimite: Config = {
+    ...config,
+    agents: [...config.agents, { nome: 'curioso', motor: 'claude', skills: [], limite: { acoes: 2 }, instrucoes: 'Leia tudo.', arquivo: 'agents/curioso.md' }],
+    workflows: [...config.workflows, { nome: 'leitura', passos: [{ agente: 'curioso' }, { agente: 'qa' }], arquivo: 'workflows/leitura.yaml' }],
+  };
+  // mesma ação repetida (início + detalhe) conta uma vez
+  const { store, runner, calls, proj } = setup(() => [
+    { type: 'session', sessionId: 's1' }, tool('a'), tool('a'), tool('b'), { type: 'text', text: 'lendo...' }, tool('c'), tool('d'), { type: 'done', text: 'não devia chegar aqui' },
+  ], { config: () => comLimite });
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'curioso' });
+  await runner.send(chat.id, 'leia o projeto');
+  const m = store.listMessages(chat.id).find((x) => x.papel === 'assistant')!;
+  assert.equal(m.interrompido, true);
+  assert.match(m.texto, /lendo\.\.\.[\s\S]*passou do limite de 2 ações/);
+  assert.equal(m.ferramentas?.length, 3);
+  assert.equal(m.uso?.acoes, 3);
+  assert.equal(store.getSession(chat.id, 'agente:curioso')?.sessionId, 's1', 'dá para continuar na mesma sessão');
+
+  const wf = store.createChat(proj.id, { tipo: 'workflow', nome: 'leitura' });
+  await runner.send(wf.id, 'leia');
+  assert.equal(calls.length, 2, 'o qa não roda depois do corte');
+  store.close();
+});
+
+test('download do navegador: pergunta na conversa, vale no nível Editar, passa direto no Total e nunca em Só leitura', async () => {
+  const comNavegador: Config = {
+    ...config,
+    agents: [...config.agents, { nome: 'suporte', motor: 'claude', skills: [], navegador: {}, instrucoes: 'Analise chamados.', arquivo: 'agents/suporte.md' }],
+  };
+  const rodar = async (nivel: 'leitura' | 'editar' | 'total', responder?: boolean) => {
+    let aprovar: ((texto: string, pasta: string) => Promise<boolean>) | undefined;
+    let cwd: string | undefined;
+    const pedidos: unknown[] = [];
+    let runner!: Runner;
+    const store = new Store(':memory:');
+    runner = new Runner({
+      store,
+      config: () => comNavegador,
+      permissionCeiling: () => nivel,
+      accountDir: async () => undefined,
+      approvalTimeoutMs: 5_000,
+      emit: (e) => {
+        if (e.tipo !== 'approval' || !e.pedido) return;
+        pedidos.push(e.pedido);
+        if (responder !== undefined) runner.answerApproval(e.chatId, e.pedido.id, responder);
+      },
+      browserAccess: (req) => {
+        aprovar = req.aprovar;
+        cwd = req.cwd;
+        return { server: { name: 'cardume_navegador', url: 'http://127.0.0.1:1/mcp', token: 't' }, release: () => {} };
+      },
+      runTurn: async function* () {
+        const ok = await aprovar!('Baixar planilha.xlsx (2 KB) de empresa.zendesk.com para downloads/planilha.xlsx', pasta);
+        yield { type: 'done', text: ok ? 'baixou' : 'negado' };
+      },
+    });
+    const proj = store.addProject('api', pasta);
+    const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'suporte' });
+    await runner.send(chat.id, 'baixe a planilha');
+    const resposta = store.listMessages(chat.id).at(-1)?.texto;
+    store.close();
+    return { resposta, pedidos, cwd };
+  };
+
+  const editar = await rodar('editar', true);
+  assert.equal(editar.resposta, 'baixou');
+  assert.equal(editar.cwd, pasta);
+  assert.equal(editar.pedidos.length, 1);
+  assert.match(JSON.stringify(editar.pedidos[0]), /"tipo":"download"/);
+  assert.equal((await rodar('editar', false)).resposta, 'negado');
+
+  const total = await rodar('total');
+  assert.equal(total.resposta, 'baixou');
+  assert.equal(total.pedidos.length, 0, 'Total não pergunta');
+
+  const leitura = await rodar('leitura', true);
+  assert.equal(leitura.resposta, 'negado');
+  assert.equal(leitura.pedidos.length, 0);
+});
+
+test('skills do agente: as pastas vão ao CLI como pastas extras (arquivos de apoio sem pedir permissão)', async () => {
+  const { store, runner, calls, proj } = setup(() => [{ type: 'done', text: 'ok' }]);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  await runner.send(chat.id, 'oi');
+  assert.deepEqual(calls[0]!.addDirs, ['/skills/api']);
+  const qa = store.createChat(proj.id, { tipo: 'agente', nome: 'qa' });
+  await runner.send(qa.id, 'oi');
+  assert.equal(calls[1]!.addDirs, undefined, 'agente sem skills não recebe pastas');
+  store.close();
+});
+
+test('@agente e motor do chat com pastas de agentes: vale o da pasta da conversa, com as skills e o navegador dele', async () => {
+  const outra = mkdtempSync(join(tmpdir(), 'cardume-outra-'));
+  const skill = (origem: string, conteudo: string) => ({ nome: 'regras', descricao: '', conteudo, pasta: join(origem, 'skills', 'regras'), arquivo: join(origem, 'skills', 'regras', 'SKILL.md'), origem });
+  const agente = (origem: string, nome: string, instrucoes: string) => ({ nome, motor: 'claude' as const, modelo: 'opus', esforco: 'high', skills: ['regras'], navegador: {}, instrucoes, arquivo: join(origem, 'agents', `${nome}.md`), origem });
+  const cfg: Config = {
+    agents: [agente(outra, 'qa', 'QA de fora.'), agente(outra, 'dev', 'Dev de fora.'), agente(pasta, 'qa', 'QA do projeto.'), agente(pasta, 'dev', 'Dev do projeto.')],
+    skills: [skill(outra, 'Regra de fora.'), skill(pasta, 'Regra do projeto.')], workflows: [], problemas: [],
+  };
+  const acessos: string[] = [];
+  const { store, runner, calls, proj } = setup(() => [{ type: 'done', text: 'ok' }], {
+    config: () => cfg,
+    browserAccess: (req) => { acessos.push(req.agente); return { server: { name: 'cardume_navegador', url: 'http://127.0.0.1:1/mcp', token: 't' }, release: () => {} }; },
+  });
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'dev' });
+  await runner.send(chat.id, '@qa confere');
+  assert.match(calls[0]!.instructions!, /QA do projeto\.[\s\S]*Regra do projeto\./);
+  assert.doesNotMatch(calls[0]!.instructions!, /de fora/);
+  assert.deepEqual(acessos, ['qa'], 'o agente chamado usa o navegador dele');
+  store.updateChat(chat.id, { motor: 'codex' });
+  await runner.send(chat.id, 'e agora');
+  assert.equal(calls[1]!.engine, 'codex');
+  assert.equal(calls[1]!.model, undefined, 'o modelo do agente é do outro motor');
+  assert.equal(calls[1]!.effort, undefined);
+  assert.match(calls[1]!.instructions!, /Dev do projeto\./);
+  store.close();
+});
+
+test('workflow parado no limite de ações do último passo não conta como concluído', async () => {
+  const tool = (id: string): EngineEvent => ({ type: 'tool', id, name: 'Read', input: { file_path: id } });
+  const cfg: Config = {
+    ...config,
+    agents: [{ nome: 'curioso', motor: 'claude', skills: [], limite: { acoes: 1 }, instrucoes: 'Leia.', arquivo: 'agents/curioso.md' }],
+    workflows: [{ nome: 'ler', passos: [{ agente: 'curioso' }], arquivo: 'workflows/ler.yaml' }],
+  };
+  const { store, runner, calls, proj } = setup((_o, i) => (i === 1 ? [tool('a'), tool('b'), { type: 'done', text: 'x' }] : [{ type: 'done', text: 'fim' }]), { config: () => cfg });
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'ler' });
+  await runner.send(chat.id, 'leia tudo');
+  await runner.send(chat.id, 'continue');
+  assert.equal(calls.length, 2, 'a mensagem depois do corte roda');
+  await runner.send(chat.id, 'mais uma');
+  assert.equal(calls.length, 2, 'concluído: mensagem solta não recomeça');
+  store.close();
 });

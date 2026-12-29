@@ -101,11 +101,9 @@ export function askServerFile(): string {
   return file;
 }
 
-/** `--mcp-config` com o servidor da pergunta. No Electron, o próprio executável roda como Node. */
-export function askMcpConfig(): string {
-  return JSON.stringify({ mcpServers: { [ASK_SERVER]: {
-    command: process.execPath, args: [askServerFile()], env: { ELECTRON_RUN_AS_NODE: '1' },
-  } } });
+/** O servidor da pergunta no formato do `--mcp-config`. No Electron, o próprio executável roda como Node. */
+export function askMcpServer(): { command: string; args: string[]; env: Record<string, string> } {
+  return { command: process.execPath, args: [askServerFile()], env: { ELECTRON_RUN_AS_NODE: '1' } };
 }
 
 /** Converte a chamada da ferramenta no bloco `pergunta` que o runner já sabe ler. */

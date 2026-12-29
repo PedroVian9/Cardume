@@ -20,8 +20,12 @@ export interface AccountChoice {
   aviso?: string;
 }
 
-/** Uso da janela curta (5 horas, ou a mais curta que o CLI informar). undefined = não deu para ler. */
+/**
+ * Quanto a conta está "cheia" para a troca: a janela curta, ou 100 quando o crédito do mês acabou
+ * (conta enterprise por crédito não tem janela; crédito parcial não força troca, ele é mensal).
+ */
 export function shortWindowPct(u: UsageInfo | undefined): number | undefined {
+  if (u?.credito?.esgotado) return 100;
   if (!u || u.erro || !u.janelas.length) return undefined;
   const w = u.janelas.find((j) => j.minutos === 300) ?? u.janelas[0]!;
   // Leitura guardada de uma janela que já renovou não diz mais nada.
@@ -58,7 +62,8 @@ export async function chooseAccount(
   if (nomes.length < 2) return base;
 
   const limite = opts.limite ?? LIMITE_TROCA;
-  const pctPadrao = shortWindowPct(await usage(base.dir));
+  const usoPadrao = await usage(base.dir);
+  const pctPadrao = shortWindowPct(usoPadrao);
   if (pctPadrao === undefined || pctPadrao < limite) return base;
 
   const outras = nomes.filter((n) => n !== padrao);
@@ -70,11 +75,13 @@ export async function chooseAccount(
     const pct = shortWindowPct(leituras[i]);
     if (pct === undefined || pct >= limite) continue;
     const jaEstava = dirOf(n) === opts.preferir;
+    const motivo = usoPadrao?.credito?.esgotado
+      ? `está sem crédito no mês`
+      : `está em ${Math.round(pctPadrao)}% da janela de 5 horas`;
     return {
       dir: dirOf(n),
       nome: n,
-      aviso: jaEstava ? undefined
-        : `A conta "${padrao}" do ${motor} está em ${Math.round(pctPadrao)}% da janela de 5 horas: este turno roda na conta "${n}" (${Math.round(pct)}%).`,
+      aviso: jaEstava ? undefined : `A conta "${padrao}" do ${motor} ${motivo}: este turno roda na conta "${n}" (${Math.round(pct)}%).`,
     };
   }
   return base;

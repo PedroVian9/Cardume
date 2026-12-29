@@ -84,10 +84,10 @@ test('claude: streaming de texto, ferramenta e resultado final', async () => {
   const events = await collect({ engine: 'claude', prompt: 'oi', cwd: workDir, bin: fakeBin });
 
   assert.deepEqual(events.map((e) => e.type), ['session', 'text', 'text', 'tool', 'done']);
-  assert.equal(events.filter((e) => e.type === 'text').map((e: any) => e.text).join(''), 'Olá, Pedro.');
+  assert.equal(events.filter((e) => e.type === 'text').map((e: any) => e.text).join(''), 'Olá, Ana.');
   const done = events.at(-1) as any;
   assert.equal(done.sessionId, 'sess-claude-1');
-  assert.equal(done.text, 'Olá, Pedro.');
+  assert.equal(done.text, 'Olá, Ana.');
   assert.deepEqual(done.usage, { inputTokens: 120, outputTokens: 8 });
 });
 
@@ -102,10 +102,14 @@ test('claude: monta o comando com sessão, modelo, instruções e conta', async 
   assert.equal(r.cwd, workDir);
   assert.equal(r.claudeConfigDir, '/contas/claude-2');
   const a: string[] = r.args;
-  assert.equal(a[a.indexOf('-p') + 1], 'continua');
+  // No nível Editar o pedido vai como mensagem JSON pela entrada padrão, depois da troca inicial (aprovação de gravações).
+  assert.equal(r.stdin, 'continua');
+  assert.ok(!a.includes('continua'));
+  assert.equal(a[a.indexOf('--permission-prompt-tool') + 1], 'stdio');
   assert.equal(a[a.indexOf('--resume') + 1], 'sess-claude-1');
   assert.equal(a[a.indexOf('--model') + 1], 'opus');
-  assert.equal(a[a.indexOf('--append-system-prompt') + 1], 'Você é o agente backend.');
+  // No Editar a nota do nível vem antes das instruções do agente.
+  assert.match(a[a.indexOf('--append-system-prompt') + 1]!, /^Permissão desta máquina: Editar arquivos\..*\n\nVocê é o agente backend\.$/s);
   assert.equal(a[a.indexOf('--output-format') + 1], 'stream-json');
 });
 
@@ -173,7 +177,7 @@ test('contas: padrão, conta escolhida, sem config e conta inexistente', () => {
 test('prompt e instruções longos não vão na linha de comando (limite do Windows)', async () => {
   const { getAdapter } = await import('../src/engine/run.ts');
   const longo = 'x'.repeat(20_000);
-  const c = getAdapter('claude').buildCommand({ engine: 'claude', prompt: longo, cwd: '.', instructions: longo });
+  const c = getAdapter('claude').buildCommand({ engine: 'claude', prompt: longo, cwd: '.', instructions: longo, permission: 'total' });
   assert.equal(c.stdin, longo);
   assert.ok(!c.args.includes(longo));
   assert.equal(c.args[c.args.indexOf('-p') + 1], '--output-format');
@@ -185,8 +189,15 @@ test('prompt e instruções longos não vão na linha de comando (limite do Wind
   assert.equal(x.args.at(-1), '-');
   assert.equal(x.stdin, `Seja breve.\n\n---\n\n${longo}`);
 
-  const curto = getAdapter('claude').buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.' });
+  const curto = getAdapter('claude').buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', permission: 'total' });
   assert.equal(curto.stdin, undefined);
+  assert.equal(curto.args[curto.args.indexOf('-p') + 1], 'oi');
+
+  // Editar e Comandos: o pedido nunca vai na linha de comando; o runTurn manda como JSON depois da troca inicial.
+  const host = getAdapter('claude').buildCommand({ engine: 'claude', prompt: longo, cwd: '.' });
+  assert.equal(host.stdin, undefined);
+  assert.ok(!host.args.includes(longo));
+  assert.equal(host.args[host.args.indexOf('--input-format') + 1], 'stream-json');
 });
 
 test('runTurn entrega o prompt longo pela entrada padrão', async () => {
@@ -213,8 +224,24 @@ test('ferramenta perguntar: oferecida só com ask, e a chamada vira bloco pergun
   assert.deepEqual(extractQuestion(texto), { texto: 'Antes.', pergunta: { pergunta: 'Qual?', opcoes: ['A', 'B'], descricoes: ['x', ''], multipla: true } });
 });
 
+test('perguntar convive com os servidores do Cardume: uma configuração MCP e uma lista de liberadas, em todo nível', () => {
+  for (const permission of ['leitura', 'editar', 'comandos', 'total'] as const) {
+    const { args } = claudeAdapter.buildCommand({
+      engine: 'claude', prompt: 'oi', cwd: '.', ask: true, permission,
+      mcpServers: [{ name: 'cardume_navegador', url: 'http://127.0.0.1:1/mcp', token: 'segredo' }],
+    });
+    assert.equal(args.filter((a) => a === '--mcp-config').length, 1);
+    const texto = args[args.indexOf('--mcp-config') + 1]!;
+    assert.deepEqual(Object.keys(JSON.parse(texto).mcpServers).sort(), ['cardume', 'cardume_navegador']);
+    assert.ok(!args.join(' ').includes('segredo'), 'o token só vai no ambiente');
+    assert.equal(args.filter((a) => a === '--allowedTools').length, permission === 'total' ? 0 : 1);
+    if (permission !== 'total') for (const t of ['mcp__cardume__perguntar', 'mcp__cardume__plano', 'mcp__cardume_navegador']) assert.ok(args.includes(t), `${t} no ${permission}`);
+  }
+});
+
 test('servidor MCP da pergunta responde initialize, tools/list e tools/call', async () => {
-  const file = (JSON.parse(claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', ask: true }).args.at(-1)!) as any).mcpServers.cardume.args[0] as string;
+  const { args } = claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', ask: true });
+  const file = (JSON.parse(args[args.indexOf('--mcp-config') + 1]!) as any).mcpServers.cardume.args[0] as string;
   const child = spawn(process.execPath, [file], { stdio: ['pipe', 'pipe', 'ignore'] });
   const lines: any[] = [];
   const done = new Promise<void>((resolve) => {

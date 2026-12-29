@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Dialog as D } from 'radix-ui';
-import { Bot, FolderOpen, MessageSquare, Plus, Search, Sparkles, Workflow as WorkflowIcon } from 'lucide-react';
+import { Bot, Building2, FolderOpen, MessageSquare, Plus, Search, Sparkles, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Chat, Config, MessageHit, Project } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { chatSelection, type Selection } from './Sidebar';
@@ -58,6 +58,7 @@ export function CommandPalette({ open, onOpenChange, projects, chats, agentChats
     const add = (xs: Item[]) => out.push(...xs.slice(0, q ? MAX_POR_GRUPO : 5));
 
     if (!q) add([{ id: 'novo', grupo: 'Ações', icon: <Plus />, titulo: 'Nova sessão', sub: 'Ctrl+N', go: { tab: 'projetos', novo: true } }]);
+    add(([['Escritório virtual', undefined], ['Quadro de tarefas', 'quadro'], ['Equipes de agentes', 'equipes'], ['Reuniões e grupos', 'conversas'], ['Jornal do dia', 'jornal']] as const).filter(([t]) => (q ? has(t) : !t.includes(' de ') && t !== 'Jornal do dia' && t !== 'Reuniões e grupos')).map(([titulo, officeTela]) => ({ id: `o:${titulo}`, grupo: 'Escritório', icon: <Building2 />, titulo, go: { tab: 'escritorio', officeTela } as Selection })));
     const porTitulo = todos.filter((c) => has(c.titulo, chatLabel(c)));
     const vistos = new Set(porTitulo.map((c) => c.id));
     add([
@@ -67,7 +68,7 @@ export function CommandPalette({ open, onOpenChange, projects, chats, agentChats
       })),
     ]);
     add(projects.filter((p) => has(p.nome, p.pasta)).map((p) => ({ id: `p:${p.id}`, grupo: 'Projetos', icon: <FolderOpen />, titulo: p.nome, sub: `Nova sessão · ${p.pasta}`, go: { tab: 'projetos', projectId: p.id, novo: true } })));
-    add((config?.agents ?? []).filter((a) => has(a.nome, a.titulo, a.instrucoes)).map((a) => ({ id: `a:${a.arquivo}`, grupo: 'Agentes', icon: <Bot />, titulo: a.titulo ?? a.nome, sub: 'Abrir chat', go: { tab: 'agentes', agentName: a.nome } })));
+    add((config?.agents ?? []).filter((a) => has(a.nome, a.titulo, a.instrucoes)).map((a) => ({ id: `a:${a.arquivo}`, grupo: 'Agentes', icon: <Bot />, titulo: a.titulo ?? a.nome, sub: 'Abrir chat', go: { tab: 'agentes', agentName: a.nome, agentPasta: a.origem } })));
     add((config?.skills ?? []).filter((k) => has(k.nome, k.descricao)).map((k) => ({ id: `k:${k.arquivo}`, grupo: 'Skills', icon: <Sparkles />, titulo: k.nome, sub: k.descricao, go: { tab: 'skills', skillFile: k.arquivo } as Selection })));
     add((config?.workflows ?? []).filter((w) => has(w.nome, w.descricao, ...w.passos.map((p) => p.agente))).map((w) => ({
       id: `w:${w.arquivo}`, grupo: 'Workflows', icon: <WorkflowIcon />, titulo: w.nome, sub: w.passos.map((p) => p.agente).join(' → '), go: { tab: 'workflows', workflowFile: w.arquivo },

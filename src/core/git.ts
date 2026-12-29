@@ -7,16 +7,27 @@ import { dirname, join } from 'node:path';
 import { REPO_TEMPLATE } from '../shared/template.ts';
 import { countChanges, diffConfig, readConfig } from './config.ts';
 import type { ConfigChanges, ConfigProblem } from './config.ts';
+import { redact } from './github.ts';
+
+// Autenticação extra do Git (token do GitHub ligado no Cardume), definida pelo processo principal.
+let authEnv: () => Record<string, string> | undefined = () => undefined;
+let authSecret: () => string | undefined = () => undefined;
+
+/** Liga as variáveis de autenticação do Git (ou desliga, sem argumentos). O segredo só serve para limpar mensagens. */
+export function setGitAuth(env?: () => Record<string, string> | undefined, secret?: () => string | undefined): void {
+  authEnv = env ?? (() => undefined);
+  authSecret = secret ?? (() => undefined);
+}
 
 export function git(cwd: string, args: string[], timeout = 120_000): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('git', args, {
       cwd, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024,
       // Nunca abrir prompt de senha escondido: falha e mostra a mensagem.
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...authEnv() },
     }, (err, stdout, stderr) => {
       if (err) {
-        const msg = String(stderr || err.message).trim();
+        const msg = redact(String(stderr || err.message).trim(), authSecret());
         reject(new Error(msg || `git ${args[0]} falhou`));
       } else resolve(String(stdout));
     });
@@ -80,7 +91,8 @@ export interface RepoStatus {
 }
 
 /** `git fetch` + quanto falta puxar. Não muda nenhum arquivo. */
-export async function repoStatus(dir: string, fetch = true): Promise<RepoStatus> {
+/** `paths`: só conta como alteração local o que estiver nesses caminhos (relativos a `dir`). */
+export async function repoStatus(dir: string, fetch = true, paths?: string[]): Promise<RepoStatus> {
   let fetchError: string | undefined;
   if (fetch) {
     try {
@@ -98,10 +110,13 @@ export async function repoStatus(dir: string, fetch = true): Promise<RepoStatus>
     const [a, b] = out.split(/\s+/).map(Number);
     ahead = a ?? 0;
     behind = b ?? 0;
+    // Só os commits que mexem nesses caminhos contam como "não enviados".
+    if (paths?.length && ahead) ahead = Number((await git(dir, ['rev-list', '--count', '@{u}..HEAD', '--', ...paths])).trim()) || 0;
+    if (paths?.length && behind) behind = Number((await git(dir, ['rev-list', '--count', 'HEAD..@{u}', '--', ...paths])).trim()) || 0;
   } catch {
     hasUpstream = false;
   }
-  const dirty = (await git(dir, ['status', '--porcelain']).catch(() => ''))
+  const dirty = (await git(dir, ['status', '--porcelain', ...(paths?.length ? ['--', ...paths] : [])]).catch(() => ''))
     .split('\n').map((l) => l.trimEnd()).filter(Boolean).map((l) => l.slice(3));
   return { behind, ahead, dirty, branch, fetchError, hasUpstream };
 }

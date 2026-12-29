@@ -7,39 +7,58 @@ import { effortLabel, findModel, loadModels, modelLabel, useModels } from '@/lib
 import { Avatar } from './ui/avatar';
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuSeparator, MenuTrigger } from './ui/menu';
 import { EngineIcon, ENGINE_LABEL } from './EngineDot';
+import { findItem, folderLabel, samePath, useFolders } from '@/lib/folders';
 
-export const targetKey = (t: ChatTarget) => `${t.tipo}:${'motor' in t ? t.motor : t.nome}`;
+export const targetKey = (t: ChatTarget) => `${t.tipo}:${'motor' in t ? t.motor : t.nome}${'pasta' in t && t.pasta ? `@${t.pasta.replace(/\\/g, '/').toLowerCase()}` : ''}`;
+
+/** O item do menu é o alvo atual? Alvo antigo sem pasta: o item que responde de fato (o da pasta de contexto primeiro). */
+const isCurrent = <T extends { nome: string; origem?: string }>(value: ChatTarget, tipo: 'agente' | 'workflow', item: T, list: T[], contexto?: string) =>
+  value.tipo === tipo && value.nome === item.nome && (value.pasta ? samePath(value.pasta, item.origem) : findItem(list, value.nome, contexto) === item);
 
 /** Menu de quem responde no chat: agentes, workflows ou o CLI direto. */
-export function TargetMenu({ config, value, onChange, children, align = 'start', side }: {
+export function TargetMenu({ config, value, onChange, children, align = 'start', side, plan = true, pasta }: {
   config: Config | null;
   value: ChatTarget;
   onChange: (t: ChatTarget) => void;
   children: ReactNode;
   align?: 'start' | 'end';
   side?: 'top' | 'bottom';
+  /** Mostrar o modo Planejar (não serve para execução sem ninguém olhando, como a agenda). */
+  plan?: boolean;
+  /** Pasta onde um alvo sem pasta é resolvido (a do projeto da conversa). */
+  pasta?: string;
 }) {
   const cur = targetKey(value);
+  const { folders, projects } = useFolders();
+  // Nome repetido em mais de uma pasta: a pasta aparece ao lado para diferenciar.
+  const repetido = (list: { nome: string }[], nome: string) => list.filter((x) => x.nome === nome).length > 1;
+  const pastaDe = (origem?: string) => folderLabel(folders, projects, origem);
   return (
     <MenuRoot>
       <MenuTrigger asChild>{children}</MenuTrigger>
-      <MenuContent align={align} side={side} className="w-[340px]">
+      <MenuContent align={align} side={side} className="w-[340px] max-h-[min(680px,var(--radix-dropdown-menu-content-available-height))]">
         {!!config?.agents.length && <MenuLabel>Agentes</MenuLabel>}
         {config?.agents.map((a) => (
-          <MenuItem key={a.nome} large icon={<Avatar name={a.nome} size={24} />} hint={ENGINE_LABEL[a.motor]} checked={cur === `agente:${a.nome}`}
-            onSelect={() => onChange({ tipo: 'agente', nome: a.nome })}>{a.titulo ?? a.nome}</MenuItem>
+          <MenuItem key={a.arquivo} large icon={<Avatar name={a.nome} size={24} />} checked={isCurrent(value, 'agente', a, config.agents, pasta)}
+            hint={repetido(config.agents, a.nome) ? `${pastaDe(a.origem)} · ${ENGINE_LABEL[a.motor]}` : ENGINE_LABEL[a.motor]}
+            onSelect={() => onChange({ tipo: 'agente', nome: a.nome, ...(a.origem ? { pasta: a.origem } : {}) })}>{a.titulo ?? a.nome}</MenuItem>
         ))}
         {!!config?.workflows.length && <><MenuSeparator /><MenuLabel>Workflows</MenuLabel></>}
         {config?.workflows.map((w) => (
-          <MenuItem key={w.nome} icon={<WorkflowIcon />} hint={`${w.passos.length} passos`} checked={cur === `workflow:${w.nome}`}
-            onSelect={() => onChange({ tipo: 'workflow', nome: w.nome })}>{w.nome}</MenuItem>
+          <MenuItem key={w.arquivo} icon={<WorkflowIcon />} checked={isCurrent(value, 'workflow', w, config.workflows, pasta)}
+            hint={repetido(config.workflows, w.nome) ? `${pastaDe(w.origem)} · ${w.passos.length} passos` : `${w.passos.length} passos`}
+            onSelect={() => onChange({ tipo: 'workflow', nome: w.nome, ...(w.origem ? { pasta: w.origem } : {}) })}>{w.nome}</MenuItem>
         ))}
-        <MenuSeparator />
-        <MenuLabel>Planejar</MenuLabel>
-        {ENGINES.map((m) => (
-          <MenuItem key={m} icon={<EngineIcon motor={m} />} checked={cur === `planejar:${m}`}
-            onSelect={() => onChange({ tipo: 'planejar', motor: m })}>Planejar com {ENGINE_LABEL[m]}</MenuItem>
-        ))}
+        {plan && (
+          <>
+            <MenuSeparator />
+            <MenuLabel>Planejar</MenuLabel>
+            {ENGINES.map((m) => (
+              <MenuItem key={m} icon={<EngineIcon motor={m} />} checked={cur === `planejar:${m}`}
+                onSelect={() => onChange({ tipo: 'planejar', motor: m })}>Planejar com {ENGINE_LABEL[m]}</MenuItem>
+            ))}
+          </>
+        )}
         <MenuSeparator />
         <MenuLabel>Sem agente</MenuLabel>
         {(['claude', 'codex'] as EngineName[]).map((m) => (
@@ -63,11 +82,13 @@ const ENGINES: EngineName[] = ['claude', 'codex'];
  * Seletor de modelo: motores num trilho à esquerda, busca, modelos com versão e descrição,
  * e o esforço no rodapé (só os níveis que o modelo escolhido aceita).
  */
-export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente', onChange, onMotorChange, disabled, align = 'end', variant = 'pill', className }: {
+export function ModelPicker({ motor, value, fallback, fallbackMotor, fallbackFrom = 'do agente', onChange, onMotorChange, disabled, align = 'end', variant = 'pill', className }: {
   motor: EngineName;
   value: ModelChoice;
   /** O que vale quando nada foi escolhido aqui (o modelo e o esforço do agente). */
   fallback?: ModelChoice;
+  /** Motor do fallback (padrão: o próprio). Em outro motor ele não vale, mas o Padrão desse motor continua mostrando de onde vem. */
+  fallbackMotor?: EngineName;
   fallbackFrom?: string;
   onChange: (v: ModelChoice) => void;
   /** Sem isto, o motor fica fixo. */
@@ -91,14 +112,16 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
     }
   }, [open, motor]);
 
+  const fbMotor = fallbackMotor ?? motor;
+  const fb = fbMotor === motor ? fallback : undefined;
   const list = catalog[motor];
-  const effModel = value.modelo ?? fallback?.modelo;
-  const effEffort = value.esforco ?? fallback?.esforco;
+  const effModel = value.modelo ?? fb?.modelo;
+  const effEffort = value.esforco ?? fb?.esforco;
   const info = findModel(list, effModel);
   const label = effModel ? modelLabel(list, effModel) : modelLabel(list, undefined);
 
   const choose = (m: EngineName, modelo: string | undefined) => {
-    const next = m === motor ? findModel(catalog[m], modelo ?? fallback?.modelo) : findModel(catalog[m], modelo);
+    const next = m === motor ? findModel(catalog[m], modelo ?? fb?.modelo) : findModel(catalog[m], modelo);
     // Esforço que o novo modelo não aceita volta para o padrão.
     const esforco = value.esforco && next?.esforcos.includes(value.esforco) ? value.esforco : undefined;
     if (m !== motor) onMotorChange?.(m, { modelo, esforco: undefined });
@@ -121,7 +144,7 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
         >
           <EngineIcon motor={motor} />
           <span className="truncate">{label}</span>
-          {!value.modelo && fallback?.modelo && <span className="shrink-0 text-text-dim">· {fallbackFrom}</span>}
+          {!value.modelo && fb?.modelo && <span className="shrink-0 text-text-dim">· {fallbackFrom}</span>}
           {effEffort && (
             variant === 'pill'
               ? <span className="shrink-0 font-normal text-text-muted">{effortLabel(effEffort)}</span>
@@ -175,10 +198,10 @@ export function ModelPicker({ motor, value, fallback, fallbackFrom = 'do agente'
             setQ={setQ}
             searchRef={search}
             selected={rail === motor ? value.modelo : '\u0000'}
-            fallback={rail === motor ? fallback : undefined}
+            fallback={rail === fbMotor ? fallback : undefined}
             fallbackFrom={fallbackFrom}
             onPick={(id) => choose(rail, id)}
-            effort={rail === motor ? { info, value: value.esforco, fallback: fallback?.esforco, onChange: (e) => onChange({ modelo: value.modelo, esforco: e }) } : undefined}
+            effort={rail === motor ? { info, value: value.esforco, fallback: fb?.esforco, onChange: (e) => onChange({ modelo: value.modelo, esforco: e }) } : undefined}
             onClose={() => setOpen(false)}
           />
         </P.Content>

@@ -1,5 +1,37 @@
 # Changelog
 
+## Próxima versão
+
+- **Primeiro acesso mais simples.** O Cardume pergunta só o seu nome ou apelido e abre, sem pedir repositório. O nome fica neste computador e muda em **Contas → Você**.
+- **Instalar o Claude Code e o Codex pelo app.** Quem não tem os programas clica em **Instalar** na janela do primeiro uso (ou em **Contas**), acompanha o andamento e entra na conta ali mesmo, sem terminal. O Cardume roda o instalador oficial de cada um.
+- **Pastas de agentes.** Cada agente, skill e workflow mora numa pasta que você escolhe ao criar: a de um projeto (em `.cardume/`), a do repositório da equipe ou qualquer outra. A lista da esquerda agrupa por pasta, cada uma com Carregar e Enviar. O repositório da equipe que você já usa vira a primeira pasta, sem mudar nada nele.
+- Num projeto, **Enviar** leva só o que está em `.cardume/`, nunca o seu código.
+- **Conta do GitHub** em Contas: use o login do `gh` da máquina ou um token (cifrado neste computador) para escolher e clonar repositórios.
+- Aba **Agenda**: um agente ou workflow roda sozinho num projeto, em horários fixos ou de tempos em tempos, com o app aberto.
+- Aba **Navegador**: navegador embutido, com os logins guardados neste computador. No agente, a seção **Navegador** libera o uso e limita os sites. Em qualquer conversa, Ctrl+Shift+B abre o navegador ao lado do chat, com **Parar** para recusar as próximas ações do agente.
+- Navegador: **Regras dos agentes** define consultas liberadas, downloads com a sua aprovação e a troca de CPF, CNPJ, e-mails e tokens no texto que chega ao agente.
+- Agentes: opção **Claude in Chrome**, para o agente usar a extensão no seu Chrome (só no motor Claude).
+- Aba **Escritório virtual**: cada agente ganha uma mesa e aparece trabalhando, esperando você, livre ou cochilando, em tempo real. Clique nele para conversar ali mesmo, ver os arquivos e mudar o visual.
+- Escritório virtual: monte salas ligadas por corredores, uma por projeto se quiser, com plantas prontas, móveis, tamanho livre e câmera que gira em qualquer ângulo.
+- Escritório virtual: **Quadro** de tarefas que os agentes executam e revisam, **Equipes**, **Conversas** em grupo com ata e o **Jornal** do dia.
+- **Um histórico só por agente**: as conversas com ele são as mesmas na aba Agentes, no escritório e em Projetos.
+- **Time de suporte**: um assistente monta, na pasta escolhida, os agentes, as skills e os workflows que analisam chamados e levam a correção até o PR. O que é da sua equipe fica num perfil.
+- **Hub do time** (opcional), nas abas Agentes e Skills: publique, avalie, comente e instale agentes e skills num servidor do próprio time (`npm run hub`).
+- Skills como `/nome` rodam pelo próprio Claude Code, como no terminal, e as que você já tem na máquina (`~/.claude`) valem também nas contas do Cardume.
+- Permissões: gravar ou ler fora das pastas da conversa e usar outras ferramentas agora pede a sua aprovação num cartão, em vez de ser recusado em silêncio. Arquivos de login e de credenciais continuam bloqueados. O que a permissão recusou aparece na conversa, com o jeito de liberar.
+- Permissões: no **Só leitura** e no **Editar**, uma skill não consegue mais liberar gravação ou comandos por conta própria.
+- **Leitura liberada** em Contas: pastas que os agentes leem sem perguntar.
+- A pergunta que uma skill faz no meio do trabalho aparece no cartão **O agente perguntou**, e a resposta volta direto para ela.
+- Agentes: **Base de casos** (uma ficha por chamado, na pasta de agentes) e **Limite de ações por turno**.
+- Workflows: cada passo pode rodar em outro motor que o do agente, e **+ Condição** explica o que falta quando ainda não dá para criar uma.
+- Conversa: uso de cada resposta e o total, e **Nova fase**, que abre uma conversa nova já com o resumo da anterior.
+- Uso das contas em tempo real, a cada resposta do Claude Code, e a última leitura fica guardada.
+- Contas: **Renomear** no menu de cada conta.
+- Voltar, avançar e recarregar no topo das telas (Alt+Seta, botões laterais do mouse e F5), e a lista da esquerda recolhe com Ctrl+B.
+- Conversas longas abrem e respondem mais rápido, e o app abre lendo menos código.
+- Uma cópia só do Cardume aberta por vez: abrir de novo traz a janela que já está aberta.
+- Corrige a conta do Codex que aparecia como não logada mesmo depois do login, com uma versão antiga do programa.
+
 ## 0.14.2
 
 - Quando o Cardume troca de conta por causa do limite no meio de uma conversa, o agente agora recebe as últimas mensagens do chat e não perde mais o contexto (antes ele respondia como se a conversa tivesse acabado de começar).

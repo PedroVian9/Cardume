@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  configPaths, deleteSkill, diffConfig, parseAgent, parseWorkflow, readConfig, saveAgent, saveSkill, saveWorkflow, serializeAgent, serializeWorkflow,
+  configPaths, deleteSkill, diffConfig, parseAgent, parseWorkflow, readConfig, saveAgent, saveSkill, saveWorkflow, serializeAgent, serializeWorkflow, splitFrontmatter,
 } from '../src/core/config.ts';
 import { cloneRepo, initRepo, loadUpdates, repoStatus } from '../src/core/git.ts';
 
@@ -201,4 +201,23 @@ test('initRepo cria o repositório da equipe com a estrutura e o remoto', async 
   saveSkill(dir, { nome: 'nova', conteudo: 'x' });
   assert.equal(readConfig(dir).skills[0]!.nome, 'nova');
   await assert.rejects(initRepo(dir), /não está vazia/);
+});
+
+test('chaves de outras ferramentas (logs, sonar): sem efeito aqui, mas ficam no arquivo ao salvar', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cardume-chaves-'));
+  try {
+    mkdirSync(join(root, 'agents'));
+    const arq = join(root, 'agents', 'r.md');
+    writeFileSync(arq, '---\nnome: r\nmotor: claude\nskills: []\nlogs: { modo: erros, ambientes: [SUL, "Doceria Pão"] }\nsonar: sim\n---\nx\n');
+    const lido = parseAgent(readFileSync(arq, 'utf8'), 'agents/r.md');
+    assert.ok(!('logs' in lido) && !('sonar' in lido));
+    saveAgent(root, { ...lido, instrucoes: 'novo texto' }, 'agents/r.md');
+    const { data, body } = splitFrontmatter(readFileSync(arq, 'utf8'));
+    assert.deepEqual(data.logs, { modo: 'erros', ambientes: ['SUL', 'Doceria Pão'] });
+    assert.equal(data.sonar, 'sim');
+    assert.match(body, /novo texto/);
+    assert.doesNotMatch(serializeAgent({ nome: 'c', motor: 'claude', skills: [], instrucoes: 'x' }), /logs:|sonar:/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -11,3 +11,7 @@ orca-config/
 
 # Dump temporário dos tipos do protocolo do Codex
 .cardume-protocolo-tmp/
+
+# Cache do Python (scripts das ferramentas do time de suporte)
+__pycache__/
+*.pyc
