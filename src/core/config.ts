@@ -3,7 +3,7 @@
 //   <repo>/agents/<nome>.md          frontmatter (nome, titulo?, motor, modelo, skills) + instruções
 //   <repo>/skills/**/SKILL.md        frontmatter opcional (name/description) + conteúdo
 //   <repo>/plugins/*/skills/**/SKILL.md  idem, no layout de plugin do Claude Code (skills/<área>/<nome>)
-//   <repo>/workflows/<nome>.yaml     nome, descricao? + passos [{ agente, se?, modelo?, esforco?, instrucao?, recebe?, respostas? }]
+//   <repo>/workflows/<nome>.yaml     nome, descricao? + passos [{ agente, se?, motor?, modelo?, esforco?, instrucao?, recebe?, respostas? }]
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
@@ -13,8 +13,17 @@ import {
   RECEBE, RECEBE_PADRAO, ruleProblem, type AnswerField, type Condition, type Recebe,
 } from './workflow.ts';
 import type { EngineName } from '../engine/types.ts';
+import { agentBrowserYaml, parseAgentBrowser, type AgentBrowser } from '../shared/browser.ts';
 
-export interface Agent {
+/** Onde o item mora quando a configuração junta várias pastas (`readLibraries`). */
+export interface Origin {
+  /** Pasta escolhida pelo usuário (a do projeto ou a do repositório da equipe). */
+  origem?: string;
+  /** Caminho do arquivo relativo a essa pasta, para mostrar (ex.: .cardume/agents/backend.md). */
+  local?: string;
+}
+
+export interface Agent extends Origin {
   nome: string;
   /** Nome de exibição (ex.: "Time · Scrum Master"). Sem valor, aparece o nome. */
   titulo?: string;
@@ -28,12 +37,37 @@ export interface Agent {
   cor?: string;
   humor?: string;
   skills: string[];
+  /** Navegador embutido do Cardume (sites liberados). */
+  navegador?: AgentBrowser;
+  /** Base de casos da pasta do agente (`casos/`): buscar, ler e gravar fichas. */
+  casos?: boolean;
+  /** Claude in Chrome: a extensão do Chrome desta máquina, com os logins de lá (só no motor Claude). */
+  chrome?: boolean;
+  /** Teto do turno (ações do agente principal). Passou, o Cardume para o turno. */
+  limite?: AgentLimit;
   instrucoes: string;
   /** Caminho relativo ao repositório. */
   arquivo: string;
 }
 
-export interface Skill {
+/** `limite: 40` ou `limite: { acoes: 40 }`: quantas ações (ferramentas) o agente principal faz num turno. */
+export interface AgentLimit {
+  acoes?: number;
+}
+
+export const LIMITE_ACOES_MIN = 5;
+export const LIMITE_ACOES_MAX = 1000;
+
+export function parseAgentLimit(v: unknown): AgentLimit | undefined {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : { acoes: v };
+  const n = Number(o.acoes);
+  if (!Number.isFinite(n) || n < 1) return undefined;
+  return { acoes: Math.min(Math.max(Math.round(n), LIMITE_ACOES_MIN), LIMITE_ACOES_MAX) };
+}
+
+const parseYes = (v: unknown) => v === true || (typeof v === 'string' && /^(sim|true|yes|on)$/i.test(v.trim()));
+
+export interface Skill extends Origin {
   nome: string;
   descricao?: string;
   conteudo: string;
@@ -51,6 +85,8 @@ export interface Skill {
 
 export interface WorkflowStep {
   agente: string;
+  /** Motor só deste passo; sem valor, o do agente (o modelo e o esforço do agente valem só no motor dele). */
+  motor?: EngineName;
   modelo?: string;
   esforco?: string;
   /** Instrução própria do passo (texto normal). Vazio: só o que ele recebe. */
@@ -63,7 +99,7 @@ export interface WorkflowStep {
   se?: Condition;
 }
 
-export interface Workflow {
+export interface Workflow extends Origin {
   nome: string;
   descricao?: string;
   passos: WorkflowStep[];
@@ -71,6 +107,7 @@ export interface Workflow {
 }
 
 export interface ConfigProblem {
+  origem?: string;
   arquivo: string;
   mensagem: string;
 }
@@ -87,7 +124,7 @@ const ENGINES: EngineName[] = ['claude', 'codex'];
 
 /** Separa o frontmatter YAML (entre `---`) do corpo em markdown. */
 export function splitFrontmatter(text: string): { data: Record<string, unknown>; body: string } {
-  const src = text.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const m = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(src);
   if (!m) return { data: {}, body: src };
   const data = parseYaml(m[1]!) as unknown;
@@ -124,12 +161,22 @@ export function parseAgent(text: string, arquivo: string): Agent {
     ...(str(data.cor) ? { cor: str(data.cor) } : {}),
     ...(str(data.humor) ? { humor: str(data.humor) } : {}),
     skills: list(data.skills),
+    ...(parseAgentBrowser(data.navegador) ? { navegador: parseAgentBrowser(data.navegador) } : {}),
+    ...(parseYes(data.casos) ? { casos: true } : {}),
+    ...(parseYes(data.chrome) ? { chrome: true } : {}),
+    ...(parseAgentLimit(data.limite) ? { limite: parseAgentLimit(data.limite) } : {}),
     instrucoes: body.trim(),
     arquivo,
   };
 }
 
-export function serializeAgent(a: AgentInput): string {
+/**
+ * Chaves que outras ferramentas usam no mesmo arquivo: o Cardume não usa, mas mantém ao salvar
+ * (a pasta pode ser compartilhada com quem usa).
+ */
+const CHAVES_MANTIDAS = ['logs', 'sonar'] as const;
+
+export function serializeAgent(a: AgentInput, anterior: Record<string, unknown> = {}): string {
   const lines = ['---', `nome: ${a.nome}`];
   if (a.titulo?.trim()) lines.push(`titulo: ${yamlScalar(a.titulo.trim())}`);
   lines.push(`motor: ${a.motor}`);
@@ -139,6 +186,16 @@ export function serializeAgent(a: AgentInput): string {
   if (a.cor?.trim()) lines.push(`cor: ${yamlScalar(a.cor.trim())}`);
   if (a.humor?.trim()) lines.push(`humor: ${yamlScalar(a.humor.trim())}`);
   lines.push(`skills: [${a.skills.map(yamlScalar).join(', ')}]`);
+  for (const k of CHAVES_MANTIDAS) {
+    const v = anterior[k];
+    if (v != null) lines.push(`${k}: ${typeof v === 'string' ? yamlScalar(v) : JSON.stringify(v)}`);
+  }
+  const navegador = a.navegador ? parseAgentBrowser(a.navegador) : undefined;
+  if (navegador) lines.push(agentBrowserYaml(navegador));
+  if (a.casos) lines.push('casos: sim');
+  if (a.chrome) lines.push('chrome: sim');
+  const limite = a.limite ? parseAgentLimit(a.limite) : undefined;
+  if (limite?.acoes) lines.push(`limite: { acoes: ${limite.acoes} }`);
   lines.push('---', '');
   return lines.join('\n') + a.instrucoes.trim() + '\n';
 }
@@ -173,7 +230,7 @@ export function skillRoots(root: string): { dir: string; plugin?: string }[] {
 
 /** Pastas versionadas que o Cardume lê e grava (para o "Enviar"). */
 export function configPaths(root: string): string[] {
-  return ['agents', 'workflows', ...skillRoots(root).map((r) => toRel(root, r.dir))].filter((p) => existsSync(join(root, p)));
+  return ['agents', 'workflows', 'casos', ...skillRoots(root).map((r) => toRel(root, r.dir))].filter((p) => existsSync(join(root, p)));
 }
 
 function toRel(root: string, abs: string): string {
@@ -234,8 +291,10 @@ export function parseWorkflow(text: string, arquivo: string): Workflow {
       instrucao = conv.instrucao;
       recebe ??= conv.recebe;
     }
+    const motor = str(r.motor);
+    if (motor && !ENGINES.includes(motor as EngineName)) throw new Error(`passo ${i + 1}: motor "${motor}" inválido (use claude ou codex)`);
     return cleanStep({
-      agente, modelo: str(r.modelo), esforco: str(r.esforco), instrucao, recebe,
+      agente, motor: motor as EngineName | undefined, modelo: str(r.modelo), esforco: str(r.esforco), instrucao, recebe,
       respostas: r.respostas === undefined ? undefined : at(() => parseFields(r.respostas)) as AnswerField[],
       se: at(() => {
         try { return parseCondition(r.se); } catch (err) { throw new Error(`condição inválida, ${(err as Error).message}`); }
@@ -253,6 +312,7 @@ export function serializeWorkflow(w: Pick<Workflow, 'nome' | 'passos'> & { descr
     // Passo simples continua curto no YAML; os campos ficam numa ordem fixa e legível.
     const o: Record<string, unknown> = { agente: c.agente };
     if (c.se) o.se = conditionToYaml(c.se);
+    if (c.motor) o.motor = c.motor;
     if (c.modelo) o.modelo = c.modelo;
     if (c.esforco) o.esforco = c.esforco;
     // Termina em quebra de linha para o YAML usar o bloco "|" (texto legível no Git).
@@ -272,6 +332,7 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
 /** Passo sem campos vazios: só o que foi escolhido vai para o YAML. `recebe` igual ao padrão some. */
 export function cleanStep(p: WorkflowStep): WorkflowStep {
   const out: WorkflowStep = { agente: p.agente };
+  if (p.motor) out.motor = p.motor;
   if (p.modelo?.trim()) out.modelo = p.modelo.trim();
   if (p.esforco?.trim()) out.esforco = p.esforco.trim();
   if (p.instrucao?.trim()) out.instrucao = p.instrucao.trim();
@@ -300,6 +361,13 @@ function files(dir: string, re: RegExp): string[] {
 
 /** Lê tudo do repositório. Arquivo com problema não derruba os outros: vai para `problemas`. */
 export function readConfig(root: string): Config {
+  const cfg = readConfigFiles(root);
+  cfg.problemas.push(...crossProblems(cfg));
+  return cfg;
+}
+
+/** Só os arquivos (e nomes repetidos), sem conferir as referências entre eles. */
+export function readConfigFiles(root: string): Config {
   const cfg: Config = { agents: [], skills: [], workflows: [], problemas: [] };
   const attempt = (arquivo: string, fn: () => void) => {
     try {
@@ -341,14 +409,23 @@ export function readConfig(root: string): Config {
   dup('agents', cfg.agents.map((a) => a.nome));
   dup('skills', cfg.skills.map((k) => k.nome));
   dup('workflows', cfg.workflows.map((w) => w.nome));
+  return cfg;
+}
 
+/** Skill citada por agente que não existe e workflow com problema (agente, campo ou regra). */
+export function crossProblems(cfg: Config): ConfigProblem[] {
+  const out: ConfigProblem[] = [];
+  const at = (x: Origin & { arquivo: string }) => ({ arquivo: x.arquivo, ...(x.origem ? { origem: x.origem } : {}) });
   for (const a of cfg.agents) {
     for (const s of a.skills) {
-      if (!cfg.skills.some((k) => k.nome === s)) cfg.problemas.push({ arquivo: a.arquivo, mensagem: `skill "${s}" não existe` });
+      if (!cfg.skills.some((k) => k.nome === s)) out.push({ ...at(a), mensagem: `skill "${s}" não existe` });
+    }
+    if (a.navegador?.invalidos?.length) {
+      out.push({ ...at(a), mensagem: `navegador: não entendi ${a.navegador.invalidos.map((x) => `"${x}"`).join(', ')}${a.navegador.sites && !a.navegador.sites.length ? '; nenhum site fica liberado' : ''}` });
     }
   }
-  for (const w of cfg.workflows) cfg.problemas.push(...workflowProblems(w, cfg.agents).map((mensagem) => ({ arquivo: w.arquivo, mensagem })));
-  return cfg;
+  for (const w of cfg.workflows) out.push(...workflowProblems(w, cfg.agents).map((mensagem) => ({ ...at(w), mensagem })));
+  return out;
 }
 
 /**
@@ -390,6 +467,10 @@ export interface AgentInput {
   cor?: string;
   humor?: string;
   skills: string[];
+  navegador?: AgentBrowser;
+  casos?: boolean;
+  chrome?: boolean;
+  limite?: AgentLimit;
   instrucoes: string;
 }
 
@@ -404,7 +485,8 @@ export function saveAgent(root: string, a: AgentInput, antigo?: string): string 
   const arquivo = `agents/${a.nome}.md`;
   if (arquivo !== antigo && existsSync(join(root, arquivo))) throw new Error(`Já existe um agente "${a.nome}".`);
   mkdirSync(join(root, 'agents'), { recursive: true });
-  writeFileSync(join(root, arquivo), serializeAgent(a), 'utf8');
+  const atual = antigo && existsSync(join(root, antigo)) ? readFileSync(join(root, antigo), 'utf8') : undefined;
+  writeFileSync(join(root, arquivo), serializeAgent(a, atual === undefined ? {} : splitFrontmatter(atual).data), 'utf8');
   if (antigo && antigo !== arquivo) rmSync(join(root, antigo), { force: true });
   return arquivo;
 }
@@ -509,7 +591,7 @@ function diffBy<T extends { nome: string }>(a: T[], b: T[], key: (x: T) => strin
 /** O que mudou entre duas leituras do repositório. */
 export function diffConfig(a: Config, b: Config): ConfigChanges {
   return {
-    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.titulo, x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.humor, x.skills, x.instrucoes])),
+    agents: diffBy(a.agents, b.agents, (x) => JSON.stringify([x.titulo, x.motor, x.modelo, x.esforco, x.rosto, x.cor, x.humor, x.skills, x.navegador, x.casos, x.chrome, x.limite, x.instrucoes])),
     skills: diffBy(a.skills, b.skills, (x) => JSON.stringify([x.descricao, x.conteudo, x.apoio])),
     workflows: diffBy(a.workflows, b.workflows, (x) => JSON.stringify([x.descricao, x.passos])),
   };

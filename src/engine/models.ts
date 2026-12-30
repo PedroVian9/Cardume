@@ -4,7 +4,7 @@
 // do modo stream-json (o mesmo que o SDK oficial usa em supportedModels()). Nada de token:
 // é o `claude` oficial respondendo, com a pasta de configuração da conta.
 // Codex: o `codex app-server` oficial responde model/list com os modelos da conta (como o app
-// do Codex e o OpenBot fazem). Se o app-server falhar, vale o cache <CODEX_HOME>/models_cache.json.
+// do Codex faz). Se o app-server falhar, vale o cache <CODEX_HOME>/models_cache.json.
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';

@@ -6,7 +6,8 @@ import { createSignal } from 'solid-js';
 import { cn } from '@/lib/utils';
 
 // Rostos dos agentes: as pelúcias da biblioteca bloub (MIT, Jérémy Perret), a mesma família de
-// avatares que o OpenBot usa. A bloub é escrita em Solid; aqui ela é montada dentro de um <span>
+// avatares que o OpenBot usa.
+// A bloub é escrita em Solid; aqui ela é montada dentro de um <span>
 // e o React só repassa as props. Cada agente tem forma, cor e humor; sem nada no arquivo do
 // agente, os três saem do nome, então o mesmo agente tem sempre a mesma cara.
 
@@ -115,10 +116,61 @@ function frontal(id: ExpressionId): BotExpression {
   return e;
 }
 
-/** O que o agente está fazendo: trabalhando, terminou sem você ver, ou falhou. */
-export type FaceState = 'idle' | 'working' | 'notify' | 'failed';
+/**
+ * O humor olhando para um ponto: yaw e pitch somados à pose de frente (yaw 0, pitch 4).
+ * O `follow` da bloub mira a partir de yaw -26 (a pose do bot plano), o que na pelúcia deixa o
+ * olhar torto para um lado mesmo com o mouse em cima e, na ponta, tira os olhos do rosto.
+ */
+const lookCache = new Map<string, BotExpression>();
+function looking(id: ExpressionId, yaw: number, pitch: number): BotExpression {
+  const key = `${id}|${yaw}|${pitch}`;
+  let e = lookCache.get(key);
+  if (!e) {
+    const base = EXPRESSION_BY_ID.get(id)!;
+    e = { ...base, gaze: { ...base.gaze, yaw, pitch } };
+    if (lookCache.size > 2000) lookCache.clear();
+    lookCache.set(key, e);
+  }
+  return e;
+}
 
-const PLUSH_STATE: Record<FaceState, PlushState> = { idle: 'idle', working: 'thinking', notify: 'notify', failed: 'failed' };
+/** Mouse em relação ao centro do rosto, de -1 a 1 (meia janela = 1), em passos de 0,05. */
+function usePointerLook(ref: React.RefObject<HTMLElement | null>, on: boolean): { nx: number; ny: number } | null {
+  const [look, setLook] = useState<{ nx: number; ny: number } | null>(null);
+  useEffect(() => {
+    if (!on) { setLook(null); return; }
+    let frame = 0;
+    let last: PointerEvent | null = null;
+    const step = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 20) / 20;
+    const apply = () => {
+      frame = 0;
+      const r = ref.current?.getBoundingClientRect();
+      if (!last || !r || r.width === 0) return;
+      const nx = step((last.clientX - (r.left + r.width / 2)) / Math.max(1, window.innerWidth / 2));
+      const ny = step((last.clientY - (r.top + r.height / 2)) / Math.max(1, window.innerHeight / 2));
+      setLook((cur) => (cur && cur.nx === nx && cur.ny === ny ? cur : { nx, ny }));
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      last = e;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    const leave = () => { last = null; setLook(null); };
+    window.addEventListener('pointermove', move);
+    document.addEventListener('pointerleave', leave);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerleave', leave);
+    };
+  }, [on, ref]);
+  return look;
+}
+
+/** O que o agente está fazendo: trabalhando, terminou sem você ver, falhou ou dormindo (escritório virtual). */
+export type FaceState = 'idle' | 'working' | 'notify' | 'failed' | 'asleep';
+
+const PLUSH_STATE: Record<FaceState, PlushState> = { idle: 'idle', working: 'thinking', notify: 'notify', failed: 'failed', asleep: 'asleep' };
 
 // O corpo da pelúcia ocupa só 63% do quadrado (o resto é margem para os anéis do bot plano).
 // Ampliado, o corpo preenche a caixa; os pontinhos e a pastilha vazam um pouco, como um selo.
@@ -135,6 +187,7 @@ interface FaceProps {
   follow: boolean;
   size: number;
   eye: number;
+  fps: number;
 }
 
 /**
@@ -155,22 +208,28 @@ export function AgentFace({ name, size = 40, rosto, cor, humor, state = 'idle', 
   className?: string;
 }) {
   const host = useRef<HTMLSpanElement>(null);
+  const box = useRef<HTMLSpanElement>(null);
   const setter = useRef<((p: FaceProps) => void) | null>(null);
   const [hover, setHover] = useState(false);
   const [wink, setWink] = useState(false);
-  const animated = !!live || hover || state !== 'idle';
+  // Dormindo e com erro, o rosto chega na pose e para: com o time todo parado, nada fica animando.
+  const animated = !!live || hover || state === 'working' || state === 'notify';
   const mood = humorOf(name, humor);
+  // Segue o mouse só em repouso (trabalhando ou com erro, o rosto é do estado).
+  const look = usePointerLook(box, !!follow && state === 'idle');
   const big = Math.round(size * zoomOf(size));
   const props: FaceProps = {
     shape: faceOf(name, rosto),
     color: colorOf(name, cor),
     state: wink && state === 'idle' ? 'wink' : PLUSH_STATE[state],
-    expression: animated ? mood : frontal(mood),
+    expression: look ? looking(mood, Math.round(look.nx * 22), Math.round(4 - look.ny * 14)) : animated ? mood : frontal(mood),
     paused: !animated,
-    follow: !!follow,
+    follow: false,
     size: big,
     eye: eyeOf(size),
+    fps: size <= 80 ? 20 : 0,
   };
+  const chave = `${props.shape}|${props.color}|${props.state}|${typeof props.expression === 'string' ? props.expression : JSON.stringify(props.expression)}|${props.paused}|${props.size}`;
 
   useEffect(() => {
     if (!wink) return;
@@ -190,6 +249,9 @@ export function AgentFace({ name, size = 40, rosto, cor, humor, state = 'idle', 
       get follow() { return get().follow; },
       get size() { return get().size; },
       get eyeScale() { return get().eye; },
+      // Rosto pequeno não precisa de todos os quadros da tela; fora da vista, para.
+      get fps() { return get().fps; },
+      autoPause: true,
       ariaLabel: '',
     }), host.current!);
     return () => {
@@ -202,11 +264,13 @@ export function AgentFace({ name, size = 40, rosto, cor, humor, state = 'idle', 
 
   useEffect(() => {
     setter.current?.(props);
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chave]);
 
   const margin = -(big - size) / 2;
   return (
     <span
+      ref={box}
       onMouseEnter={() => { setHover(true); if (!live) setWink(true); }}
       onMouseLeave={() => setHover(false)}
       className={cn('relative inline-flex shrink-0', className)}

@@ -8,9 +8,32 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 
 export const isWin = process.platform === 'win32';
+
+/**
+ * Um app aberto pelo Finder/menu não herda o PATH do terminal: acrescenta onde os CLIs costumam ficar.
+ * Chamada de novo depois de instalar um CLI pelo app, para achá-lo sem reabrir.
+ */
+export function widenPath(): void {
+  const home = homedir();
+  const extra = [
+    join(home, '.local', 'bin'),
+    ...(isWin
+      ? [
+          // Onde o instalador oficial do Codex grava.
+          process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin'),
+          process.env.APPDATA && join(process.env.APPDATA, 'npm'),
+          'C:\\Program Files\\nodejs',
+        ]
+      : ['/opt/homebrew/bin', '/usr/local/bin', join(home, '.npm-global', 'bin')]),
+  ].filter((d): d is string => !!d && existsSync(d));
+  const key = isWin && process.env.Path !== undefined ? 'Path' : 'PATH';
+  const have = (process.env[key] ?? '').split(delimiter).filter(Boolean);
+  process.env[key] = [...have, ...extra.filter((d) => !have.includes(d))].join(delimiter);
+}
 
 export interface Spawnable {
   file: string;

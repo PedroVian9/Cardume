@@ -52,9 +52,10 @@ A documentação muda no mesmo PR que o comportamento. PR que muda comportamento
 | Mudou | Atualize |
 | --- | --- |
 | Formato de agente, skill ou workflow, regra de execução, permissões, aprovação, dados locais | `CLAUDE.md` |
-| Estrutura do repositório da equipe | `CLAUDE.md`, seção do README e o modelo em `src/shared/template.ts` |
+| Estrutura das pastas de agentes | `CLAUDE.md`, seção do README e o modelo em `src/shared/template.ts` |
 | Fluxo que a pessoa segue na tela | Passos ou dúvidas da tela de Ajuda (`HelpPage.tsx`) e, se for o caso, o README |
 | Comando de desenvolvimento, pasta nova em `src` | Seção Desenvolvimento do README |
+| API do hub do time (`src/hub`) | `CLAUDE.md`, seção Hub do README e `HUB_PROTOCOLO` se quebrar a versão anterior |
 | Código de terceiros | `NOTICE` |
 | Uma tela que aparece num print do README | O print em `docs/images` |
 
@@ -64,14 +65,15 @@ passa para o `CLAUDE.md` e o plano é apagado ou marcado como concluído.
 ## 4. Escopo
 
 - Antes de começar, confira se o pedido cabe no escopo do `CLAUDE.md` e do [escopo.md](escopo.md).
-- Automações, rotinas, gatilhos agendados, conectores (e-mail, Slack...), servidor próprio e nuvem ficam fora.
+- Gatilhos por evento (webhook, push, e-mail), conectores (e-mail, Slack...) e nuvem ficam fora. A agenda é só por horário,
+  e o único servidor é o hub do time, opcional.
   Se o pedido for nessa direção, pare e pergunte antes de implementar.
 - Antes de criar algo do zero, veja como o Tucano resolveu (backend) e como o OpenBot apresenta (só visual).
 
 ## 5. Código
 
 - **TypeScript estrito.** Nada de `any` nem `as` para calar o compilador; estreite o tipo.
-- **Camadas:** `src/engine` não conhece banco nem interface; `src/core` não importa Electron;
+- **Camadas:** `src/engine` não conhece banco nem interface; `src/core` e `src/hub` não importam Electron;
   `src/renderer` não importa código do Node. A interface fala com o processo principal só pelo
   contrato tipado de `src/shared/api.ts`.
 - **Interface do motor estável:** `runTurn` e `EngineEvent` não mudam de forma sem atualizar todos os usos e os testes.
@@ -93,7 +95,8 @@ Cada dev tem conversas, contas e configurações guardadas na máquina. Uma vers
   verificando se já existe. Nunca apague coluna nem dado sem migração testada.
 - **Arquivos da equipe:** o formato antigo de agente e workflow continua sendo lido. Ao mudar o formato,
   o leitor aceita os dois e o editor grava no novo. Teste com um arquivo no formato antigo.
-- **Repositório da equipe:** o Cardume só escreve nele quando a pessoa pede (salvar, criar, Criar e usar) e não commita por conta própria.
+- **Pastas de agentes:** o Cardume só escreve nelas quando a pessoa pede (salvar, criar, instalar do hub, Criar e usar) ou quando um agente com
+  `casos: sim` grava um caso, e não commita por conta própria.
 
 ## 7. Segurança
 
@@ -102,6 +105,7 @@ Estas regras não têm exceção.
 - Nunca extrair, ler nem reutilizar o token OAuth das assinaturas. O Cardume só usa os CLIs oficiais.
   Login e status passam pelos comandos oficiais (`src/engine/login.ts`).
 - Nada de contas, tokens, e-mails ou dados pessoais em commits, fixtures, exemplos e prints.
+- Segredos (token do GitHub, token do hub) ficam cifrados no cofre (`safeStorage`) e nunca voltam para a interface, para log nem para o ambiente dos agentes.
 - Mudança em nível de permissão ou aprovação de comandos exige teste em `test/permissions.test.ts` ou
   `test/approvals.test.ts` e uma rodada de `scripts/try-approvals.ts` com os dois motores.
 - Na dúvida, o padrão é o mais restrito: negar, ler em vez de escrever, pedir aprovação.

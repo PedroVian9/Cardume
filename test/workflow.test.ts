@@ -4,7 +4,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  conditionFields, describeCondition, evalCondition, extractAnswers, fromExpression, fromTemplate, parseCondition, parseFields,
+  conditionAvailability, conditionFields, describeCondition, evalCondition, extractAnswers, freeFieldName, fromExpression, fromTemplate,
+  parseCondition, parseFields, priorFields,
 } from '../src/core/workflow.ts';
 import { parseWorkflow, serializeWorkflow } from '../src/core/config.ts';
 import { Store } from '../src/core/db.ts';
@@ -62,6 +63,49 @@ test('formato antigo: expressão vira regras, mistura de e/ou continua expressã
   assert.deepEqual(fromTemplate('Revise com nota {{nota}}.'), { instrucao: 'Revise com nota `nota`.', recebe: ['respostas'] });
 });
 
+test('condição no editor: o primeiro passo nunca tem, e sem respostas acima diz o passo de cima', () => {
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: 'ok', tipo: 'sim/nao' }] }], 0), { ok: false, motivo: 'primeiro-passo' });
+  // O caso mais comum: nenhum passo de cima pede respostas. Antes o "+ Condição" ficava desligado sem explicação.
+  assert.deepEqual(conditionAvailability([{}, {}, {}], 2), { ok: false, motivo: 'sem-respostas', passo: 2 });
+  assert.deepEqual(conditionAvailability([{ respostas: [] }, {}], 1), { ok: false, motivo: 'sem-respostas', passo: 1 });
+  // Respostas de passos de baixo não contam.
+  assert.deepEqual(conditionAvailability([{}, {}, { respostas: [{ nome: 'ok', tipo: 'sim/nao' }] }], 1), { ok: false, motivo: 'sem-respostas', passo: 1 });
+});
+
+test('condição no editor: campo sem nome aponta o passo dele, e texto não entra em condição', () => {
+  // "+ Respostas" cria o campo sem nome: até ganhar nome, ele não serve e o motivo diz onde está.
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: '', tipo: 'sim/nao' }] }, {}], 1), { ok: false, motivo: 'campo-sem-nome', passo: 1 });
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: '  ', tipo: 'numero' }] }, { respostas: [{ nome: 'resumo', tipo: 'texto' }] }, {}], 2),
+    { ok: false, motivo: 'campo-sem-nome', passo: 1 });
+  // O mais perto de baixo para cima vence.
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: '', tipo: 'sim/nao' }] }, { respostas: [{ nome: '', tipo: 'opcoes' }] }, {}], 2),
+    { ok: false, motivo: 'campo-sem-nome', passo: 2 });
+  // Só texto (com ou sem nome): dar nome não resolve, o motivo é o tipo.
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: 'resumo', tipo: 'texto' }] }, {}, {}], 2), { ok: false, motivo: 'so-texto', passo: 1 });
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: '', tipo: 'texto' }] }, {}], 1), { ok: false, motivo: 'so-texto', passo: 1 });
+  // Mesmo nome mais abaixo como texto esconde o sim/não de cima (o mais novo vence, como ao rodar).
+  assert.deepEqual(conditionAvailability([{ respostas: [{ nome: 'x', tipo: 'sim/nao' }] }, { respostas: [{ nome: 'x', tipo: 'texto' }] }, {}], 2),
+    { ok: false, motivo: 'so-texto', passo: 2 });
+});
+
+test('condição no editor: com campo sim/não, número ou opções acima, dá para montar as regras', () => {
+  const passos = [
+    { respostas: [{ nome: 'corrigido', tipo: 'sim/nao' as const }, { nome: 'resumo', tipo: 'texto' as const }, { nome: '', tipo: 'numero' as const }] },
+    { respostas: [{ nome: 'status', tipo: 'opcoes' as const, opcoes: ['ok', 'falhou'] }] },
+    {},
+  ];
+  const a = conditionAvailability(passos, 2);
+  assert.equal(a.ok, true);
+  assert.deepEqual(a.ok && a.campos, [
+    { nome: 'corrigido', tipo: 'sim/nao', passo: 1 },
+    { nome: 'status', tipo: 'opcoes', opcoes: ['ok', 'falhou'], passo: 2 },
+  ]);
+  assert.deepEqual(priorFields(passos, 1).map((f) => f.nome), ['corrigido', 'resumo']);
+  // O atalho "Pedir uma resposta sim/não" usa um nome que nenhum passo usa ainda.
+  assert.equal(freeFieldName([{}, {}], 'seguir'), 'seguir');
+  assert.equal(freeFieldName([{ respostas: [{ nome: 'seguir', tipo: 'sim/nao' }] }, { respostas: [{ nome: 'seguir_2', tipo: 'texto' }] }], 'seguir'), 'seguir_3');
+});
+
 test('respostas: lê o último bloco JSON, converte tipos e limpa o texto', () => {
   const fields = parseFields({ plano_pronto: 'yes/no', resumo: 'text', nota: 'número', status: ['Aprovado', 'Reprovado'] });
   assert.deepEqual(fields.map((f) => f.tipo), ['sim/nao', 'texto', 'numero', 'opcoes']);
@@ -95,6 +139,14 @@ test('YAML do workflow: ida e volta com instrução, recebe, respostas e condiç
   ]);
   assert.throws(() => parseWorkflow('nome: x\npassos:\n  - agente: a\n    se: "a = 1 e ???"\n', 'workflows/x.yaml'), /condição inválida/);
   assert.throws(() => parseWorkflow('nome: x\npassos:\n  - agente: a\n    recebe: [tudo]\n', 'workflows/x.yaml'), /recebe/);
+});
+
+test('YAML do workflow: motor do passo vai e volta e motor inválido é recusado', () => {
+  const yaml = serializeWorkflow({ nome: 'x', passos: [{ agente: 'front', motor: 'codex', modelo: 'gpt-x' }, { agente: 'qa' }] });
+  assert.match(yaml, /motor: codex/);
+  const wf = parseWorkflow(yaml, 'workflows/x.yaml');
+  assert.deepEqual(wf.passos, [{ agente: 'front', motor: 'codex', modelo: 'gpt-x' }, { agente: 'qa' }]);
+  assert.throws(() => parseWorkflow('nome: x\npassos:\n  - agente: a\n    motor: gpt\n', 'workflows/x.yaml'), /motor "gpt" inválido/);
 });
 
 test('YAML antigo (tarefa com {{}} e se em texto) é lido no formato novo', () => {
@@ -167,4 +219,37 @@ test('runner: respostas passam adiante e passo com condição falsa é pulado', 
   const skip = msgs.at(-1)!;
   assert.equal(skip.papel, 'info');
   assert.match(skip.texto, /Passo 3 pulado: a condição \(fazer_front é sim\)/);
+});
+
+test('runner: passo com outro motor não leva o modelo nem o esforço do agente', async () => {
+  const config: Config = {
+    agents: [{ nome: 'front', motor: 'claude', modelo: 'opus', esforco: 'high', skills: [], instrucoes: 'Front.', arquivo: 'agents/front.md' }],
+    skills: [],
+    workflows: [{
+      nome: 'fluxo',
+      passos: [{ agente: 'front', motor: 'codex' }, { agente: 'front', motor: 'codex', modelo: 'gpt-x' }, { agente: 'front' }],
+      arquivo: 'workflows/fluxo.yaml',
+    }],
+    problemas: [],
+  };
+  const store = new Store(':memory:');
+  const calls: RunOptions[] = [];
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) {
+      calls.push(opts);
+      yield { type: 'text', text: 'ok' };
+      yield { type: 'done', text: 'ok' };
+    },
+  });
+  const proj = store.addProject('p', mkdtempSync(join(tmpdir(), 'cardume-wf-')));
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'fluxo' });
+  await runner.send(chat.id, 'tela nova');
+
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map((c) => [c.engine, c.model, c.effort]), [
+    ['codex', undefined, undefined],
+    ['codex', 'gpt-x', undefined],
+    ['claude', 'opus', 'high'],
+  ]);
 });

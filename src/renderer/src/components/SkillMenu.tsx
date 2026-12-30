@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { Config } from '../../../shared/api';
 import { cn } from '@/lib/utils';
 import { Avatar } from './ui/avatar';
@@ -6,36 +6,36 @@ import { agentTitle } from './ui/face';
 import { ENGINE_LABEL } from './EngineDot';
 
 type Trigger = '/' | '@';
-interface Item { nome: string; descricao?: string; tag?: string; agente?: boolean }
+interface Item { nome: string; chave: string; descricao?: string; tag?: string; agente?: boolean }
 
 const TITULO: Record<Trigger, string> = {
   '/': 'Skills (valem só para este pedido)',
   '@': 'Agentes (respondem só esta mensagem)',
 };
 
+/** Prefixo do plugin que leva os comandos de ~/.claude/commands ao turno (ponte de skills): `/comando` vale sem ele. */
+const PLUGIN_DA_MAQUINA = 'claude-da-maquina:';
+
 /**
  * Menu do campo de mensagem: abre ao digitar `/` ou `@` no começo de uma palavra.
  * `/nome` chama uma skill e `@nome` chama um agente, e os dois valem só para aquele pedido.
- * `agentes: false` desliga o `@` (conversa de um agente só).
+ * `agentes: false` desliga o `@` (conversa de um agente só). `nativas`: as skills que o Claude Code
+ * carregou no último turno (as do Claude da máquina e dos plugins), listadas depois das do Cardume.
  */
 export function useComposerMenu(
   config: Config | null,
   draft: string,
   setDraft: (s: string) => void,
   input: RefObject<HTMLTextAreaElement | null>,
-  opts: { agentSkills?: string[]; agentes?: boolean; agenteAtual?: string } = {},
+  opts: { agentSkills?: string[]; agentes?: boolean; agenteAtual?: string; nativas?: string[] } = {},
 ): { onChange: (e: ChangeEvent<HTMLTextAreaElement>) => void; onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean; menu: ReactNode } {
   const [open, setOpen] = useState<{ trigger: Trigger; q: string; start: number } | null>(null);
   const [sel, setSel] = useState(0);
   const q = open?.q.toLowerCase() ?? '';
-  const source: Item[] = !open || !config ? []
-    : open.trigger === '/'
-      ? config.skills.map((k) => ({ nome: k.nome, descricao: k.descricao, tag: opts.agentSkills?.includes(k.nome) ? 'do agente' : undefined }))
-      : config.agents.filter((a) => a.nome !== opts.agenteAtual)
-        .map((a) => ({ nome: a.nome, descricao: firstLine(a.instrucoes), tag: ENGINE_LABEL[a.motor], agente: true }));
+  const source = !open ? [] : open.trigger === '/' ? skillItems(config, opts.agentSkills, opts.nativas) : agentItems(config, opts.agenteAtual);
   const items = source.filter((k) => k.nome.toLowerCase().includes(q))
     .sort((a, b) => Number(b.nome.toLowerCase().startsWith(q)) - Number(a.nome.toLowerCase().startsWith(q)))
-    .slice(0, 8);
+    .slice(0, 10);
 
   const pick = (nome: string) => {
     const el = input.current;
@@ -80,7 +80,7 @@ export function useComposerMenu(
     <ul role="listbox" aria-label={open.trigger === '@' ? 'Agentes' : 'Skills'} className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-[280px] overflow-auto rounded-card border border-border-strong bg-surface-raised p-1 shadow-2xl shadow-black/60">
       <li className="px-2 py-1 text-xs text-text-dim">{TITULO[open.trigger]}</li>
       {items.map((k, i) => (
-        <li key={k.nome} role="option" aria-selected={i === sel}
+        <li key={k.chave} role="option" aria-selected={i === sel}
           onMouseDown={(e) => { e.preventDefault(); pick(k.nome); }} onMouseEnter={() => setSel(i)}
           className={cn('flex cursor-pointer items-center gap-2 rounded-[10px] px-2 py-1.5 text-sm', i === sel && 'bg-surface-hover')}>
           {k.agente && <Avatar name={k.nome} size={18} />}
@@ -96,6 +96,35 @@ export function useComposerMenu(
   return { onChange, onKeyDown, menu };
 }
 
+/** Skills do Cardume e, depois, as do Claude da máquina que não têm o mesmo nome. */
+function skillItems(config: Config | null, agentSkills?: string[], nativas?: string[]): Item[] {
+  const doCardume: Item[] = (config?.skills ?? []).map((k) => ({ nome: k.nome, descricao: k.descricao, chave: k.arquivo, tag: agentSkills?.includes(k.nome) ? 'do agente' : undefined }));
+  const conhecidas = new Set(doCardume.map((k) => k.nome.toLowerCase()));
+  const doClaude: Item[] = [...new Set((nativas ?? []).map((n) => (n.startsWith(PLUGIN_DA_MAQUINA) ? n.slice(PLUGIN_DA_MAQUINA.length) : n)))]
+    .filter((n) => !conhecidas.has(n.toLowerCase()))
+    .map((n) => ({ nome: n, chave: `claude:${n}`, tag: 'do Claude' }));
+  return [...doCardume, ...doClaude];
+}
+
+/** Agentes que o `@` chama, um por nome (o runner escolhe o da pasta da conversa). */
+function agentItems(config: Config | null, atual?: string): Item[] {
+  const nomes = new Set<string>();
+  return (config?.agents ?? []).filter((a) => a.nome !== atual && !nomes.has(a.nome) && !!nomes.add(a.nome))
+    .map((a) => ({ nome: a.nome, chave: `agente:${a.nome}`, descricao: firstLine(a.instrucoes), tag: ENGINE_LABEL[a.motor], agente: true }));
+}
+
 function firstLine(texto: string): string | undefined {
   return texto.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || undefined;
+}
+
+/** Skills que o Claude Code carregou no último turno (atualiza a cada turno do Claude). */
+export function useNativeSkills(): string[] {
+  const [nomes, setNomes] = useState<string[]>([]);
+  useEffect(() => {
+    let ativo = true;
+    void window.cardume.nativeSkills().then((n) => { if (ativo && n.length) setNomes(n); }).catch(() => {});
+    const off = window.cardume.onRunEvent((ev) => { if (ev.tipo === 'skills') setNomes(ev.nomes); });
+    return () => { ativo = false; off(); };
+  }, []);
+  return nomes;
 }

@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { FOLDERS_KEY, migrateConfigRepo, REPO_KEY } from '../src/core/config-repo.ts';
 import { Store } from '../src/core/db.ts';
+import { normalizeFolder } from '../src/core/library.ts';
 import { migrateHome, migrateUserData, rebase } from '../src/core/migrate.ts';
 
 test('migra chats de projeto e preserva mensagens e sessões existentes', () => {
@@ -95,4 +97,48 @@ test('copia o userData antigo e renomeia o banco; não repete', () => {
   assert.ok(existsSync(join(antiga, 'orca.db')), 'o antigo fica como backup');
 
   assert.equal(migrateUserData(antiga, nova, 'cardume.db'), false);
+});
+
+test('repositório único vira a primeira pasta, com as conversas de agente dele, uma vez só', () => {
+  const repo = join(tmpdir(), 'cardume-equipe', 'agentes');
+  const pasta = normalizeFolder(repo);
+  const URL_REPO = 'https://github.com/exemplo/agentes.git';
+  const novo = () => new Store(join(mkdtempSync(join(tmpdir(), 'cardume-repo-')), 'cardume.db'));
+
+  // Clonado pela URL: as conversas eram guardadas por ela, com mensagens e sessão.
+  const s = novo();
+  const chat = s.createAgentChat(URL_REPO, 'qa');
+  s.addMessage({ chatId: chat.id, papel: 'user', texto: 'mensagem antiga' });
+  s.setSession(chat.id, 'agente:qa', { motor: 'claude', conta: '', sessionId: 'sessao-cli' });
+  const antesDaUrl = s.createAgentChat(repo, 'qa');
+  const deOutro = s.createAgentChat('https://github.com/exemplo/outro.git', 'qa');
+  s.setSetting(REPO_KEY, { url: URL_REPO, pasta: repo });
+  migrateConfigRepo(s);
+  assert.deepEqual(s.getSetting(FOLDERS_KEY), [{ pasta, url: URL_REPO }]);
+  assert.deepEqual(s.listAgentChats(pasta).map((c) => c.id).sort(), [chat.id, antesDaUrl.id].sort());
+  assert.equal(s.listMessages(chat.id)[0]?.texto, 'mensagem antiga');
+  assert.equal(s.getSession(chat.id, 'agente:qa')?.sessionId, 'sessao-cli');
+  assert.equal(s.getChat(deOutro.id)?.repoAgente, 'https://github.com/exemplo/outro.git');
+  assert.ok(s.getSetting(REPO_KEY), 'o ajuste antigo não é apagado');
+
+  // De novo: quem tirou a pasta da lista não a vê voltar.
+  s.setSetting(FOLDERS_KEY, []);
+  migrateConfigRepo(s);
+  assert.deepEqual(s.getSetting(FOLDERS_KEY), []);
+  s.close();
+
+  // Pasta local, sem URL.
+  const local = novo();
+  const c2 = local.createAgentChat(repo, 'dev');
+  local.setSetting(REPO_KEY, { pasta: repo });
+  migrateConfigRepo(local);
+  assert.deepEqual(local.getSetting(FOLDERS_KEY), [{ pasta }]);
+  assert.deepEqual(local.listAgentChats(pasta).map((c) => c.id), [c2.id]);
+  local.close();
+
+  // Instalação nova: lista vazia.
+  const vazio = novo();
+  migrateConfigRepo(vazio);
+  assert.deepEqual(vazio.getSetting(FOLDERS_KEY), []);
+  vazio.close();
 });

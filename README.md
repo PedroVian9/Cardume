@@ -19,37 +19,43 @@
 
 <p align="center">
   <a href="https://github.com/PedroVian9/Cardume/releases/latest"><b>Baixar para Windows</b></a> ·
-  <a href="#repositório-da-equipe">Repositório da equipe</a> ·
+  <a href="#pastas-de-agentes">Pastas de agentes</a> ·
   <a href="#desenvolvimento">Desenvolvimento</a>
 </p>
 
 ![Um workflow com três agentes corrigindo um bug: back-end no Claude Code, QA e revisão no Codex](docs/images/workflow.png)
 
 Cada dev roda o Cardume na própria máquina, com as próprias contas do **Claude Code** e do **Codex**.
-Agentes, skills e workflows ficam num repositório da equipe: um clique em **Carregar** (`git pull`)
-e todo mundo está com a mesma versão.
+Cada agente, skill e workflow mora numa pasta que você escolhe ao criar: a do próprio projeto ou a de um
+repositório da equipe. Se a pasta está no Git, um clique em **Carregar** (`git pull`) e todo mundo está com a mesma versão.
 
 ## O que ele faz
 
 - 💬 **Projetos e chats**: cada projeto aponta para uma pasta do computador, com chats separados.
   O agente roda naquela pasta pelo CLI oficial (`claude` ou `codex`) e a conversa continua de onde parou.
-- 🤖 **Agentes**: instruções, skills, motor e modelo, gravados como `agents/<nome>.md` no repositório da equipe.
-- 🔀 **Workflows**: sequências de agentes (`workflows/<nome>.yaml`), com respostas estruturadas e passos condicionais.
+- 🤖 **Agentes**: instruções, skills, motor e modelo, gravados como `.cardume/agents/<nome>.md` na pasta escolhida.
+  Chame qualquer um no meio da conversa com `@nome`.
+- 🔀 **Workflows**: sequências de agentes (`.cardume/workflows/<nome>.yaml`), com respostas estruturadas e passos condicionais.
+- 🏢 **Escritório virtual**: uma planta com cada agente numa mesa, em tempo real, com quadro de tarefas, equipes, reuniões
+  entre agentes e o jornal do dia.
 - 👥 **Várias contas**: quantas contas de Claude Code e Codex quiser, cada uma com sua pasta de login.
   O Cardume chama o login oficial e nunca lê os tokens.
 - 🛡️ **Aprovação de comandos**: `git push`, abrir PR e outros prefixos que você escolher param e esperam sua aprovação no chat.
-- 💾 **Tudo local**: sem servidor e sem nuvem. O compartilhamento é pelo Git.
+- 🎧 **Time de suporte**: um assistente monta os agentes que analisam chamados e levam a correção até o PR. O que é da sua
+  equipe (sistemas, versão, commit, PR) fica num perfil, na pasta de agentes dela.
+- 🏪 **Hub do time** (opcional): um servidor do próprio time para publicar, avaliar e instalar agentes e skills.
+- 💾 **Tudo local**: sem nuvem. O compartilhamento é pelo Git; o hub, se o time quiser um, roda onde ele escolher.
 
-Fora do escopo, de propósito: automações agendadas, conectores (e-mail, Slack…) e sincronização em nuvem.
+Fora do escopo, de propósito: gatilhos por evento (webhook, push, e-mail), conectores (e-mail, Slack…) e sincronização em nuvem.
 
 ## Como funciona
 
 ```mermaid
 flowchart LR
-  subgraph equipe["Repositório da equipe (GitHub)"]
-    A["agents/*.md"]
-    S["skills/*/SKILL.md"]
-    W["workflows/*.yaml"]
+  subgraph equipe["Pasta de agentes (projeto ou repositório da equipe, no Git)"]
+    A[".cardume/agents/*.md"]
+    S[".cardume/skills/*/SKILL.md"]
+    W[".cardume/workflows/*.yaml"]
   end
   subgraph maquina["Máquina de cada dev"]
     C["Cardume"]
@@ -85,7 +91,7 @@ flowchart LR
   </tr>
   <tr>
     <td><b>Chat com um agente.</b> A lista de tarefas, as ações e os arquivos que ele alterou no turno.</td>
-    <td><b>Agentes.</b> Rosto, motor, modelo, esforço, skills e instruções, gravados em <code>agents/&lt;nome&gt;.md</code>.</td>
+    <td><b>Agentes.</b> Rosto, motor, modelo, esforço, skills e instruções, gravados em <code>.cardume/agents/&lt;nome&gt;.md</code> na pasta escolhida.</td>
   </tr>
   <tr>
     <td><img src="docs/images/workflow-editor.png" alt="Editor de workflow com passos, respostas e condições"></td>
@@ -95,11 +101,17 @@ flowchart LR
     <td><b>Workflows.</b> Passos reordenáveis, respostas e condições escolhidas em listas, sem digitar expressão.</td>
     <td><b>Contas.</b> Várias contas por CLI, a padrão de cada motor, o nível de permissão e os comandos que pedem aprovação.</td>
   </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/escritorio.png" alt="Escritório virtual com cinco agentes nas mesas"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>Escritório virtual.</b> Cada agente numa mesa, em tempo real. Clique nele para conversar.</td>
+  </tr>
 </table>
 
 <p align="center">
-  <img src="docs/images/boas-vindas.png" alt="Primeira abertura: o Cardume confere se o Claude Code e o Codex estão instalados e logados" width="70%"><br>
-  <sub>Na primeira abertura, o Cardume confere se os CLIs estão instalados e logados.</sub>
+  <img src="docs/images/boas-vindas.png" alt="Primeira abertura: botões para instalar o Claude Code e o Codex" width="70%"><br>
+  <sub>Na primeira abertura, o Cardume instala o Claude Code e o Codex e leva até o login, sem terminal.</sub>
 </p>
 
 > Os prints usam dados de demonstração (time "Acme").
@@ -111,21 +123,38 @@ O app se atualiza sozinho a partir das novas releases. No macOS e no Linux, por 
 
 Você precisa ter na máquina:
 
-- Git, com acesso ao repositório da sua equipe.
-- `claude` (Claude Code) e/ou `codex` instalados e logados.
+- Git, para compartilhar agentes pelo repositório do projeto ou da equipe (opcional).
+- Uma conta do Claude com plano pago ou uma conta do ChatGPT. O Cardume instala o Claude Code e o Codex para você.
 
-Na primeira vez o Cardume pede a URL do repositório da equipe e clona em `~/.cardume/repos/`.
+### Primeiro acesso
 
-## Repositório da equipe
+O Cardume pergunta o seu nome ou apelido e abre. Não há senha nem cadastro. O nome fica neste computador, e dá para mudar
+em **Contas → Você**.
 
-Este repositório tem só o código do Cardume. Agentes, skills e workflows ficam no repositório de cada equipe:
+### Sem repositório obrigatório
+
+Para usar o app e criar agentes não é preciso escolher repositório nenhum. No formulário de um agente, skill ou
+workflow você escolhe a pasta onde ele mora: a de um projeto, uma pasta qualquer ou um repositório da equipe
+(**Adicionar pasta** clona pela URL, usa uma pasta já clonada ou cria um do zero).
+
+## Pastas de agentes
+
+Este repositório tem só o código do Cardume. Agentes, skills e workflows ficam nas pastas de quem usa:
 
 ```
-<repo-da-equipe>/
-  agents/       backend.md, frontend.md, qa.md
+<pasta-do-projeto>/.cardume/
+  agents/       backend.md, qa.md
   skills/       <nome>/SKILL.md
   workflows/    corrigir-tarefa.yaml
 ```
+
+- Num projeto com Git, o `.cardume/` vai junto no repositório: quem clonar o projeto já recebe os agentes dele.
+- Um repositório só de agentes da equipe também serve, inclusive no formato antigo (`agents/` na raiz).
+- Pela aba Agentes, o agente trabalha na pasta dele. Numa conversa de projeto, vale o agente da pasta do projeto
+  quando houver dois com o mesmo nome.
+- Num projeto, **Enviar** leva só o que está em `.cardume/` (para o branch atual; os colegas recebem quando o branch
+  entrar). **Carregar** é um `git pull` do branch do projeto: traz também os commits de código do remoto, mas
+  recusa rodar se houver código alterado localmente.
 
 Um agente:
 
@@ -154,7 +183,48 @@ passos:
 ```
 
 O formato completo (tipos de resposta, condições, `recebe`, overrides de modelo) está no [CLAUDE.md](CLAUDE.md).
-Não coloque contas, tokens ou dados pessoais no repositório da equipe.
+Não coloque contas, tokens ou dados pessoais nas pastas de agentes.
+
+## Hub do time (opcional)
+
+O hub é um servidor pequeno onde o time publica agentes e skills para os colegas instalarem.
+Sem ele, o resto do Cardume funciona igual. Para subir um, com o código do Cardume, o Node 22.18 ou mais novo e `npm install`:
+
+```bash
+npm run hub                    # http://127.0.0.1:4317, só nesta máquina
+```
+
+Assim ele serve para testar: **só atende esta máquina**, e quem publica é quem o app disser que é, sem conferência.
+
+### Abrir para o time
+
+Cada pessoa precisa de um token próprio. É dele que sai a identidade: ninguém publica, comenta ou remove no nome de outro.
+Sem ninguém cadastrado, o servidor se recusa a escutar fora desta máquina.
+
+```bash
+npm run hub -- pessoa criar maria "Maria Souza"   # mostra o token uma vez; repetir troca o token
+npm run hub -- pessoa listar
+npm run hub -- pessoa revogar maria               # para de valer na hora
+```
+
+O banco guarda só o hash do token. Entregue cada um por um canal seguro.
+
+| Variável | Para quê | Padrão |
+| --- | --- | --- |
+| `HUB_HOST` | `0.0.0.0` abre para a rede (exige pessoas cadastradas) | `127.0.0.1` |
+| `HUB_PORTA` | Porta | `4317` |
+| `HUB_DADOS` | Pasta do banco (`hub.db`) | `~/.cardume-hub` |
+| `HUB_TOKEN` | Token único de um hub local sem pessoas cadastradas; com pessoas, não vale | sem token |
+
+No app, cada pessoa abre **Agentes → Hub do time → Conectar a um hub** e informa o endereço e o token dela, que fica cifrado no computador.
+
+- **Use HTTPS.** O servidor fala HTTP: ponha um proxy com certificado (Caddy, nginx) na frente e deixe o hub escutando só para ele.
+  Sem HTTPS, o token passa aberto e quem estiver no caminho pode trocar os pacotes; o app só conecta assim se a pessoa aceitar o risco.
+- O app confere o SHA-256 de cada pacote com o que o hub publica e grava exatamente o que a pessoa viu no plano. Isso pega
+  corrupção e troca no meio, não um servidor invadido: quem controla o hub controla os pacotes e os hashes.
+- O que a vitrine mostra (skills, navegador, Chrome) sai do arquivo do agente, e pacote com token ou senha é recusado no servidor.
+- Agentes e skills rodam na máquina de quem instala. O plano de instalação mostra o que vem no pacote: leia antes de aceitar.
+- O login das pessoas não sai do servidor; os colegas veem só o nome cadastrado.
 
 ## Desenvolvimento
 
@@ -165,6 +235,7 @@ npm install
 npm run dev          # app com recarga automática
 npm test             # testes offline, com CLIs falsos
 npm run typecheck
+npm run hub          # hub do time, para testar nesta máquina
 npm run dist         # gera o instalador em dist/
 ```
 
@@ -190,7 +261,9 @@ node scripts/accounts.ts list
 | Pasta | O que tem |
 | --- | --- |
 | `src/engine` | Execução do `claude` e do `codex`: streaming, sessão, contas, login, aprovações |
-| `src/core` | Repositório da equipe, workflows, runner, SQLite |
+| `src/core` | Pastas de agentes, workflows, runner, SQLite |
+| `src/hub` | Servidor do hub do time (`npm run hub`) |
+| `resources/support-tools` | Modelos das ferramentas do time de suporte (skills com scripts em Python) |
 | `src/main`, `src/preload` | Processo principal do Electron e ponte com a interface |
 | `src/renderer` | Interface em React + Tailwind |
 | `test` | Testes com `node --test` e CLIs falsos em `test/fixtures` |

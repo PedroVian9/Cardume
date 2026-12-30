@@ -11,6 +11,7 @@ import type { Question } from './question.ts';
 import type { Proposal } from './planner.ts';
 import type { Agent, Workflow } from './config.ts';
 import type { Vars } from './workflow.ts';
+import type { AgentBrowser } from '../shared/browser.ts';
 
 export interface Project {
   id: string;
@@ -19,16 +20,17 @@ export interface Project {
   criadoEm: number;
 }
 
+/** `pasta`: pasta de agentes onde procurar primeiro (nomes podem se repetir entre pastas). */
 export type ChatTarget =
-  | { tipo: 'agente'; nome: string }
-  | { tipo: 'workflow'; nome: string }
+  | { tipo: 'agente'; nome: string; pasta?: string }
+  | { tipo: 'workflow'; nome: string; pasta?: string }
   | { tipo: 'direto'; motor: EngineName }
   | { tipo: 'planejar'; motor: EngineName };
 
 export interface Chat {
   id: string;
   projetoId?: string;
-  /** Repositório de configuração do agente em uma conversa sem projeto. */
+  /** Pasta de agentes do agente, numa conversa aberta pela aba Agentes (sem projeto). */
   repoAgente?: string;
   titulo: string;
   alvo: ChatTarget;
@@ -97,7 +99,30 @@ export interface Message {
   evento?: 'pulado' | 'refazer' | 'conta' | 'encerrado';
   /** Arquivos que o agente mexeu neste turno (pasta do projeto no Git). */
   arquivos?: FileChange[];
+  /** Tokens do turno, como o CLI informou (contexto = entrada + cache lida + cache criada). */
+  uso?: MessageUsage;
   criadoEm: number;
+}
+
+export interface MessageUsage {
+  entrada?: number;
+  saida?: number;
+  cacheLida?: number;
+  cacheCriada?: number;
+  /** Ações (ferramentas) do agente principal no turno. */
+  acoes?: number;
+}
+
+/** O que o agente leva para o turno além das instruções e do navegador. */
+export interface AgentExtras {
+  /** Raiz da pasta de agentes onde fica a base de casos. */
+  casos?: string;
+  /** Teto de ações do agente principal no turno. */
+  limite?: number;
+  /** Pastas das skills do agente (e a pasta de skills da pasta dele), liberadas no CLI. */
+  pastas?: string[];
+  /** Claude in Chrome (`chrome: sim`). */
+  chrome?: true;
 }
 
 /** Mensagem encontrada na busca: o chat e um trecho em volta do termo. */
@@ -126,9 +151,13 @@ export interface Pause {
   esforco?: string;
   instrucoes?: string;
   permissao: PermissionLevel;
+  /** Navegador embutido do agente que perguntou: a resposta retoma com o mesmo acesso. */
+  navegador?: AgentBrowser;
+  /** Ferramentas do Cardume e teto de ações do agente que perguntou. */
+  extras?: AgentExtras;
   workflow?: {
     definicao: Workflow;
-    agentes: Pick<Agent, 'nome' | 'motor' | 'modelo' | 'esforco' | 'instrucoes'>[];
+    agentes: (Pick<Agent, 'nome' | 'motor' | 'modelo' | 'esforco' | 'instrucoes'> & { navegador?: AgentBrowser; extras?: AgentExtras })[];
     passo: number;
     vars: Vars;
     anterior?: { agente: string; saida: string };
@@ -167,6 +196,7 @@ CREATE TABLE IF NOT EXISTS messages (
   seq INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat_id, seq);
+CREATE INDEX IF NOT EXISTS messages_seq ON messages(seq);
 CREATE TABLE IF NOT EXISTS sessions (
   chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   chave TEXT NOT NULL,
@@ -184,6 +214,9 @@ CREATE TABLE IF NOT EXISTS pausas (
 
 type Row = Record<string, unknown>;
 
+/** Mensagens olhadas por vez numa busca. */
+const PEDACO = 2000;
+
 export class Store {
   readonly db: DatabaseSync;
   private seq = 0;
@@ -191,7 +224,7 @@ export class Store {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
     this.db.exec(SCHEMA);
     // Bancos criados antes da coluna de esforço.
     const cols = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name));
@@ -303,12 +336,28 @@ export class Store {
   }
 
   createAgentChat(repoAgente: string, nome: string, modelo?: string, esforco?: string): Chat {
-    return this.insertChat({ repoAgente, alvo: { tipo: 'agente', nome }, modelo, esforco });
+    return this.insertChat({ repoAgente, alvo: { tipo: 'agente', nome, pasta: repoAgente }, modelo, esforco });
+  }
+
+  /** Troca a chave das conversas de agente (o repositório antigo virou uma pasta de agentes). */
+  moveAgentChats(de: string, para: string): void {
+    this.db.prepare('UPDATE chats SET repo_agente = ? WHERE repo_agente = ?').run(para, de);
   }
 
   renameChatAgent(repoAgente: string, de: string, para: string): void {
     this.db.prepare(`UPDATE chats SET alvo = json_set(alvo, '$.nome', ?)
       WHERE repo_agente = ? AND json_extract(alvo, '$.nome') = ?`).run(para, repoAgente, de);
+  }
+
+  /**
+   * Conta renomeada: os chats que fixaram o nome antigo passam a usar o novo. Chats de outro motor
+   * ficam como estão. Chats de agente e workflow não guardam o motor: só entram com `semMotor`
+   * (quem chama passa false quando o outro motor tem uma conta com o mesmo nome).
+   */
+  renameChatAccount(motor: EngineName, de: string, para: string, semMotor = true): void {
+    this.db.prepare(`UPDATE chats SET conta = ?
+      WHERE conta = ? AND (json_extract(alvo, '$.motor') = ? OR (? AND json_extract(alvo, '$.motor') IS NULL))`)
+      .run(para, de, motor, semMotor ? 1 : 0);
   }
 
   private insertChat(fields: Pick<Chat, 'projetoId' | 'repoAgente' | 'alvo' | 'modelo' | 'esforco'>): Chat {
@@ -346,6 +395,12 @@ export class Store {
     return (this.db.prepare('SELECT * FROM messages WHERE chat_id = ? ORDER BY seq').all(chatId) as Row[]).map(toMessage);
   }
 
+  /** A última resposta (ou erro) da conversa, sem ler a conversa toda. */
+  lastReply(chatId: string): Message | undefined {
+    const r = this.db.prepare("SELECT * FROM messages WHERE chat_id = ? AND papel IN ('assistant', 'error') ORDER BY seq DESC LIMIT 1").get(chatId) as Row | undefined;
+    return r && toMessage(r);
+  }
+
   addMessage(m: Omit<Message, 'id' | 'criadoEm'>, pausa?: Omit<Pause, 'mensagemId'> | null): Message {
     const msg: Message = { ...m, id: randomUUID(), criadoEm: Date.now() };
     const { id, chatId, papel, autor, texto, criadoEm, ...meta } = msg;
@@ -376,25 +431,49 @@ export class Store {
   }
 
   /** Busca no texto das mensagens (a mais nova de cada chat primeiro). */
-  searchMessages(termo: string, limite = 40, repoAgente?: string): MessageHit[] {
-    const t = termo.trim();
-    if (!t) return [];
-    const like = `%${t.replace(/[!%_]/g, (c) => `!${c}`)}%`;
-    const rows = this.db.prepare(`SELECT m.chat_id, m.texto, m.criado_em, c.projeto_id, c.alvo, c.titulo FROM messages m
-      JOIN chats c ON c.id = m.chat_id
-      WHERE m.papel IN ('user', 'assistant') AND m.texto LIKE ? ESCAPE '!'
-        AND (c.projeto_id IS NOT NULL OR c.repo_agente = ?)
-      ORDER BY m.seq DESC LIMIT ?`).all(like, repoAgente ?? null, limite * 5) as Row[];
-    const out: MessageHit[] = [];
-    const seen = new Set<string>();
-    for (const r of rows) {
-      const chatId = String(r.chat_id);
-      if (seen.has(chatId)) continue;
-      seen.add(chatId);
-      out.push({ chatId, ...chatLocation(r), titulo: String(r.titulo), trecho: snippet(String(r.texto), t), criadoEm: Number(r.criado_em) });
-      if (out.length >= limite) break;
+  searchMessages(termo: string, limite = 40, repoAgente?: string | string[]): MessageHit[] {
+    let r = { out: [] as MessageHit[] };
+    for (const passo of this.searchSteps(termo, limite, repoAgente)) r = passo;
+    return r.out;
+  }
+
+  /** A mesma busca sem prender o processo: entre um pedaço e outro, o resto do app anda. Uma busca nova para a anterior. */
+  async searchMessagesSoon(termo: string, limite = 40, repoAgente?: string | string[]): Promise<MessageHit[]> {
+    const vez = ++this.busca;
+    let out: MessageHit[] = [];
+    for (const passo of this.searchSteps(termo, limite, repoAgente)) {
+      out = passo.out;
+      await new Promise((ok) => setImmediate(ok));
+      if (vez !== this.busca) break;
     }
     return out;
+  }
+  private busca = 0;
+
+  /** Da mensagem mais nova para a mais velha, um pedaço por vez, até encher o limite. */
+  private *searchSteps(termo: string, limite: number, repoAgente?: string | string[]): Generator<{ out: MessageHit[] }> {
+    const repos = JSON.stringify(repoAgente === undefined ? [] : Array.isArray(repoAgente) ? repoAgente : [repoAgente]);
+    const t = termo.trim();
+    if (!t) return;
+    const like = `%${t.replace(/[!%_]/g, (c) => `!${c}`)}%`;
+    // CROSS JOIN: o SQLite começa pelas mensagens do pedaço, não pelas conversas.
+    const q = this.db.prepare(`SELECT m.chat_id, m.texto, m.criado_em, c.projeto_id, c.alvo, c.titulo FROM messages m
+      CROSS JOIN chats c ON c.id = m.chat_id
+      WHERE m.seq > ? AND m.seq <= ? AND m.papel IN ('user', 'assistant') AND m.texto LIKE ? ESCAPE '!'
+        AND (c.projeto_id IS NOT NULL OR c.repo_agente IN (SELECT value FROM json_each(?)))
+      ORDER BY m.seq DESC`);
+    const out: MessageHit[] = [];
+    const seen = new Set<string>();
+    for (let ate = this.seq; ate > 0; ate -= PEDACO) {
+      for (const r of q.all(ate - PEDACO, ate, like, repos) as Row[]) {
+        const chatId = String(r.chat_id);
+        if (seen.has(chatId)) continue;
+        seen.add(chatId);
+        out.push({ chatId, ...chatLocation(r), titulo: String(r.titulo), trecho: snippet(String(r.texto), t), criadoEm: Number(r.criado_em) });
+        if (out.length >= limite) { yield { out }; return; }
+      }
+      yield { out };
+    }
   }
 
   // Sessões dos CLIs ---------------------------------------------------------

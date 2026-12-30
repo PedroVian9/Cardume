@@ -1,7 +1,10 @@
 // Atualização do próprio app pelas releases do GitHub (PedroVian9/Cardume).
-// Só roda no app instalado: baixa em segundo plano e instala ao reiniciar (ou ao fechar).
+// Sem acesso às releases (sem rede, por exemplo), a busca falha em silêncio e tenta de novo na próxima rodada.
+// Só roda no app instalado e gerado com `publish` no package.json (o electron-builder grava o app-update.yml): baixa em segundo plano e instala ao reiniciar (ou ao fechar).
 // Agentes, skills e workflows não passam por aqui: chegam pelo botão "Carregar".
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { app } from 'electron';
 import electronUpdater from 'electron-updater';
 import type { AppUpdateInfo } from '../shared/api.ts';
@@ -14,7 +17,7 @@ let atual: AppUpdateInfo = { estado: 'nada' };
 export const appUpdate = (): AppUpdateInfo => atual;
 
 export function startUpdater(send: (info: AppUpdateInfo) => void): void {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || !existsSync(join(process.resourcesPath, 'app-update.yml'))) return;
   const set = (info: AppUpdateInfo) => {
     atual = info;
     send(info);

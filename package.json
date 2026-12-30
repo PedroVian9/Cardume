@@ -24,6 +24,7 @@
     "test": "node --test test/*.test.ts",
     "try": "node scripts/try-engine.ts",
     "accounts": "node scripts/accounts.ts",
+    "hub": "node scripts/hub.ts",
     "dist": "electron-vite build && electron-builder",
     "dist:dir": "electron-vite build && electron-builder --dir",
     "release": "electron-vite build && electron-builder --win --publish always"

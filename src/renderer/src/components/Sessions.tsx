@@ -52,6 +52,8 @@ interface SessionRowsProps {
 
 export interface AgentSessionListProps extends SessionRowsProps {
   agentChats: Chat[];
+  /** Para mostrar de qual projeto é cada conversa. */
+  projects?: Project[];
 }
 
 interface ProjectSessionListProps extends SessionRowsProps {
@@ -77,7 +79,7 @@ export function SessionList(p: AgentSessionListProps | ProjectSessionListProps) 
     }, 200);
     return () => { vivo = false; clearTimeout(t); };
   }, [q]);
-  const byId = new Map(p.agentChats ? [] : p.projects.map((x) => [x.id, x] as const));
+  const byId = new Map((p.projects ?? []).map((x) => [x.id, x] as const));
   const all = (p.agentChats ?? Object.values(p.chats).flat().filter((c) => c.projetoId && byId.has(c.projetoId)))
     .filter((c) => !q || c.titulo.toLowerCase().includes(q) || (c.projetoId && byId.get(c.projetoId)?.nome.toLowerCase().includes(q)) || hits.has(c.id))
     .sort((a, b) => b.atualizadoEm - a.atualizadoEm);
@@ -127,7 +129,7 @@ export function SessionList(p: AgentSessionListProps | ProjectSessionListProps) 
         </Group>
       )}
 
-      {p.agentChats ? rest.map((c) => row(c, false)) : p.groupBy === 'pasta'
+      {p.agentChats ? rest.map((c) => row(c, true)) : p.groupBy === 'pasta'
         ? p.projects
           .map((proj) => ({ proj, list: rest.filter((c) => c.projetoId === proj.id) }))
           .filter(({ proj, list }) => !q || list.length || proj.nome.toLowerCase().includes(q))
@@ -176,8 +178,8 @@ export function SessionList(p: AgentSessionListProps | ProjectSessionListProps) 
   );
 }
 
-function Group({ title, hint, closed, onToggle, actions, children }: {
-  title: string; hint?: string; closed: boolean; onToggle: () => void; actions?: ReactNode; children: ReactNode;
+export function Group({ title, hint, badge, closed, onToggle, actions, children }: {
+  title: string; hint?: string; badge?: ReactNode; closed: boolean; onToggle: () => void; actions?: ReactNode; children: ReactNode;
 }) {
   return (
     <section className="mb-2">
@@ -185,6 +187,7 @@ function Group({ title, hint, closed, onToggle, actions, children }: {
         <button onClick={onToggle} title={hint} className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 text-left text-text-muted hover:text-text">
           {closed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
           <span className="truncate text-xs font-semibold">{title}</span>
+          {badge}
         </button>
         {actions}
       </div>
