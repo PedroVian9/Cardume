@@ -123,6 +123,8 @@ export const FURNITURE: Record<FurnitureId, FurnitureSpec> = {
 };
 export const FURNITURE_IDS = Object.keys(FURNITURE) as FurnitureId[];
 export const isDesk = (t: FurnitureId): boolean => t === 'mesa' || t === 'mesa-chefe';
+/** Mesas onde se faz reunião e daily. */
+export const isTable = (t: FurnitureId): boolean => t === 'mesa-reuniao' || t === 'mesa-redonda';
 
 export interface OfficeItem {
   id: string;
@@ -136,6 +138,8 @@ export interface OfficeItem {
   agente?: AgentKey;
   /** Equipe do painel. */
   equipe?: string;
+  /** Mesa da daily geral, com todas as equipes. Uma por planta. */
+  central?: boolean;
 }
 
 /** Uma sala (ou um corredor) da planta: um retângulo com piso e paredes próprios. */
@@ -484,6 +488,7 @@ export function cleanLayout(value: unknown): OfficeLayout {
       ...(spec.modelos?.some((m) => m.id === i.modelo) ? { modelo: String(i.modelo) } : {}),
       ...(isDesk(i.tipo as FurnitureId) && typeof i.agente === 'string' && i.agente ? { agente: i.agente } : {}),
       ...(i.tipo === 'painel-equipe' && typeof i.equipe === 'string' && i.equipe ? { equipe: i.equipe } : {}),
+      ...(i.central === true && isTable(i.tipo as FurnitureId) && !out.itens.some((o) => o.central) ? { central: true } : {}),
     };
     if (placeProblem(out, item)) continue;
     ids.add(id);

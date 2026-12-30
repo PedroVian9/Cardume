@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
-  Activity, Building2, CalendarClock, ChevronDown, ChevronUp, Coffee, Columns3, Cpu, HelpCircle, History, Maximize, MessagesSquare, Minus, Newspaper, Pause, PencilRuler, Play, Plus, Presentation, RotateCcw, RotateCw, Settings, Square, Trophy, Users, Volume2, VolumeX, X,
+  Activity, AlarmClock, Building2, Megaphone, ChevronDown, ChevronUp, Coffee, Columns3, Cpu, HelpCircle, History, Maximize, MessagesSquare, Minus, Newspaper, Pause, PencilRuler, Play, Plus, Presentation, RotateCcw, RotateCw, Settings, Square, Trophy, Users, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { dayDecor, daylight, extractWork, type AgentKey, type OfficeMetrics } from '../../../../shared/office';
-import { buildLayout, roomsOf, spacesOf, type OfficeItem } from '../../../../shared/office-layout';
+import { buildLayout, isTable, roomsOf, spacesOf, type OfficeItem } from '../../../../shared/office-layout';
 import { seatedIn } from '../../../../shared/office-plans';
+import { centralTable, roomOfItem } from '../../../../shared/office-scope';
 import { ensureDesks } from '../../../../shared/office-spaces';
-import { useOffice } from '@/lib/office';
+import { speaking, upcoming, useAgora, useOffice, whenLabel } from '@/lib/office';
 import { setSound, speak, stopSpeaking } from '@/lib/office-sound';
 import { cn } from '@/lib/utils';
 import { TabShape, ViewHeader } from '../ViewHeader';
@@ -14,22 +15,24 @@ import { Button } from '../ui/button';
 import { Dialog } from '../ui/dialog';
 import { AgentCard } from './AgentCard';
 import { Board } from './Board';
-import { OfficeNavCtx, useOfficeNav, Who, type OfficeNav, type OfficeScreen } from './bits';
+import { OfficeNavCtx, OfficePopCtx, useOfficeNav, Who, type OfficeNav, type OfficeScreen, type Pop } from './bits';
+import { DailyPage } from './Daily';
 import { useEditor } from './editor';
 import { EditorPanel } from './EditorPanel';
 import { OfficeSettingsPage } from './OfficeSettingsPage';
 import { Paper } from './Paper';
+import { OfficePopup } from './Popup';
 import { today, useReplay } from './replay';
 import { Rooms } from './Rooms';
 import { NewIcon, Stage, type StageHandle } from './Stage';
 import { Teams } from './Teams';
 
 const TELAS: { id: OfficeScreen; nome: string; icone: ReactNode }[] = [
-  { id: 'planta', nome: 'Escritório', icone: <Building2 /> }, { id: 'quadro', nome: 'Quadro', icone: <Columns3 /> }, { id: 'equipes', nome: 'Equipes', icone: <Users /> },
+  { id: 'planta', nome: 'Escritório', icone: <Building2 /> }, { id: 'quadro', nome: 'Quadro', icone: <Columns3 /> }, { id: 'daily', nome: 'Daily', icone: <Coffee /> }, { id: 'equipes', nome: 'Equipes', icone: <Users /> },
   { id: 'conversas', nome: 'Conversas', icone: <MessagesSquare /> }, { id: 'jornal', nome: 'Jornal', icone: <Newspaper /> }, { id: 'ajustes', nome: 'Ajustes', icone: <Settings /> },
 ];
 
-export function OfficeView({ tela, agente, sala, nav }: { tela: OfficeScreen; agente?: AgentKey; sala?: string; nav: OfficeNav }) {
+export function OfficeView({ tela, agente, sala, espaco, nav }: { tela: OfficeScreen; agente?: AgentKey; sala?: string; espaco?: string; nav: OfficeNav }) {
   const { st } = useOffice();
   const revisao = st?.tarefas.filter((t) => t.aguardaOk || (t.coluna === 'revisao' && !t.revisando)).length ?? 0;
   const [replayDia, setReplayDia] = useState<string>();
@@ -38,13 +41,13 @@ export function OfficeView({ tela, agente, sala, nav }: { tela: OfficeScreen; ag
       <ViewHeader>
         {TELAS.map((t) => {
           const on = t.id === tela;
-          const cont = <><span className="[&_svg]:size-3.5">{t.icone}</span><span className="truncate">{t.nome}</span>{t.id === 'quadro' && revisao > 0 && <span title="Esperam por você" className="rounded-full bg-warning px-1.5 text-[10px] font-bold leading-4 text-[#231300]">{revisao}</span>}{t.id === 'conversas' && st?.salas.some((s) => s.estado === 'rodando') && <span className="pulse size-1.5 rounded-full bg-accent-text" />}</>;
+          const cont = <><span className="[&_svg]:size-3.5">{t.icone}</span><span className={cn('truncate', !on && 'max-[1180px]:hidden')}>{t.nome}</span>{t.id === 'quadro' && revisao > 0 && <span title="Esperam por você" className="rounded-full bg-warning px-1.5 text-[10px] font-bold leading-4 text-[#231300]">{revisao}</span>}{t.id === 'conversas' && st?.salas.some((s) => s.estado === 'rodando') && <span className="pulse size-1.5 rounded-full bg-accent-text" />}</>;
           return on ? <TabShape key={t.id}><span aria-current="page" className="flex h-7 items-center gap-1.5 px-2.5 text-xs">{cont}</span></TabShape>
-            : <button key={t.id} onClick={() => nav.go(t.id)} className="mt-1 flex h-8 items-center gap-1.5 self-end rounded-t-md px-2.5 pb-1 text-xs text-text-muted hover:text-text">{cont}</button>;
+            : <button key={t.id} title={t.nome} aria-label={t.nome} onClick={() => nav.go(t.id)} className="mt-1 flex h-8 items-center gap-1.5 self-end rounded-t-md px-2.5 pb-1 text-xs text-text-muted hover:text-text">{cont}</button>;
         })}
       </ViewHeader>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl rounded-tl-md border border-border bg-canvas">
-        {!st ? null : tela === 'quadro' ? <Board /> : tela === 'equipes' ? <Teams /> : tela === 'conversas' ? <Rooms sala={sala} onSala={(id) => nav.go('conversas', { sala: id })} />
+        {!st ? null : tela === 'quadro' ? <Board espaco={espaco} /> : tela === 'daily' ? <DailyPage espaco={espaco} /> : tela === 'equipes' ? <Teams espaco={espaco} /> : tela === 'conversas' ? <Rooms sala={sala} onSala={(id) => nav.go('conversas', { sala: id })} />
           : tela === 'jornal' ? <Paper onReplay={(d) => { setReplayDia(d); nav.go('planta'); }} /> : tela === 'ajustes' ? <OfficeSettingsPage />
             : <Plan agente={agente} replayDia={replayDia} setReplayDia={setReplayDia} />}
       </div>
@@ -62,12 +65,6 @@ const poeZoom = (z: number) => camera.poe({ zoom: Math.round(z * 100) });
 const poeAng = (ang: number) => camera.poe({ ang });
 const useZoom = () => useSyncExternalStore(camera.assina, () => camera.get().zoom);
 const useAng = () => useSyncExternalStore(camera.assina, () => camera.get().ang);
-/** A hora de agora, relida de `passo` em `passo` milissegundos. */
-function useAgora(passo: number): number {
-  const [agora, setAgora] = useState(Date.now());
-  useEffect(() => { setAgora(Date.now()); const t = setInterval(() => { if (!document.hidden) setAgora(Date.now()); }, passo); return () => clearInterval(t); }, [passo]);
-  return agora;
-}
 
 function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDia?: string; setReplayDia: (d?: string) => void }) {
   const { st: snap, agentes: vivos, porChave, config, nome } = useOffice();
@@ -133,7 +130,7 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   }, []);
   const sala = st.salas.find((x) => x.estado === 'rodando');
   const daily = replay ? undefined : st.daily;
-  const vez = daily && daily.falas.length ? daily.falas[Math.min(daily.falas.length - 1, Math.max(0, Math.floor(((agora - daily.inicio) / Math.max(1, daily.fim - daily.inicio)) * daily.falas.length)))] : undefined;
+  const vez = speaking(daily, agora);
   const falas = useMemo(() => {
     const falas: Record<AgentKey, string> = {};
     if (!replay) {
@@ -159,6 +156,12 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   const relogio = replay ? replay.t : agora;
   const minuto = Math.floor(relogio / 60_000);
   const dia = useMemo(() => dayDecor(minuto * 60_000, s), [minuto, s]);
+  // O próximo agendamento de cada um: na placa quando falta menos de uma hora.
+  const horas = useMemo(() => {
+    const h: Record<AgentKey, string> = {};
+    if (!replay) for (const x of upcoming(st.agenda, minuto * 60_000, 1)) if (x.proximaEm && x.ultima?.estado !== 'rodando') for (const k of x.agentes) h[k] ??= whenLabel(x.proximaEm, minuto * 60_000);
+    return h;
+  }, [replay, st.agenda, minuto]);
   const luz = Math.round(daylight(minuto * 60_000, s.luz) * 20) / 20;
 
   // Som: só com a planta aberta.
@@ -178,10 +181,13 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   const descarta = () => { if (!ed.podeDesfazer || confirm('Descartar as mudanças na planta?')) ed.stop(); };
 
   // Atalhos: os da edição só com o editor aberto. Não valem com texto em foco ou um diálogo aberto.
+  const [pop, setPop] = useState<Pop>();
+  const fechaPop = useCallback(() => setPop(undefined), []);
   const teclas = useRef<(e: KeyboardEvent) => void>(() => {});
   teclas.current = (e) => {
     if ((e.target as Element).closest?.('input,textarea,[contenteditable],[role=menu],[role=dialog]') || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (pop && k === 'escape') return; // o popup cuida do Esc dele
     const mod = e.ctrlKey || e.metaKey;
     const usa = (f: () => void) => { e.preventDefault(); f(); };
     if (ed.ativo) {
@@ -212,14 +218,18 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   useEffect(() => { const f = (e: KeyboardEvent) => teclas.current(e); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, []);
 
   const [maquina, setMaquina] = useState(false);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   const movel = useCallback((i: OfficeItem) => {
     if (i.agente) return seleciona(i.agente);
-    if (i.tipo === 'quadro' || i.tipo === 'mural') nav.go('quadro');
-    else if (i.tipo === 'painel-equipe') nav.go('equipes');
-    else if (i.tipo === 'mesa-reuniao' || i.tipo === 'mesa-redonda') nav.go('conversas');
+    // Quadro, painel e mesas abrem ali mesmo, com o que é da sala deles. A mesa central é de todo mundo.
+    const espaco = roomOfItem(layoutRef.current, i)?.id;
+    if (i.tipo === 'quadro' || i.tipo === 'mural') setPop({ tipo: 'quadro', espaco });
+    else if (i.tipo === 'painel-equipe') setPop({ tipo: 'equipes', espaco });
+    else if (isTable(i.tipo)) setPop({ tipo: 'daily', mesa: i.id, ...(i.central ? {} : { espaco }) });
     else if (i.tipo === 'impressora') nav.go('jornal');
     else if (i.tipo === 'estante') nav.openTab('skills');
-    else if (i.tipo === 'relogio') nav.openTab('agenda');
+    else if (i.tipo === 'relogio') setPop({ tipo: 'agenda', espaco });
     else if (i.tipo === 'servidor') setMaquina(true);
     else if (i.tipo === 'tv') setReplayDia(today());
     else if (i.tipo === 'pingue-pongue' || i.tipo === 'dardos') void window.cardume.officeTournament().catch(() => {});
@@ -230,8 +240,9 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   const nSalas = roomsOf(layout).length;
   const esperando = agentes.filter((a) => a.live.espera);
   return (
+    <OfficePopCtx.Provider value={setPop}>
     <div className="relative flex min-h-0 flex-1">
-      <Stage ref={stage} layout={layout} agentes={agentes} ajustes={s} daily={daily} torneio={replay ? undefined : st.torneio} reunidos={reunidos} links={links} falas={falas} dia={dia} luz={luz} bolo={st.bolo} jornal={st.jornalDeHoje}
+      <Stage ref={stage} layout={layout} agentes={agentes} ajustes={s} horas={horas} daily={daily} torneio={replay ? undefined : st.torneio} reunidos={reunidos} links={links} falas={falas} dia={dia} luz={luz} bolo={st.bolo} jornal={st.jornalDeHoje}
         flat={flat} selecionado={escolhido?.chave} onSelect={seleciona} onOpenChat={abre} onFurniture={movel} onPaper={verJornal} editor={edStage} replay={!!replay} margem={margem} placar={ed.ativo || (!painel && (!salas || nSalas < 2)) ? 0 : 236} onZoom={poeZoom} onAngle={poeAng} />
 
       {/* Placar do andar */}
@@ -276,7 +287,7 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
       {!ed.ativo && !replay && (daily || st.torneio || sala || s.pausado) && (
         <div data-ui className="pointer-events-none absolute left-[245px] top-3 z-10 flex flex-col items-center gap-2" style={{ right: margem + 12 }}>
           {s.pausado && <Faixa icone={<Pause />} titulo="Trabalho novo pausado"><Button size="sm" variant="light" onClick={() => ajusta({ pausado: false })}>Retomar</Button></Faixa>}
-          {daily && <Faixa icone={<Coffee />} titulo="Daily">{vez && <span className="flex min-w-0 items-center gap-2 text-sm text-text-secondary"><Who a={porChave.get(vez.agente)} size={24} /><span className="truncate"><strong className="font-semibold text-text">{nome(vez.agente)}</strong>{vez.remoto && ' (da mesa)'}: {vez.texto}</span></span>}</Faixa>}
+          {daily && <Faixa icone={<Coffee />} titulo={daily.titulo ? `Daily · ${daily.titulo}` : 'Daily'}>{vez && <span className="flex min-w-0 items-center gap-2 text-sm text-text-secondary"><Who a={porChave.get(vez.agente)} size={24} /><span className="truncate"><strong className="font-semibold text-text">{nome(vez.agente)}</strong>{vez.remoto && ' (da mesa)'}: {vez.texto}</span></span>}</Faixa>}
           {sala && <Faixa icone={<MessagesSquare />} titulo={sala.titulo}><span className="truncate text-sm text-text-muted">{sala.falando ? `${nome(sala.falando)} está falando` : 'Em andamento'}</span><Button size="sm" variant="light" onClick={() => nav.go('conversas', { sala: sala.id })}>Entrar</Button></Faixa>}
           {st.torneio && <Cup />}
         </div>
@@ -302,10 +313,12 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
               {!margem && <>
               <Dock nome={s.som.ligado ? 'Desligar o som' : 'Ligar o som'} on={s.som.ligado} onClick={() => ajusta({ som: { ...s.som, ligado: !s.som.ligado } })}>{s.som.ligado ? <Volume2 /> : <VolumeX />}</Dock>
               <Dock nome={s.calmo ? 'Sair do modo calmo' : 'Modo calmo: todos nas mesas'} on={s.calmo} onClick={() => ajusta({ calmo: !s.calmo })}><Coffee /></Dock>
-              <Dock nome="Daily agora" onClick={() => void window.cardume.officeDailyNow().catch(() => {})}><CalendarClock /></Dock>
-              {!s.calmo && <Dock nome="Começar um torneio" onClick={() => void window.cardume.officeTournament().catch(() => {})}><Trophy /></Dock>}
+              <Dock extra nome="Quadro" on={pop?.tipo === 'quadro'} onClick={() => setPop((p) => (p?.tipo === 'quadro' ? undefined : { tipo: 'quadro' }))}><Columns3 /></Dock>
+              <Dock extra nome="Daily de todas as equipes" on={pop?.tipo === 'daily'} onClick={() => setPop((p) => (p?.tipo === 'daily' ? undefined : { tipo: 'daily', mesa: centralTable(layout)?.id }))}><Megaphone /></Dock>
+              <Dock extra nome="Agenda" on={pop?.tipo === 'agenda'} onClick={() => setPop((p) => (p?.tipo === 'agenda' ? undefined : { tipo: 'agenda' }))}><AlarmClock /></Dock>
+              {!s.calmo && <Dock extra nome="Começar um torneio" onClick={() => void window.cardume.officeTournament().catch(() => {})}><Trophy /></Dock>}
               <Dock nome="Rever o dia" onClick={() => setReplayDia(today())}><History /></Dock>
-              <Dock nome="Uso do computador" on={maquina} onClick={() => setMaquina((v) => !v)}><Cpu /></Dock>
+              <Dock extra nome="Uso do computador" on={maquina} onClick={() => setMaquina((v) => !v)}><Cpu /></Dock>
               <Dock nome="Atalhos (?)" onClick={() => setAjuda(true)}><HelpCircle /></Dock>
               </>}
               {!(escolhido && larga) && <button onClick={() => { seleciona(undefined); ed.start(layout); }} className="ml-1 flex h-8 items-center gap-1.5 rounded-full bg-light px-3 text-xs font-semibold text-light-fg hover:bg-white [&_svg]:size-3.5"><PencilRuler />Editar</button>}
@@ -315,18 +328,20 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
       )}
       {replayDia && <ReplayBar r={replay} onClose={() => setReplayDia(undefined)} />}
 
+      {pop && !ed.ativo && !replay && <OfficePopup key={`${pop.tipo}|${pop.espaco}|${pop.mesa}`} pop={pop} layout={layout} margem={margem} onClose={fechaPop} onPop={setPop} />}
       {ed.ativo ? <EditorPanel ed={ed} onDone={conclui} onCancel={descarta} /> : escolhido && <AgentCard key={escolhido.chave} a={escolhido} largura={ficha} larga={larga} onLarga={alarga} abrir={abrir?.agente === escolhido.chave ? abrir : undefined} onClose={() => seleciona(undefined)} />}
       {!vivos.length && !ed.ativo && (
         <div data-ui className="of-vidro absolute left-1/2 top-1/2 z-10 w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-xl p-5 text-center"><h2 className="text-lg font-semibold">O escritório está vazio</h2><p className="mt-1 text-sm text-text-muted">Cada agente das suas pastas ganha uma mesa aqui.</p><Button variant="light" className="mt-4 rounded-full" onClick={() => nav.openTab('agentes')}><Plus />Criar um agente</Button></div>
       )}
       <Shortcuts open={ajuda} onOpenChange={setAjuda} />
     </div>
+    </OfficePopCtx.Provider>
   );
 }
 /** Largura da ficha do agente. */
 const FICHA = { normal: 420, larga: 680 };
-function Dock({ nome, on, onClick, children }: { nome: string; on?: boolean; onClick: () => void; children: ReactNode }) {
-  return <button title={nome} aria-label={nome} aria-pressed={on} onClick={onClick} className={cn('flex size-8 items-center justify-center rounded-full transition-colors [&_svg]:size-4', on ? 'bg-accent/30 text-accent-text' : 'text-text-muted hover:bg-white/10 hover:text-text')}>{children}</button>;
+function Dock({ nome, on, extra, onClick, children }: { nome: string; on?: boolean; /** Some na janela estreita: dá para chegar por outro caminho. */ extra?: boolean; onClick: () => void; children: ReactNode }) {
+  return <button title={nome} aria-label={nome} aria-pressed={on} onClick={onClick} className={cn('flex size-8 items-center justify-center rounded-full transition-colors [&_svg]:size-4', extra && 'max-[1180px]:hidden', on ? 'bg-accent/30 text-accent-text' : 'text-text-muted hover:bg-white/10 hover:text-text')}>{children}</button>;
 }
 const Zoom = () => <>{useZoom()}%</>;
 function Frente({ flat, onClick }: { flat: boolean; onClick: () => void }) {
@@ -425,7 +440,7 @@ function Shortcuts({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
         {lista('Câmera', [['Virar', 'Q  E'], ['Girar livre', 'botão direito'], ['Ver de frente', 'V'], ['Zoom', '+  -  roda'], ['Ver tudo', '0'], ['Ver de cima', 'P'], ['Mover', 'arrastar'], ['Fechar a ficha', 'Esc'], ['Recolher a lista', 'Ctrl + B']])}
         {lista('Edição da planta', [['Girar', 'R'], ['Mover um quadrado', 'setas'], ['Escolher vários', 'Shift + arrastar'], ['Duplicar', 'Ctrl + D'], ['Copiar e colar', 'Ctrl + C  V'], ['Tirar', 'Del'], ['Desfazer e refazer', 'Ctrl + Z  Y']])}
       </div>
-      <p className="mt-5 text-sm text-text-muted">Alguns móveis abrem telas: o quadro branco leva ao quadro, a mesa de reunião às conversas, a TV revê o dia e a estante abre as skills.</p>
+      <p className="mt-5 text-sm text-text-muted">Clique nos móveis: o quadro branco mostra as tarefas da sala, o painel as equipes dela, a mesa a daily e o relógio a agenda. A TV revê o dia e a estante abre as skills. A mesa da daily geral se escolhe em Editar, clicando nela.</p>
     </Dialog>
   );
 }

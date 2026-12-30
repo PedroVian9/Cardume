@@ -7,7 +7,7 @@ import { samePath } from '../library.ts';
 import type { RunEvent } from '../runner.ts';
 import {
   activityOf, agentKey, dayKey, guestKey, isGuest, keyName, minuteOfDay, parseHour,
-  type AgentKey, type DailyLive, type OfficeActivity, type OfficeAgentLive, type OfficeEvent, type OfficeHelper, type OfficeMood, type OfficePaper, type OfficeRoom, type OfficeSettings, type Tournament,
+  type AgentKey, type DailyInput, type DailyLive, type OfficeActivity, type OfficeAgentLive, type OfficeEvent, type OfficeHelper, type OfficeMood, type OfficePaper, type OfficeRoom, type OfficeSettings, type Tournament,
 } from '../../shared/office.ts';
 import { advanceTournament, buildPaper, dailyLine, newTournament } from './paper.ts';
 import type { OfficeStore } from './store.ts';
@@ -17,7 +17,10 @@ export const FOCO_MS = 15 * MIN;
 export const TRABALHO_LONGO_MS = 5 * MIN;
 const ALIVIO_MS = 3 * MIN;
 const FALHA_MS = 5 * MIN;
-const DAILY_MS = 90_000;
+/** Tempo de cada fala na daily, e o da daily inteira. */
+const FALA_MS = 7_500;
+const DAILY_MS = [30_000, 180_000] as const;
+const MAX_DAILY = 40;
 /** Depois da hora marcada, a daily ainda acontece por este tempo (app aberto um pouco atrasado). */
 const DAILY_JANELA = 20;
 
@@ -309,27 +312,57 @@ export class OfficeLife {
     }
   }
 
-  startDaily(): DailyLive {
-    if (this.daily) return this.daily;
+  /** Desde quando vale o relato de cada um, até quatro dias atrás. Numa daily de sala, a última dele, de sala ou geral; na geral, só a última geral: quem está nela não ouviu as das salas. */
+  private sinceDaily(sala: boolean): (k: AgentKey) => number {
+    const geral = this.deps.getSetting<number>('escritorio:dailyEm') ?? 0;
+    const de = (sala && this.deps.getSetting<Record<AgentKey, number>>('escritorio:dailyDe')) || {};
+    const min = this.now() - 4 * 24 * 60 * MIN;
+    return (k) => Math.max(min, geral, de[k] ?? 0);
+  }
+  /** O que cada um diria agora. Quem não fez nada fica de fora. */
+  dailyPreview(): Record<AgentKey, string> {
+    const hoje = new Date(this.now()).setHours(0, 0, 0, 0);
+    const desde = this.sinceDaily(true);
+    const eventos = this.deps.office.journalSince(Math.min(hoje, this.now() - 4 * 24 * 60 * MIN));
+    const out: Record<AgentKey, string> = {};
+    for (const k of this.present()) {
+      const em = Math.min(hoje, desde(k));
+      const texto = dailyLine(eventos.filter((e) => e.agente === k && e.em > em), k, '');
+      if (texto) out[k] = texto;
+    }
+    return out;
+  }
+
+  /** Sem `agentes`, é a daily geral. A de uma sala não conta como a do dia. */
+  startDaily(input: DailyInput = {}): DailyLive {
+    const so = Array.isArray(input.agentes) ? new Set(input.agentes) : undefined;
+    if (this.daily && !so && !input.mesa) return this.daily;
     const agora = this.now();
     const hoje = dayKey(agora);
-    const desde = Math.max(this.deps.getSetting<number>('escritorio:dailyEm') ?? 0, agora - 4 * 24 * 60 * MIN);
-    const eventos = this.deps.office.journalSince(desde);
+    const desde = this.sinceDaily(!!so);
+    const eventos = this.deps.office.journalSince(agora - 4 * 24 * 60 * MIN).filter((e) => e.agente && e.em > desde(e.agente));
     const ativos = new Set(eventos.map((e) => e.agente));
-    const presentes = this.present();
-    const quem = [...presentes.filter((k) => ativos.has(k)), ...presentes.filter((k) => !ativos.has(k))].slice(0, 12);
-    if (!quem.length) throw new Error('Não há agentes no escritório para a daily.');
+    const presentes = this.present().filter((k) => !so || so.has(k));
+    const quem = [...presentes.filter((k) => ativos.has(k)), ...presentes.filter((k) => !ativos.has(k))].slice(0, MAX_DAILY);
+    if (!quem.length) throw new Error(so ? 'Não há agentes desta sala no escritório para a daily.' : 'Não há agentes no escritório para a daily.');
     const falas = quem.map((k) => ({ agente: k, texto: dailyLine(eventos, k), ...(this.busy(k) ? { remoto: true } : {}) }));
     const id = this.deps.office.newId();
+    const titulo = String(input.titulo ?? '').trim().slice(0, 40);
     const sala: OfficeRoom = {
-      id, tipo: 'daily', titulo: `Daily · ${new Date(agora).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`,
+      id, tipo: 'daily', titulo: `Daily${titulo ? ` · ${titulo}` : ''} · ${new Date(agora).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`,
       participantes: quem, rodadas: 1, estado: 'encerrada', chats: {}, criadoEm: agora, atualizadoEm: agora,
     };
     this.deps.office.saveRoom(sala);
     for (const f of falas) this.deps.office.addLine(id, f.agente, f.texto, agora);
-    this.deps.setSetting('escritorio:daily', hoje);
-    this.deps.setSetting('escritorio:dailyEm', agora);
-    this.daily = { id, inicio: agora, fim: agora + DAILY_MS, falas };
+    if (so) this.deps.setSetting('escritorio:dailyDe', { ...this.deps.getSetting<Record<AgentKey, number>>('escritorio:dailyDe'), ...Object.fromEntries(quem.map((k) => [k, agora])) });
+    else {
+      this.deps.setSetting('escritorio:daily', hoje);
+      this.deps.setSetting('escritorio:dailyEm', agora);
+    }
+    this.daily = {
+      id, inicio: agora, fim: agora + Math.min(DAILY_MS[1], Math.max(DAILY_MS[0], quem.length * FALA_MS)), falas,
+      ...(titulo ? { titulo } : {}), ...(typeof input.mesa === 'string' && input.mesa ? { mesa: input.mesa.slice(0, 40) } : {}),
+    };
     this.log({ tipo: 'daily', titulo: sala.titulo, n: quem.length });
     return this.daily;
   }

@@ -3,7 +3,7 @@ import {
   AlarmClock, Brain, Building2, DoorOpen, FileText, FolderCheck, Globe, Heart, ListChecks, MessageCircleQuestion, MessageSquare, Moon, Move, PenLine, Plus, Search, ShieldQuestion, Sparkle, Terminal, TriangleAlert, Trophy, Users, Wrench,
 } from 'lucide-react';
 import { ACTIVITY_LABEL, type AgentKey, type DailyLive, type OfficeActivity, type OfficeDay, type OfficeEvent, type OfficeSettings, type Tournament } from '../../../../shared/office';
-import { footprint, FURNITURE, isDesk, itemPoint, MAX_SPACES, roomsOf, spaceAt, spacesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect, type Space } from '../../../../shared/office-layout';
+import { footprint, FURNITURE, isDesk, isTable, itemPoint, MAX_SPACES, roomsOf, spaceAt, spacesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect, type Space } from '../../../../shared/office-layout';
 import { originShift, passages, SIDES, type Side } from '../../../../shared/office-spaces';
 import { depthOf, normAngle, outline, project, stageBounds, unproject, viewAt, WALL, zIndex, type View } from '@/lib/office-iso';
 import { statusText, STATUS_COLOR, useOfficeEvent, type OfficeAgent } from '@/lib/office';
@@ -45,6 +45,8 @@ interface Props {
   layout: OfficeLayout;
   agentes: OfficeAgent[];
   ajustes: OfficeSettings;
+  /** Quanto falta para o agendamento de cada um, só quando está perto. */
+  horas: Record<AgentKey, string>;
   daily?: DailyLive;
   torneio?: Tournament;
   reunidos: AgentKey[];
@@ -502,7 +504,7 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
     const livre = !(passa.current.alvo as Element | null)?.closest?.('[data-ui],[data-bot]') && (!editor.ativo || editor.tool.tipo === 'mover');
     const i = livre ? movelSob({ clientX: passa.current.x, clientY: passa.current.y }) : undefined;
     const a = i?.agente ? porChave.get(i.agente) : undefined;
-    const dica = !i || editor.ativo ? '' : a ? `${a.titulo} · ${statusText(a)}` : FURNITURE[i.tipo].nome;
+    const dica = !i || editor.ativo ? '' : a ? `${a.titulo} · ${statusText(a)}` : isTable(i.tipo) ? (i.central ? 'Mesa central: daily de todas as equipes' : `${FURNITURE[i.tipo].nome}: daily`) : FURNITURE[i.tipo].nome;
     if (el.title !== dica) el.title = dica;
     el.style.cursor = i ? (editor.ativo ? 'move' : 'pointer') : '';
   };
@@ -666,7 +668,7 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
           {(espacos.length > 1 || editor.gizmos) && (editor.ativo ? espacos : roomsOf(layout)).map((e) => <SpaceSign key={e.id} e={e} view={view} on={editor.tool.tipo === 'ligar' ? editor.tool.de === e.id : editor.gizmos && editor.espaco?.id === e.id}
             onGrip={editor.gizmos ? () => { alcaDown.current = { id: e.id }; } : undefined} onClick={() => { if (editor.tool.tipo === 'ligar') editor.ligaEm(e.id); else if (!suprime.current) foca(e.id); }} liga={editor.tool.tipo === 'ligar'} />)}
           {!editor.ativo && agentes.map((a) => (
-            <Tag key={a.chave} a={a} crew={crew.current} ajustes={ajustes} selecionado={p.selecionado === a.chave} fala={p.falas[a.chave]} fazendo={DOING_LABEL[crew.current.doing(a.chave) ?? 'mesa']} junto={['daily', 'reuniao'].includes(crew.current.doing(a.chave) ?? '')}
+            <Tag key={a.chave} a={a} crew={crew.current} ajustes={ajustes} selecionado={p.selecionado === a.chave} fala={p.falas[a.chave]} hora={p.horas[a.chave]} fazendo={DOING_LABEL[crew.current.doing(a.chave) ?? 'mesa']} junto={['daily', 'reuniao'].includes(crew.current.doing(a.chave) ?? '')}
               onPick={escolhe} onOpenChat={abreChat} />
           ))}
           {fx.map((f) => <Effect key={f.id} f={f} crew={crew.current} />)}
@@ -723,8 +725,8 @@ const Body = memo(function Body({ a, crew, apagado, selecionado, ajudantes, fest
   );
 });
 
-const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, junto, onPick, onOpenChat }: {
-  a: OfficeAgent; crew: Crew; ajustes: OfficeSettings; selecionado: boolean; fala?: string; fazendo?: string; /** Numa roda (daily, reunião): só quem fala mostra o nome, para as placas não se cobrirem. */ junto?: boolean; onPick: (k: AgentKey) => void; onOpenChat: (id: string) => void;
+const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, hora, fazendo, junto, onPick, onOpenChat }: {
+  a: OfficeAgent; crew: Crew; ajustes: OfficeSettings; selecionado: boolean; fala?: string; /** Agendamento perto de começar. */ hora?: string; fazendo?: string; /** Numa roda (daily, reunião): só quem fala mostra o nome, para as placas não se cobrirem. */ junto?: boolean; onPick: (k: AgentKey) => void; onOpenChat: (id: string) => void;
 }) {
   const anexa = useCallback((el: HTMLDivElement | null) => crew.attach(a.chave, 'tag', el), [crew, a.chave]);
   const l = a.live;
@@ -732,7 +734,7 @@ const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, ju
   return (
     <div ref={anexa} className="of-placa group/tag absolute left-0 top-0" style={{ zIndex: l.espera || a.respondeu ? 82_000 : selecionado || fala ? 81_000 : 80_000 }}>
       {/* O que pede a sua atenção continua legível com a planta inteira na tela. */}
-      <div data-ui className="absolute bottom-0 left-0 flex w-max flex-col items-center gap-1" style={{ transform: `translateX(-50%) scale(var(${l.espera || a.respondeu ? '--placa' : '--inv'}))`, transformOrigin: '50% 100%' }}>
+      <div data-ui className="pointer-events-none absolute bottom-0 left-0 flex w-max flex-col items-center gap-1 *:pointer-events-auto" style={{ transform: `translateX(-50%) scale(var(${l.espera || a.respondeu ? '--placa' : '--inv'}))`, transformOrigin: '50% 100%' }}>
         {l.espera && ajustes.placas ? (
           <button onClick={() => onOpenChat(l.espera!.chatId)} title="Abrir a conversa" className="of-chama flex items-center gap-1.5 rounded-lg bg-warning py-1 pl-1.5 pr-2 text-xs font-semibold text-[#231300] shadow-lg shadow-black/40 [&_svg]:size-3.5">
             {l.espera.tipo === 'aprovacao' ? <ShieldQuestion /> : <MessageCircleQuestion />}{l.espera.tipo === 'aprovacao' ? 'Aprovar?' : 'Responder'}{l.espera.n > 1 && <span className="rounded-full bg-black/20 px-1.5">{l.espera.n}</span>}
@@ -747,7 +749,8 @@ const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, ju
           </span>
         ) : a.respondeu ? (
           <button onClick={() => onOpenChat(a.respondeu!)} title={`Ler a resposta de ${a.titulo}`} className="pop flex items-center gap-1.5 rounded-lg bg-success py-1 pl-1.5 pr-2 text-xs font-semibold text-[#04220f] shadow-lg shadow-black/40 hover:brightness-110 [&_svg]:size-3.5"><MessageSquare />Respondeu</button>
-        ) : l.estado === 'falhou' ? <span className="rounded-full bg-danger/90 p-1 text-white [&_svg]:size-3"><TriangleAlert /></span>
+        ) : hora && l.estado !== 'falhou' ? <span className="pointer-events-none! flex items-center gap-1 rounded-full bg-[rgb(20_18_30/0.86)] px-1.5 py-1 text-[11px] font-medium leading-3 tabular-nums text-[#ffd23f] shadow-md shadow-black/40 [&_svg]:size-3"><AlarmClock />{hora}</span>
+        : l.estado === 'falhou' ? <span className="rounded-full bg-danger/90 p-1 text-white [&_svg]:size-3"><TriangleAlert /></span>
           : ajustes.humores && l.humor === 'dormindo' ? <span className="of-boia flex items-center gap-0.5 text-[11px] font-bold text-[#b9c6ff] [&_svg]:size-3"><Moon fill="currentColor" />z z</span>
             : ajustes.humores && l.humor === 'aliviado' ? <span className="of-boia text-[#ffd23f] [&_svg]:size-3.5"><Sparkle fill="currentColor" /></span>
               : selecionado && fazendo ? <span className="rounded-full bg-[rgb(20_18_30/0.86)] px-2 py-1 text-[11px] font-medium leading-3 text-text-secondary">{fazendo}</span> : null}

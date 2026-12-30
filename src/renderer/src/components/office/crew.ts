@@ -1,7 +1,8 @@
 // Quem está onde: decide para onde cada agente vai (mesa, fila da frente, reunião, torneio, café) e anda pelo caminho,
 // escrevendo a posição direto no DOM a cada quadro. O React só cria e tira os elementos.
 
-import { findPath, frontSpots, isDesk, nearestFree, seatsOf, spin, usesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect } from '../../../../shared/office-layout';
+import { findPath, frontSpots, isDesk, isTable, nearestFree, seatsOf, spin, usesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect } from '../../../../shared/office-layout';
+import { centralTable } from '../../../../shared/office-scope';
 import { originShift, walkGrid, type WalkGrid } from '../../../../shared/office-spaces';
 import type { AgentKey, DailyLive, OfficeSettings, Tournament } from '../../../../shared/office';
 import type { OfficeAgent } from '@/lib/office';
@@ -140,8 +141,8 @@ export class Crew {
     const destino = new Map<string, Dest>();
     const poe = (id: string, d: Dest) => { destino.set(id, d); ocupados.add(d.key); };
     const itens = this.layout.itens;
-    const mesaR = itens.find((i) => i.tipo === 'mesa-reuniao') ?? itens.find((i) => i.tipo === 'mesa-redonda');
-    const assentosR = mesaR ? spread(seatsOf(mesaR)) : [];
+    const central = centralTable(this.layout);
+    const mesaDaily = itens.find((i) => i.id === c.daily?.mesa && isTable(i.tipo)) ?? central;
     const vivo = ajustes.vida;
 
     // 1. Quem precisa de você: fila na frente, na ordem de chegada.
@@ -150,18 +151,21 @@ export class Crew {
       fila.forEach((a, i) => poe(a.chave, { key: `f:${i}`, ...this.frente[i]!, z: 0, doing: 'fila' }));
     }
     // 2. Reunião ou daily: as cadeiras da mesa, e em volta dela quando faltam.
-    const roda = (ids: AgentKey[], doing: 'reuniao' | 'daily') => {
+    const roda = (ids: AgentKey[], doing: 'reuniao' | 'daily', mesaR = central) => {
+      const assentosR = mesaR ? spread(seatsOf(mesaR)) : [];
       const centro = mesaR ? { x: assentosR.reduce((s, a) => s + a.x, 0) / assentosR.length, y: assentosR.reduce((s, a) => s + a.y, 0) / assentosR.length } : { x: this.layout.largura / 2, y: this.layout.altura / 2 };
       ids.filter((k) => !destino.has(k)).forEach((k, i) => {
         const s = assentosR[i];
-        const p = s ?? this.around(centro, i - assentosR.length, Math.max(6, ids.length - assentosR.length), mesaR ? 3 : 1.8);
-        poe(k, { key: `r:${doing}:${i}`, x: p.x, y: p.y, z: s?.z ?? 0, doing, ...(s ? { em: mesaR!.id } : {}) });
+        // Quem não senta fica em volta, em rodas de dez.
+        const pe = i - assentosR.length;
+        const p = s ?? this.around(centro, pe % 10, Math.min(10, Math.max(6, ids.length - assentosR.length)), (mesaR ? 3 : 1.8) + Math.floor(pe / 10) * 1.2);
+        poe(k, { key: `r:${doing}:${mesaR?.id}:${i}`, x: p.x, y: p.y, z: s?.z ?? 0, doing, ...(s ? { em: mesaR!.id } : {}) });
       });
     };
     const existe = new Set(c.agentes.map((a) => a.chave));
     if (vivo && !ajustes.calmo) {
       if (c.reunidos.length) roda(c.reunidos.filter((k) => existe.has(k)), 'reuniao');
-      else if (c.daily) roda(c.daily.falas.filter((f) => !f.remoto && existe.has(f.agente)).map((f) => f.agente), 'daily');
+      if (c.daily && !(c.reunidos.length && mesaDaily === central)) roda(c.daily.falas.filter((f) => !f.remoto && existe.has(f.agente)).map((f) => f.agente), 'daily', mesaDaily);
     }
     // 3. Torneio: os dois da partida no jogo, os outros torcem por perto.
     const t = c.torneio;

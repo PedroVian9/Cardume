@@ -6,8 +6,10 @@ import type { RunEvent, Runner } from '../runner.ts';
 import { cleanLayout, type OfficeLayout } from '../../shared/office-layout.ts';
 import {
   cleanLook, cleanSettings, dayKey, patchSettings,
-  type AgentKey, type OfficeDelta, type OfficeEvent, type OfficeLine, type OfficeLook, type OfficeSettings, type OfficeSnapshot, type OfficeTask, type SavedLayout,
+  type AgentKey, type OfficeAgenda, type OfficeDelta, type OfficeEvent, type OfficeLine, type OfficeLook, type OfficeSettings, type OfficeSnapshot, type OfficeTask, type SavedLayout,
 } from '../../shared/office.ts';
+import type { Schedule, ScheduleRun } from '../schedule.ts';
+import { officeAgenda } from './agenda.ts';
 import { Budget, OfficeBoard } from './board.ts';
 import { OfficeLife } from './life.ts';
 import { OfficeRooms } from './rooms.ts';
@@ -20,6 +22,7 @@ export interface OfficeDeps {
   runner: Pick<Runner, 'submit' | 'isRunning' | 'cancel'>;
   config: () => Config;
   scheduleName?: (chatId: string) => string | undefined;
+  schedules?: () => { lista: Schedule[]; ultimas: Record<string, ScheduleRun> };
   /** O estado mudou (quem ouve junta várias mudanças numa só). */
   changed: () => void;
   event: (e: OfficeEvent) => void;
@@ -147,6 +150,19 @@ export class Office {
     return lista;
   }
 
+  private agenda?: { lista: OfficeAgenda[]; em: number };
+  /** Um agendamento mudou ou rodou. */
+  agendaChanged(): void { this.agenda = undefined; this.deps.changed(); }
+  private schedules(): OfficeAgenda[] {
+    const agora = Date.now();
+    // Relida de vez em quando: um agente pode ter mudado de pasta sem a agenda mudar.
+    if (!this.agenda || agora - this.agenda.em > 60_000) {
+      const { lista, ultimas } = this.deps.schedules?.() ?? { lista: [], ultimas: {} };
+      this.agenda = { em: agora, lista: lista.length ? officeAgenda(lista, ultimas, this.deps.config(), (id) => this.deps.store.getProject(id)?.pasta) : [] };
+    }
+    return this.agenda.lista;
+  }
+
   /** O estado inteiro, para uma interface que acabou de abrir. */
   full(): OfficeSnapshot {
     this.mandado = undefined;
@@ -180,7 +196,7 @@ export class Office {
     const hoje = dayKey((this.deps.now ?? Date.now)());
     return {
       agentes: this.life.agents(), equipes: this.data.teams(), tarefas: this.data.tasks(), salas: this.data.rooms(), placar: this.data.scores(),
-      ajustes: this.ajustes, looks: this.looks, layout: this.layout(), automatico: this.board.auto(),
+      ajustes: this.ajustes, looks: this.looks, layout: this.layout(), automatico: this.board.auto(), agenda: this.schedules(),
       ...(this.life.daily ? { daily: this.life.daily } : {}), ...(this.life.torneio ? { torneio: this.life.torneio } : {}),
       jornalDeHoje: !!this.data.paper(hoje), bolo: this.data.hasEvent(hoje, 'projeto'), turnosUltimaHora: this.budget.count(),
     };

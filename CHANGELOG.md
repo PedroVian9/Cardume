@@ -15,6 +15,10 @@
 - Aba **Escritório virtual**: cada agente ganha uma mesa e aparece trabalhando, esperando você, livre ou cochilando, em tempo real. Clique nele para conversar ali mesmo, ver os arquivos e mudar o visual.
 - Escritório virtual: monte salas ligadas por corredores, uma por projeto se quiser, com plantas prontas, móveis, tamanho livre e câmera que gira em qualquer ângulo.
 - Escritório virtual: **Quadro** de tarefas que os agentes executam e revisam, **Equipes**, **Conversas** em grupo com ata e o **Jornal** do dia.
+- Escritório virtual: clique no quadro branco, no painel da equipe, na mesa ou no relógio e o quadro, as equipes, a daily ou a agenda abrem num popup em cima da planta, só com o que é daquela sala. Dá para arrastar, recolher e abrir na tela cheia.
+- Escritório virtual: **tarefas com vários agentes**. Cada um tem a sua parte, um de cada vez ou ao mesmo tempo, e um deles junta tudo no fim. A parte que travar pode ser refeita sozinha.
+- Escritório virtual: **Daily** por sala, com a gente dela, e a geral, na **mesa central** que você escolhe em **Editar**. Mostra o que cada um fez, faz e vai fazer, o que está travado e as anteriores.
+- Escritório virtual: os agendamentos aparecem no quadro, na daily, na ficha do agente e em cima dele quando falta menos de uma hora.
 - **Um histórico só por agente**: as conversas com ele são as mesmas na aba Agentes, no escritório e em Projetos.
 - **Time de suporte**: um assistente monta, na pasta escolhida, os agentes, as skills e os workflows que analisam chamados e levam a correção até o PR. O que é da sua equipe fica num perfil.
 - **Hub do time** (opcional), nas abas Agentes e Skills: publique, avalie, comente e instale agentes e skills num servidor do próprio time (`npm run hub`). Cada pessoa tem o seu token, e o pacote é conferido antes de instalar.

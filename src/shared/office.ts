@@ -95,7 +95,7 @@ export interface OfficeEvent {
   para?: AgentKey;
   /** Título de tarefa, reunião, agendamento ou projeto. */
   titulo?: string;
-  /** Duração em ms (ok, erro), pontos (tarefa, projeto) ou contagem. */
+  /** Duração em ms (ok, erro), pontos (tarefa, projeto) ou contagem. Numa entrega, 0: era a parte de uma tarefa conjunta, não um pedido. */
   n?: number;
   /** Atividade que mais apareceu no turno. */
   atividade?: OfficeActivity;
@@ -141,11 +141,31 @@ export interface TaskLog {
   texto?: string;
 }
 
+/** Parte de uma tarefa feita por vários agentes. */
+export interface TaskStep {
+  id: string;
+  agente: AgentKey;
+  /** O que este agente faz. Vazio: o que cabe ao papel dele. */
+  oque?: string;
+  /** Tarefa filha que executa a parte. */
+  tarefaId?: string;
+}
+export type TaskStepInput = Pick<TaskStep, 'agente' | 'oque'> & { id?: string };
+export const MAX_ETAPAS = 8;
+
 export interface OfficeTask {
   id: string;
   projetoId: string;
   titulo: string;
   detalhe?: string;
+  /** Pronto quando: o que precisa ser verdade no fim. */
+  criterios?: string[];
+  /** Tarefa de dois ou mais agentes: a parte de cada um. O responsável recebe os resultados e fecha. */
+  etapas?: TaskStep[];
+  /** Uma parte de cada vez, passando o resultado adiante (padrão), ou todas ao mesmo tempo. */
+  ritmo?: 'ordem' | 'juntos';
+  /** Esta tarefa é uma parte de `pai` (id da parte): aparece dentro dela, não numa coluna. */
+  etapa?: string;
   coluna: TaskColumn;
   ordem: number;
   prioridade: TaskPriority;
@@ -175,8 +195,18 @@ export interface OfficeTask {
   criadoEm: number;
   atualizadoEm: number;
 }
-export type OfficeTaskInput = Pick<OfficeTask, 'projetoId' | 'titulo'> & Partial<Pick<OfficeTask, 'detalhe' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor'>>;
-export type OfficeTaskPatch = Partial<Pick<OfficeTask, 'titulo' | 'detalhe' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor' | 'coluna' | 'ordem'>>;
+export type OfficeTaskInput = Pick<OfficeTask, 'projetoId' | 'titulo'> & Partial<Pick<OfficeTask, 'detalhe' | 'criterios' | 'ritmo' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor'>> & { etapas?: TaskStepInput[] };
+export type OfficeTaskPatch = Partial<Pick<OfficeTask, 'titulo' | 'detalhe' | 'criterios' | 'ritmo' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor' | 'coluna' | 'ordem'>> & { etapas?: TaskStepInput[] };
+
+/** As partes de uma tarefa com a tarefa filha de cada uma. */
+export function stepsOf(t: OfficeTask, todas: readonly OfficeTask[]): { etapa: TaskStep; tarefa?: OfficeTask; feita: boolean }[] {
+  return (t.etapas ?? []).map((etapa) => {
+    const tarefa = etapa.tarefaId ? todas.find((x) => x.id === etapa.tarefaId) : undefined;
+    return { etapa, ...(tarefa ? { tarefa } : {}), feita: tarefa?.coluna === 'feito' };
+  });
+}
+/** Turnos que a tarefa gasta se tudo correr bem: um por parte e um para fechar. */
+export const taskTurns = (t: { etapas?: unknown[] }): number => ((t.etapas?.length ?? 0) > 1 ? t.etapas!.length + 1 : 1);
 
 export const TASK_XP: Record<TaskPriority, number> = { baixa: 10, media: 15, alta: 25 };
 export const PROJECT_XP = 50;
@@ -252,7 +282,27 @@ export interface DailyLive {
   id: string;
   inicio: number;
   fim: number;
+  /** Mesa da planta em volta da qual acontece. */
+  mesa?: string;
+  titulo?: string;
   falas: { agente: AgentKey; texto: string; remoto?: boolean }[];
+}
+/** Quem participa da daily (sem valor, todo mundo), o título e a mesa. */
+export interface DailyInput { agentes?: AgentKey[]; titulo?: string; mesa?: string }
+
+/** Um agendamento, como o escritório mostra. */
+export interface OfficeAgenda {
+  id: string;
+  nome: string;
+  /** Quem trabalha nele: o agente, ou os dos passos do workflow. */
+  agentes: AgentKey[];
+  workflow?: string;
+  projetoId: string;
+  regra: string;
+  ativo: boolean;
+  proximaEm?: number;
+  /** Última execução. */
+  ultima?: { estado: string; em: number; chatId?: string };
 }
 
 export interface TournamentMatch {
@@ -601,6 +651,7 @@ export interface OfficeSnapshot {
   automatico: string[];
   daily?: DailyLive;
   torneio?: Tournament;
+  agenda: OfficeAgenda[];
   jornalDeHoje: boolean;
   /** Bolo na cozinha até meia-noite: projeto concluído hoje. */
   bolo: boolean;
@@ -623,7 +674,8 @@ export interface OfficeApi {
   officeSaveLook(agente: AgentKey, look: OfficeLook): Promise<OfficeLook>;
   officeSaveTeam(t: OfficeTeamInput, id?: string): Promise<OfficeTeam>;
   officeDeleteTeam(id: string): Promise<void>;
-  officeAddTask(t: OfficeTaskInput): Promise<OfficeTask>;
+  /** `comecar`: cria e começa de uma vez; se não der para começar, nada é criado. */
+  officeAddTask(t: OfficeTaskInput, comecar?: boolean): Promise<OfficeTask>;
   officeUpdateTask(id: string, patch: OfficeTaskPatch): Promise<OfficeTask>;
   officeDeleteTask(id: string): Promise<void>;
   officeStartTask(id: string): Promise<OfficeTask>;
@@ -640,7 +692,9 @@ export interface OfficeApi {
   officeDeleteRoom(salaId: string): Promise<void>;
   /** Cria tarefas no quadro com as ações da reunião (índices). */
   officeActionsToTasks(salaId: string, indices: number[]): Promise<OfficeRoom>;
-  officeDailyNow(): Promise<void>;
+  officeDailyNow(d?: DailyInput): Promise<void>;
+  /** O que cada agente diria agora: o que fez desde a última daily e, no mínimo, hoje. Não gasta turno. */
+  officeDailyPreview(): Promise<Record<AgentKey, string>>;
   /** Começa um torneio agora com quem está livre. */
   officeTournament(): Promise<void>;
   officeDays(): Promise<{ dia: string; jornal: boolean }[]>;

@@ -26,7 +26,7 @@ Dentro:
 - Botão "Carregar": atualiza agentes, skills e workflows de uma pasta com Git (`git pull`).
 - Aba de Agenda: um agente ou workflow roda sozinho num projeto em horários escolhidos (só com o app aberto).
 - Aba de Navegador: navegador embutido com os logins feitos nele (Zendesk, Jira...), usado pelos agentes com `navegador:` e aberto também ao lado de qualquer conversa.
-- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, equipes, reuniões e jornal do dia).
+- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, daily, equipes, reuniões e jornal do dia).
 - Time de suporte: assistente que monta, numa pasta de agentes, o time que analisa chamados (Zendesk, código, SQL) e leva a correção até o PR,
   com uma base igual para todas as equipes e um perfil com o que é de cada uma.
 - Conta do GitHub: login do `gh`/`git` da máquina ou token pessoal, para clonar e escolher repositórios.
@@ -350,6 +350,14 @@ Regras:
 - O pulinho de um móvel clicado tem uma altura só por quadro (`crew.salto`), lida pelo cenário, pelo `tapa` e por quem está sentado nele (`Dest.em`): quem desenha móvel
   fora do cenário precisa ler dali, senão um pedaço fica parado no lugar antigo.
 - O processo principal manda só o que mudou (`Office.delta`, `applyDelta`), e a interface reaproveita os objetos iguais (`reaproveita`): o `memo` depende disso.
+- Tarefa com vários agentes: `etapas` (até `MAX_ETAPAS`) em `OfficeTask`, uma por agente, com `ritmo` `ordem` ou `juntos`. Ao começar, cada etapa vira uma tarefa filha (`etapa` e `pai`),
+  que nunca aparece solta no quadro; no fim, o `responsavel` tem um turno para juntar tudo. Parte travada é retomada sozinha (`officeStartTask` na filha). Criar e começar é uma chamada só
+  (`officeAddTask(t, true)`): se não der para começar, a tarefa não fica criada.
+- Popups da planta (`Popup.tsx`): quadro, equipes, daily e agenda abrem no meio, sem escurecer nem parar a planta, com a altura do conteúdo até um teto. Nunca trocar por uma navegação: a tela
+  cheia é só pelo botão. Janelas dentro deles usam `Janela` (`bits.tsx`), que ocupa o popup; fora dele é um diálogo comum. Uma placa que não é botão em cima da planta não pode segurar o clique.
+- O recorte de uma sala (`src/shared/office-scope.ts`, `roomScope`) vale igual no popup e na tela cheia (`officeEspaco`). Planta de uma sala só e sala comum sem equipe mostram o escritório inteiro.
+- Daily: a de uma sala reúne só a gente dela, na mesa clicada, e não conta como a do dia; a geral acontece na mesa `central` (uma por planta, `setCentral`) e conta desde a última geral.
+- Agendamentos no escritório: `OfficeSnapshot.agenda` (`src/core/office/agenda.ts`), relida quando a agenda muda (`agendaChanged`). O escritório só mostra; quem dispara é o `Scheduler`.
 - Várias salas numa planta (`src/shared/office-spaces.ts`, regras puras): `espacos` (até `MAX_SPACES`, cada um com nome, piso, parede e tamanho de
   `minSide` a `MAX_SIZE`) e `ligacoes` (pares de ids). Planta sem `espacos` é uma sala só (`spacesOf`), então as plantas antigas valem como estão.
   - `corredor: true` é um corredor: pode ser estreito (`MIN_HALL`), nunca recebe mesa e não entra na lista de salas (`roomsOf`). `projeto` liga a sala a um

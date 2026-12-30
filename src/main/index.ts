@@ -897,11 +897,11 @@ app.whenReady().then(() => {
     emit,
   });
   const secrets = createSecrets(store);
-  const agenda = scheduleModule({ store, runner, config: () => allConfig(), notify: () => sendToUi('schedules-changed', null) });
+  const agenda = scheduleModule({ store, runner, config: () => allConfig(), notify: () => { sendToUi('schedules-changed', null); officeMod?.agendaChanged(); } });
   scheduler = agenda.scheduler;
   browserMod = browserModule({ store, window: () => win, send: sendToUi });
   toolsMod = agentToolsModule({ version: app.getVersion() });
-  officeMod = officeModule({ store, runner, config: recentConfig, scheduleName: agenda.nameOfChat, folder: chatCwd, send: sendToUi });
+  officeMod = officeModule({ store, runner, config: recentConfig, scheduleName: agenda.nameOfChat, schedules: agenda.handlers.schedules, folder: chatCwd, send: sendToUi });
   const perfil = profileHandlers({ store });
   // Hub de agentes: servidor à parte (npm run hub), cadastrado na tela; o app só chama e instala nas pastas.
   const hubMod = hubModule({ store, secrets, config: () => allConfig(), login: () => hubIdentity(store), nome: () => perfil.profile().nome, writableFolder, version: app.getVersion(), dev: !app.isPackaged });

@@ -26,7 +26,7 @@ function resumoDe(eventos: OfficeEvent[], agente: AgentKey): Resumo {
     else if (e.tipo === 'tarefa') r.tarefas.push(e.titulo ?? 'uma tarefa');
     else if (e.tipo === 'projeto') r.projetos.push(e.titulo ?? 'um projeto');
     else if (e.tipo === 'pedido') r.pediu++;
-    else if (e.tipo === 'entrega') r.entregou++;
+    else if (e.tipo === 'entrega') { if (e.n !== 0) r.entregou++; } // parte de uma tarefa conjunta: já conta como tarefa
     else if (e.tipo === 'agenda') r.agendas++;
     else if (e.tipo === 'reuniao') r.reunioes++;
     else if (e.tipo === 'recuperou') r.recuperou = true;

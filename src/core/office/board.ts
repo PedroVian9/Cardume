@@ -4,11 +4,11 @@
 import type { Agent, Config } from '../config.ts';
 import type { Chat, Message, Project } from '../db.ts';
 import {
-  agentKey, extractWork, keyName, PROJECT_XP, TASK_XP,
-  type AgentKey, type OfficeEvent, type OfficeSettings, type OfficeTask, type OfficeTaskInput, type OfficeTaskPatch, type OfficeTeam, type OfficeTeamInput, type TaskLogKind, type TaskRequest,
+  agentKey, extractWork, keyName, MAX_ETAPAS, PROJECT_XP, stepsOf, TASK_XP,
+  type AgentKey, type OfficeEvent, type OfficeSettings, type OfficeTask, type OfficeTaskInput, type OfficeTaskPatch, type OfficeTeam, type OfficeTeamInput, type TaskLogKind, type TaskRequest, type TaskStep,
 } from '../../shared/office.ts';
 import { findByKey } from './life.ts';
-import { resultsPrompt, returnedPrompt, reviewPrompt, taskPrompt } from './prompts.ts';
+import { resultsPrompt, returnedPrompt, reviewPrompt, stepPrompt, taskPrompt, type StepResult } from './prompts.ts';
 import type { OfficeStore } from './store.ts';
 
 /** Pedido de um pedido de um pedido: para aqui. */
@@ -58,7 +58,7 @@ export class OfficeBoard {
     this.now = deps.now ?? Date.now;
     // O app fechou com tarefa rodando: ela não continua sozinha.
     for (const t of deps.office.tasks()) {
-      if (t.coluna === 'fazendo' && !t.bloqueio && !t.espera?.length && !(t.chatId && deps.paused(t.chatId))) {
+      if (t.coluna === 'fazendo' && !t.bloqueio && !t.naFila && !t.espera?.length && !(t.chatId && deps.paused(t.chatId))) {
         this.save({ ...t, bloqueio: 'O Cardume fechou no meio desta tarefa.' }, 'travada');
       } else if (t.revisando && !(t.chatRevisao && deps.paused(t.chatRevisao))) this.save({ ...t, revisando: undefined });
     }
@@ -118,6 +118,41 @@ export class OfficeBoard {
     return t;
   }
 
+  /** Partes conferidas. A que não mudou continua ligada à tarefa filha dela. Com menos de duas, é uma tarefa comum. */
+  private steps(input: unknown, antes: TaskStep[] = []): TaskStep[] | undefined {
+    const livres = [...antes];
+    const xs = (Array.isArray(input) ? input : []).filter((e): e is TaskStep => typeof e?.agente === 'string' && !!e.agente).slice(0, MAX_ETAPAS).map((e): TaskStep => {
+      const oque = String(e.oque ?? '').trim().slice(0, 4000);
+      const i = livres.findIndex((a) => a.id === e.id);
+      const velha = i >= 0 ? livres.splice(i, 1)[0] : undefined;
+      const igual = velha?.agente === e.agente && (velha.oque ?? '') === oque;
+      return { id: igual ? velha.id : this.deps.office.newId(), agente: e.agente, ...(oque ? { oque } : {}), ...(igual && velha.tarefaId ? { tarefaId: velha.tarefaId } : {}) };
+    });
+    return xs.length > 1 ? xs : undefined;
+  }
+  private criteria(v: unknown): string[] | undefined {
+    const xs = (Array.isArray(v) ? v : []).map((c) => String(c ?? '').trim().slice(0, 300)).filter(Boolean).slice(0, 12);
+    return xs.length ? xs : undefined;
+  }
+  /** Quem fecha, se a pessoa não escolheu: quem lidera a equipe, se participa, ou o primeiro. */
+  private closer(etapas: TaskStep[], equipe?: string): AgentKey {
+    const lider = this.deps.office.teams().find((x) => x.id === equipe)?.lider;
+    return lider && etapas.some((e) => e.agente === lider) ? lider : etapas[0]!.agente;
+  }
+
+  /** Pela pessoa: cria e, se pedido, começa. Sem dar para começar, a tarefa não fica criada pela metade no quadro. */
+  create(input: OfficeTaskInput, comecar = false): OfficeTask {
+    if (comecar && this.deps.settings().pausado) throw new Error('O escritório está em pausa. Tire a pausa para começar tarefas.');
+    const nova = this.add(input);
+    if (!comecar) return nova;
+    const t = this.must(nova.id);
+    if (t.coluna !== 'fazer' || t.naFila) return t;
+    try { return this.start(t.id); } catch (err) {
+      this.remove(t.id);
+      throw err;
+    }
+  }
+
   add(input: OfficeTaskInput, extra: Partial<OfficeTask> = {}): OfficeTask {
     const titulo = String(input?.titulo ?? '').trim().slice(0, 160);
     if (!titulo) throw new Error('Escreva o título da tarefa.');
@@ -125,11 +160,13 @@ export class OfficeBoard {
     const agora = this.now();
     const detalhe = String(input.detalhe ?? '').trim().slice(0, 20_000);
     const ordem = Math.max(0, ...this.deps.office.tasks().filter((t) => t.projetoId === input.projetoId).map((t) => t.ordem)) + 1;
+    const etapas = this.steps(input.etapas);
+    const criterios = this.criteria(input.criterios);
     const t: OfficeTask = {
       id: this.deps.office.newId(), projetoId: input.projetoId, titulo, coluna: 'fazer', ordem,
-      ...(detalhe ? { detalhe } : {}),
+      ...(detalhe ? { detalhe } : {}), ...(criterios ? { criterios } : {}), ...(etapas ? { etapas, ritmo: input.ritmo === 'juntos' ? 'juntos' : 'ordem' } : {}),
       prioridade: input.prioridade === 'alta' || input.prioridade === 'baixa' ? input.prioridade : 'media',
-      responsavel: input.responsavel, equipe: input.equipe, revisor: input.revisor,
+      responsavel: input.responsavel || (etapas ? this.closer(etapas, input.equipe) : undefined), equipe: input.equipe, revisor: input.revisor,
       voltas: 0, historico: [], criadoEm: agora, atualizadoEm: agora, ...extra,
     };
     const salva = this.save(t, 'criada', { agente: extra.pedidoPor });
@@ -142,7 +179,9 @@ export class OfficeBoard {
     const texto = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
     if (patch.titulo !== undefined) { const v = texto(patch.titulo, 160); if (!v) throw new Error('Escreva o título da tarefa.'); t.titulo = v; }
     if ('detalhe' in patch) t.detalhe = texto(patch.detalhe, 20_000) || undefined;
+    if ('criterios' in patch) t.criterios = this.criteria(patch.criterios);
     if (patch.prioridade) t.prioridade = patch.prioridade;
+    if ('etapas' in patch) t = this.changeSteps(t, patch);
     if ('responsavel' in patch && patch.responsavel !== t.responsavel) {
       if (this.active(t)) throw new Error('Pare a tarefa antes de trocar o responsável.');
       // A conversa é do responsável anterior: o novo começa a dele.
@@ -161,9 +200,21 @@ export class OfficeBoard {
     return this.save({ ...this.must(id), coluna: 'revisao', revisando: undefined, bloqueio: undefined, naFila: undefined, aguardaOk: undefined, espera: undefined });
   }
 
+  private changeSteps(t: OfficeTask, patch: OfficeTaskPatch): OfficeTask {
+    const etapas = this.steps(patch.etapas, t.etapas);
+    const ritmo = etapas ? (patch.ritmo ?? t.ritmo) === 'juntos' ? 'juntos' as const : 'ordem' as const : undefined;
+    if (ritmo === t.ritmo && JSON.stringify(etapas) === JSON.stringify(t.etapas)) return t;
+    if (t.coluna !== 'fazer') throw new Error('Pare a tarefa antes de mudar quem participa.');
+    const ficam = new Set(etapas?.map((e) => e.tarefaId));
+    for (const { tarefa } of stepsOf(t, this.deps.office.tasks())) if (tarefa && !ficam.has(tarefa.id)) this.deps.office.deleteTask(tarefa.id);
+    return { ...t, etapas, ritmo, ...(etapas && !t.responsavel ? { responsavel: this.closer(etapas, t.equipe) } : {}) };
+  }
+
   remove(id: string): void {
     const t = this.must(id);
+    if (t.etapa && t.pai && this.deps.office.task(t.pai)) throw new Error('Esta é uma parte de outra tarefa. Edite a tarefa para tirar a parte.');
     this.halt(t);
+    for (const { tarefa } of stepsOf(t, this.deps.office.tasks())) if (tarefa) this.deps.office.deleteTask(tarefa.id);
     this.deps.office.deleteTask(id);
     // Quem esperava esta tarefa recebe a notícia.
     if (t.pai) this.childDone({ ...t, coluna: 'feito', resumo: 'O pedido foi apagado do quadro.', historico: [{ em: this.now(), tipo: 'recusada' }] });
@@ -177,6 +228,11 @@ export class OfficeBoard {
   }
   private halt(t: OfficeTask): void {
     for (const c of [t.chatId, t.chatRevisao]) if (c && this.deps.isRunning(c)) this.deps.cancel(c);
+    // As partes ainda abertas param junto e ficam prontas para recomeçar.
+    for (const { tarefa, feita } of stepsOf(t, this.deps.office.tasks())) if (tarefa && !feita) {
+      this.halt(tarefa);
+      this.save({ ...tarefa, coluna: 'fazer', naFila: undefined, espera: undefined, bloqueio: undefined });
+    }
   }
 
   /** Começa (ou recomeça) pelo clique da pessoa: respeita só a pausa geral e o limite de tarefas ao mesmo tempo. */
@@ -184,11 +240,16 @@ export class OfficeBoard {
     const t = this.must(id);
     if (this.active(t)) return t;
     if (this.deps.settings().pausado) throw new Error('O escritório está em pausa. Tire a pausa para começar tarefas.');
+    // Uma parte só anda com a tarefa dela em andamento.
+    const mae = t.etapa && t.pai ? this.deps.office.task(t.pai) : undefined;
+    if (mae && mae.coluna !== 'fazendo') { this.start(mae.id); return this.must(id); }
     const responsavel = t.responsavel ?? this.pick(t);
     if (!responsavel) throw new Error('Escolha quem vai fazer esta tarefa.');
     if (!findByKey(this.deps.config(), responsavel)) throw new Error(`${this.deps.name(responsavel)} não está mais nas pastas de agentes.`);
+    const falta = stepsOf(t, this.deps.office.tasks()).find((p) => !p.feita && !findByKey(this.deps.config(), p.etapa.agente));
+    if (falta) throw new Error(`${this.deps.name(falta.etapa.agente)} não está mais nas pastas de agentes.`);
     const pronta = { ...t, responsavel, aguardaOk: undefined, bloqueio: undefined, revisando: undefined, espera: undefined };
-    if (this.slots() <= 0) return this.save({ ...pronta, coluna: 'fazer', naFila: true });
+    if (!this.pendingSteps(t) && this.slots() <= 0) return this.save({ ...pronta, coluna: 'fazer', naFila: true });
     return this.begin(pronta);
   }
 
@@ -204,7 +265,7 @@ export class OfficeBoard {
   private pick(t: OfficeTask): AgentKey | undefined {
     const eq = this.deps.office.teams().find((x) => x.id === t.equipe);
     if (!eq) return undefined;
-    const abertas = this.deps.office.tasks().filter((x) => x.coluna !== 'feito');
+    const abertas = this.deps.office.tasks().filter((x) => x.coluna !== 'feito' && (!x.etapa || x.coluna === 'fazendo' || x.naFila));
     const carga = (k: AgentKey) => abertas.filter((x) => x.responsavel === k).length;
     return eq.membros.filter((k) => findByKey(this.deps.config(), k)).sort((a, b) => carga(a) - carga(b) || Number(a === eq.lider) - Number(b === eq.lider))[0];
   }
@@ -240,12 +301,12 @@ export class OfficeBoard {
     const agente = findByKey(this.deps.config(), t.responsavel!)!;
     const projeto = this.deps.project(t.projetoId);
     if (!projeto) throw new Error('O projeto desta tarefa não existe mais.');
+    if (this.pendingSteps(t)) return this.advance(t);
     const equipe = this.teamOf(t.responsavel) ?? this.deps.office.teams().find((x) => x.id === t.equipe);
     const existente = t.chatId ? this.deps.chat(t.chatId) : undefined;
     const chat = existente ?? this.deps.createChat(t.projetoId, agente, `Tarefa: ${t.titulo}`);
-    const texto = existente
-      ? `Retome a tarefa "${t.titulo}" de onde parou.\n\n${taskPrompt(t, this.promptCtx(t, projeto.nome, equipe))}`
-      : taskPrompt(t, this.promptCtx(t, projeto.nome, equipe));
+    const pedido = this.stepText(t, projeto.nome, equipe) ?? taskPrompt(t, this.promptCtx(t, projeto.nome, equipe));
+    const texto = existente ? `Retome a tarefa "${t.titulo}" de onde parou.\n\n${pedido}` : pedido;
     const salva = this.save({ ...t, coluna: 'fazendo', chatId: chat.id, naFila: undefined, aguardaOk: undefined, bloqueio: undefined }, 'iniciada', { agente: t.responsavel });
     this.run(chat.id, texto, equipe?.id);
     return salva;
@@ -254,7 +315,41 @@ export class OfficeBoard {
     return {
       projeto, colegas: this.colleagues(t.responsavel!), equipe: equipe?.nome, proposito: equipe?.proposito,
       pedidoPor: t.pedidoPor ? this.deps.name(t.pedidoPor) : undefined, podePedir: this.canAsk(t),
+      partes: this.stepResults(t),
     };
+  }
+
+  // ------------------------------------------------------------------------------- tarefa de vários agentes
+
+  private pendingSteps(t: OfficeTask): boolean { return stepsOf(t, this.deps.office.tasks()).some((p) => !p.feita); }
+  private stepResults(t: OfficeTask): StepResult[] {
+    return stepsOf(t, this.deps.office.tasks()).filter((p) => p.feita).map((p) => ({ quem: this.deps.name(p.etapa.agente), oque: p.etapa.oque, texto: p.tarefa?.resumo ?? 'Sem resumo.' }));
+  }
+  /** Põe a próxima parte (ou todas, no ritmo `juntos`) na fila. A tarefa espera sem ocupar vaga. */
+  private advance(t: OfficeTask): OfficeTask {
+    const faltam = stepsOf(t, this.deps.office.tasks()).filter((p) => !p.feita);
+    const vez = (t.ritmo === 'juntos' ? faltam : faltam.slice(0, 1)).map((p) => ({ ...p, id: p.tarefa?.id ?? this.deps.office.newId() }));
+    this.save({
+      ...t, coluna: 'fazendo', naFila: undefined, aguardaOk: undefined, bloqueio: undefined, espera: vez.map((p) => p.id),
+      etapas: t.etapas!.map((e) => { const p = vez.find((x) => x.etapa.id === e.id); return p ? { ...e, tarefaId: p.id } : e; }),
+    }, t.coluna === 'fazendo' ? undefined : 'iniciada', { agente: t.responsavel });
+    for (const { etapa, tarefa, id } of vez) {
+      if (!tarefa) {
+        const titulo = etapa.oque?.split('\n')[0]!.slice(0, 160) || `Parte de ${this.deps.name(etapa.agente)}`;
+        this.add({ projetoId: t.projetoId, titulo, detalhe: etapa.oque, prioridade: t.prioridade, responsavel: etapa.agente, equipe: t.equipe }, { id, pai: t.id, etapa: etapa.id, naFila: true });
+      } else if (!this.active(tarefa) && !tarefa.espera?.length && !(tarefa.chatId && this.deps.paused(tarefa.chatId))) this.save({ ...tarefa, coluna: 'fazer', naFila: true, bloqueio: undefined });
+    }
+    this.pump();
+    return this.must(t.id);
+  }
+  private stepText(t: OfficeTask, projeto: string, equipe?: OfficeTeam): string | undefined {
+    const mae = t.etapa && t.pai ? this.deps.office.task(t.pai) : undefined;
+    if (!mae) return undefined;
+    return stepPrompt(t, {
+      mae, projeto, antes: this.stepResults(mae), fecha: this.deps.name(mae.responsavel ?? t.responsavel!), souEu: mae.responsavel === t.responsavel,
+      outros: (mae.etapas ?? []).filter((e) => e.id !== t.etapa).map((e) => ({ quem: this.deps.name(e.agente), oque: e.oque, junto: mae.ritmo === 'juntos' })),
+      colegas: this.colleagues(t.responsavel!), equipe: equipe?.nome, proposito: equipe?.proposito, podePedir: this.canAsk(t),
+    });
   }
 
   private run(chatId: string, texto: string, equipe?: string): void {
@@ -391,6 +486,12 @@ export class OfficeBoard {
       this.deps.office.score(quem, { xp: pontos, tarefas: 1 });
       this.deps.log({ tipo: 'tarefa', agente: quem, titulo: t.titulo, n: pontos });
     }
+    const mae = t.etapa && t.pai ? this.deps.office.task(t.pai) : undefined;
+    if (mae) {
+      // A pasta vai para a mesa de quem continua: a próxima parte ou quem fecha.
+      const para = (mae.ritmo === 'juntos' ? undefined : stepsOf(mae, this.deps.office.tasks()).find((p) => !p.feita)?.etapa.agente) ?? mae.responsavel;
+      if (para && para !== quem) this.deps.log({ tipo: 'entrega', agente: quem, para, titulo: mae.titulo, n: 0 });
+    }
     if (t.pai) { if (t.pedidoPor) this.deps.log({ tipo: 'entrega', agente: quem, para: t.pedidoPor, titulo: t.titulo }); this.childDone(s); }
     this.projectDone(t.projetoId);
     this.pump();
@@ -404,6 +505,13 @@ export class OfficeBoard {
     const irmas = mae.espera.map((id) => (id === f.id ? f : this.deps.office.task(id))).filter((x): x is OfficeTask => !!x);
     if (irmas.some((x) => x.coluna !== 'feito')) return;
     const s = this.save({ ...mae, espera: undefined });
+    if (f.etapa) {
+      if (this.pendingSteps(s)) { this.advance(s); return; }
+      // Partes prontas: quem fecha entra na fila como qualquer turno do quadro (pausa e limites valem).
+      this.save({ ...s, naFila: true });
+      this.pump();
+      return;
+    }
     if (!s.chatId) return;
     this.run(s.chatId, resultsPrompt(irmas.map((x) => ({
       titulo: x.titulo, quem: x.responsavel ? this.deps.name(x.responsavel) : 'colega', ok: x.historico.at(-1)?.tipo !== 'recusada', texto: x.resumo ?? 'Sem resumo.',
@@ -412,7 +520,7 @@ export class OfficeBoard {
 
   /** Quadro do projeto todo em Feito (duas tarefas ou mais desde a última vez): festa e pontos para quem participou. */
   private projectDone(projetoId: string): void {
-    const ts = this.deps.office.tasks().filter((t) => t.projetoId === projetoId);
+    const ts = this.deps.office.tasks().filter((t) => t.projetoId === projetoId && !t.etapa);
     if (ts.some((t) => t.coluna !== 'feito')) return;
     const vistos = this.deps.getSetting<Record<string, string[]>>('escritorio:projetosFeitos') ?? {};
     const antes = new Set(vistos[projetoId] ?? []);
@@ -439,28 +547,35 @@ export class OfficeBoard {
   }
 
   private pumping = false;
+  private denovo = false;
   /** Começa o que está na fila, e nos projetos em modo automático o que está em A fazer, dentro dos limites. */
   pump(): void {
-    if (this.pumping || this.deps.settings().pausado) return;
+    if (this.pumping) { this.denovo = true; return; }
+    if (this.deps.settings().pausado) return;
     this.pumping = true;
     try {
-      const auto = new Set(this.auto());
-      const peso = { alta: 0, media: 1, baixa: 2 } as const;
-      const fila = this.deps.office.tasks()
-        .filter((t) => t.coluna === 'fazer' && !t.aguardaOk && !t.bloqueio && (t.naFila || (auto.has(t.projetoId) && (t.responsavel || t.equipe) && !t.historico.some((h) => h.tipo === 'recusada'))))
-        .sort((a, b) => Number(!!b.naFila) - Number(!!a.naFila) || peso[a.prioridade] - peso[b.prioridade] || a.ordem - b.ordem);
-      for (const t of fila) {
-        if (this.slots() <= 0) break;
-        const responsavel = t.responsavel ?? this.pick(t);
-        if (!responsavel || !findByKey(this.deps.config(), responsavel)) {
-          if (t.naFila) this.save({ ...t, naFila: undefined, bloqueio: responsavel ? `${keyName(responsavel)} não está mais nas pastas de agentes.` : 'Sem ninguém para fazer.' }, 'travada');
-          continue;
-        }
-        if (!this.canSpend(this.teamOf(responsavel))) continue;
-        try { this.begin({ ...t, responsavel }); } catch (err) { this.save({ ...t, naFila: undefined, bloqueio: (err as Error).message.slice(0, 300) }, 'travada'); }
-      }
+      // Começar uma tarefa de vários agentes põe as partes dela na fila: olha de novo.
+      do { this.denovo = false; this.drain(); } while (this.denovo);
     } finally {
       this.pumping = false;
+    }
+  }
+  private drain(): void {
+    const auto = new Set(this.auto());
+    const peso = { alta: 0, media: 1, baixa: 2 } as const;
+    const fila = this.deps.office.tasks()
+      .filter((t) => (t.coluna === 'fazer' || (t.coluna === 'fazendo' && t.naFila)) && !t.aguardaOk && !t.bloqueio && (t.naFila || (!t.etapa && auto.has(t.projetoId) && (t.responsavel || t.equipe) && !t.historico.some((h) => h.tipo === 'recusada'))))
+      .sort((a, b) => Number(!!b.naFila) - Number(!!a.naFila) || peso[a.prioridade] - peso[b.prioridade] || a.ordem - b.ordem);
+    for (const t of fila) {
+      const emPartes = this.pendingSteps(t);
+      if (!emPartes && this.slots() <= 0) continue;
+      const responsavel = t.responsavel ?? this.pick(t);
+      if (!responsavel || !findByKey(this.deps.config(), responsavel)) {
+        if (t.naFila) this.save({ ...t, naFila: undefined, bloqueio: responsavel ? `${keyName(responsavel)} não está mais nas pastas de agentes.` : 'Sem ninguém para fazer.' }, 'travada');
+        continue;
+      }
+      if (!emPartes && !this.canSpend(this.teamOf(responsavel))) continue;
+      try { this.begin({ ...t, responsavel }); } catch (err) { this.save({ ...t, naFila: undefined, bloqueio: (err as Error).message.slice(0, 300) }, 'travada'); }
     }
   }
 }

@@ -337,10 +337,11 @@ export function App() {
   }, [reloadProjects, reloadChats]);
   const officeOpenRef = useRef<(chatId: string) => void>(() => {});
   const officeNav = useMemo<OfficeNav>(() => ({
-    go: (tela, x) => setSel({ tab: 'escritorio', ...(tela !== 'planta' ? { officeTela: tela } : {}), ...(x?.agente ? { officeAgente: x.agente } : {}), ...(x?.sala ? { officeSala: x.sala } : {}) }),
+    go: (tela, x) => setSel({ tab: 'escritorio', ...(tela !== 'planta' ? { officeTela: tela } : {}), ...(x?.agente ? { officeAgente: x.agente } : {}), ...(x?.sala ? { officeSala: x.sala } : {}), ...(x?.espaco ? { officeEspaco: x.espaco } : {}) }),
     openChat: (id) => officeOpenRef.current(id),
     editAgent: (nome, pasta, arquivo) => setSel({ tab: 'agentes', agentName: nome, agentPasta: pasta, agentFile: arquivo }),
     openTab: (tab) => setSel({ tab }),
+    openSchedule: (scheduleId) => setSel({ tab: 'agenda', scheduleId }),
   }), []);
 
   const onLoad = async (pasta: string) => {
@@ -510,7 +511,7 @@ export function App() {
   if (sel.tab === 'navegador') {
     content = <BrowserPane modo="aba" onOpenChat={(id) => void openChatById(id)} />;
   } else if (sel.tab === 'escritorio') {
-    content = <OfficeView tela={sel.officeTela ?? 'planta'} agente={sel.officeAgente} sala={sel.officeSala} nav={officeNav} />;
+    content = <OfficeView tela={sel.officeTela ?? 'planta'} agente={sel.officeAgente} sala={sel.officeSala} espaco={sel.officeEspaco} nav={officeNav} />;
   } else if (noHub) {
     content = <HubScreen key={hubTipo} tipo={hubTipo} hubKey={sel.hubKey!} config={config} nav={hubNav} />;
   } else if (sel.tab === 'projetos') {

@@ -12,7 +12,7 @@ import { breakMinute } from '../src/core/office/life.ts';
 import { listFiles, readFile } from '../src/core/office/files.ts';
 import { advanceTournament, buildPaper, dailyLine, newTournament } from '../src/core/office/paper.ts';
 import {
-  activityOf, agentKey, cleanLook, cleanSettings, dayDecor, daylight, DEFAULT_SETTINGS, extractWork, guestKey, keyName, levelOf, mentioned, patchSettings, seasonOf,
+  activityOf, agentKey, cleanLook, cleanSettings, dayDecor, daylight, DEFAULT_SETTINGS, extractWork, guestKey, keyName, levelOf, mentioned, patchSettings, seasonOf, stepsOf,
   type OfficeEvent, type OfficeRoom,
 } from '../src/shared/office.ts';
 
@@ -206,6 +206,36 @@ test('daily na hora uma vez por dia, jornal no fim do dia e torneio na pausa', (
   x.store.close();
 });
 
+test('daily de uma sala: só quem é dela, na mesa dela, sem gastar a daily geral do dia', async () => {
+  let t = new Date(2026, 2, 13, 8, 0).getTime();
+  const x = setup(() => done('ok'), () => t);
+  const c = x.store.createChat(x.proj.id, { tipo: 'agente', nome: 'bia', pasta: '/equipe' });
+  await x.runner.submit(c.id, 'oi');
+  await until(() => x.eventos.some((e) => e.tipo === 'ok'), 'bia respondeu');
+  t += 60_000;
+  assert.deepEqual(Object.keys(x.office.life.dailyPreview()), [BIA]);
+  const d = x.office.life.startDaily({ agentes: [ANA, BIA], titulo: 'API', mesa: 'r1' });
+  assert.deepEqual(d.falas.map((f) => f.agente), [BIA, ANA], 'quem trabalhou fala primeiro');
+  assert.equal(d.mesa, 'r1');
+  assert.match(x.office.snapshot().salas.find((s) => s.id === d.id)!.titulo, /^Daily · API · /);
+  t = d.fim + 1;
+  x.office.tick();
+  assert.equal(x.office.snapshot().daily, undefined);
+  // Outra daily da sala não repete; a geral ainda acontece na hora dela e conta tudo, porque os outros não ouviram a da sala.
+  assert.match(x.office.life.startDaily({ agentes: [BIA], titulo: 'API' }).falas[0]!.texto, /Tudo quieto/);
+  t += 60 * 60_000;
+  x.office.tick();
+  t = new Date(2026, 2, 13, 9, 31).getTime();
+  x.office.tick();
+  const geral = x.office.snapshot().daily!;
+  assert.equal(geral.falas.length, 3);
+  assert.match(geral.falas.find((f) => f.agente === BIA)!.texto, /Respondi 1 pedido/);
+  assert.ok(x.office.life.dailyPreview()[BIA]);
+  assert.equal(x.calls.length, 1, 'daily não gasta turno');
+  assert.throws(() => x.office.life.startDaily({ agentes: ['ninguem|/x'] }), /desta sala/);
+  x.store.close();
+});
+
 // ------------------------------------------------------------------------- quadro
 
 test('tarefa: conversa no projeto, conclusão, pontos e projeto fechado', async () => {
@@ -287,6 +317,79 @@ test('limites: uma por vez entra na fila, a pausa segura e o limite por hora seg
   soltas[2]!();
   await until(() => x.office.data.task(ids[2]!)?.coluna === 'feito', 'terceira');
   x.store.close();
+});
+
+test('tarefa de vários agentes em ordem: cada parte recebe as anteriores e quem fecha recebe todas', async () => {
+  const { office, calls, store, proj, eventos } = setup((o, n) => done(n === 3 ? bloco({ situacao: 'feita', resumo: 'tudo junto' }) : bloco({ situacao: 'feita', resumo: `parte ${n} pronta` })));
+  const t = office.board.create({ projetoId: proj.id, titulo: 'Tela de login', detalhe: 'Login com e-mail', criterios: ['Testes passam', ' '], etapas: [{ agente: ANA, oque: 'Criar a API' }, { agente: BIA, oque: 'Fazer a tela' }], responsavel: ANA }, true);
+  assert.equal(t.coluna, 'fazendo');
+  assert.deepEqual(t.criterios, ['Testes passam']);
+  await until(() => office.data.task(t.id)?.coluna === 'feito', 'fechou');
+  assert.equal(calls.length, 3);
+  assert.match(calls[0]!.prompt, /Sua parte na tarefa: Tela de login[\s\S]*Criar a API[\s\S]*Login com e-mail[\s\S]*Testes passam/);
+  assert.doesNotMatch(calls[0]!.prompt, /O que já está pronto/);
+  assert.match(calls[1]!.prompt, /Fazer a tela[\s\S]*O que já está pronto[\s\S]*parte 1 pronta/);
+  assert.match(calls[2]!.prompt, /Testes passam[\s\S]*O que cada um fez[\s\S]*parte 1 pronta[\s\S]*parte 2 pronta[\s\S]*Você fecha/);
+  const fim = office.data.task(t.id)!;
+  assert.equal(fim.resumo, 'tudo junto');
+  assert.ok(stepsOf(fim, office.data.tasks()).every((p) => p.feita));
+  // Cada um na sua conversa, e as partes não contam como tarefas do projeto.
+  assert.equal(store.listChats(proj.id).length, 3);
+  assert.equal(eventos.filter((e) => e.tipo === 'projeto').length, 0);
+  assert.throws(() => office.board.remove(fim.etapas![0]!.tarefaId!), /parte de outra tarefa/);
+  office.board.remove(t.id);
+  assert.equal(office.data.tasks().length, 0);
+});
+
+test('partes ao mesmo tempo respeitam o limite, a que falha segura o fechamento e recomeça sozinha', async () => {
+  let falha = true;
+  const { office, calls, proj } = setup((o) => (/A sua parte\nFazer a tela/.test(o.prompt) && falha ? [{ type: 'error', message: 'caiu' }] : done(bloco({ situacao: 'feita', resumo: 'ok' }))));
+  office.saveSettings({ simultaneas: 1 });
+  const t = office.board.create({ projetoId: proj.id, titulo: 'Tela', ritmo: 'juntos', etapas: [{ agente: ANA, oque: 'Criar a API' }, { agente: BIA, oque: 'Fazer a tela' }] }, true);
+  assert.equal(t.responsavel, ANA);
+  assert.equal(office.data.tasks().filter((x) => x.etapa && x.coluna === 'fazendo').length, 1);
+  const parte = () => stepsOf(office.data.task(t.id)!, office.data.tasks())[1]!.tarefa!;
+  await until(() => !!parte().bloqueio, 'a parte travou');
+  assert.equal(calls.length, 2);
+  assert.equal(office.data.task(t.id)!.coluna, 'fazendo');
+  falha = false;
+  office.board.start(parte().id);
+  await until(() => office.data.task(t.id)!.coluna === 'feito', 'fechou depois de tentar de novo');
+  assert.equal(calls.length, 4);
+});
+
+test('parar segura as partes, editar troca quem participa e começar segue do que falta', async () => {
+  let solta = () => {};
+  const { office, calls, proj } = setup(async (o, n) => { if (n === 2) await new Promise<void>((r) => { solta = r; o.signal?.addEventListener('abort', () => r()); }); return done(bloco({ situacao: 'feita', resumo: `r${n}` })); });
+  const t = office.board.create({ projetoId: proj.id, titulo: 'Tela', etapas: [{ agente: ANA, oque: 'API' }, { agente: BIA, oque: 'Tela' }] }, true);
+  await until(() => calls.length === 2, 'segunda parte');
+  assert.throws(() => office.board.update(t.id, { etapas: [{ agente: ANA }, { agente: CAIO }] }), /Pare a tarefa/);
+  office.board.stop(t.id);
+  solta();
+  await until(() => office.data.tasks().every((x) => x.coluna !== 'fazendo'), 'parou tudo');
+  const [api] = office.data.task(t.id)!.etapas!;
+  const mudou = office.board.update(t.id, { etapas: [api!, { agente: CAIO, oque: 'Tela' }] });
+  assert.equal(mudou.etapas![0]!.tarefaId, api!.tarefaId);
+  assert.equal(office.data.tasks().length, 2);
+  office.board.start(t.id);
+  await until(() => office.data.task(t.id)!.coluna === 'feito', 'terminou');
+  // API não repetiu: uma vez cada parte, a que foi parada, a do Caio e o fechamento.
+  assert.equal(calls.length, 4);
+  assert.match(calls[2]!.prompt, /O que já está pronto[\s\S]*r1/);
+});
+
+test('criar e começar: em pausa ou sem quem faça, nada fica no quadro; só com a equipe, alguém dela pega', async () => {
+  const { office, proj } = setup(() => done('ok'));
+  office.saveSettings({ pausado: true });
+  assert.throws(() => office.board.create({ projetoId: proj.id, titulo: 'x', responsavel: ANA }, true), /em pausa/);
+  office.saveSettings({ pausado: false });
+  assert.throws(() => office.board.create({ projetoId: proj.id, titulo: 'x' }, true), /Escolha quem/);
+  assert.throws(() => office.board.create({ projetoId: proj.id, titulo: 'x', etapas: [{ agente: ANA }, { agente: 'sumiu|/x' }] }, true), /não está mais/);
+  assert.equal(office.data.tasks().length, 0);
+  const eq = office.board.saveTeam({ nome: 'Back', cor: '#7c4dff', membros: [BIA], aceita: 'todos', autonomia: 'perguntar', revisao: 'ninguem', turnosHora: 10 });
+  const t = office.board.create({ projetoId: proj.id, titulo: 'x', equipe: eq.id }, true);
+  assert.equal(t.responsavel, BIA);
+  await until(() => office.data.task(t.id)!.coluna === 'feito', 'feita pela equipe');
 });
 
 test('app fechado no meio: a tarefa fica travada e a sala reabre parada', () => {

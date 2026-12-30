@@ -6,7 +6,8 @@ import type { Store } from '../core/db.ts';
 import type { Runner } from '../core/runner.ts';
 import { listFiles, readFile } from '../core/office/files.ts';
 import { Office } from '../core/office/index.ts';
-import type { AgentKey, OfficeMetrics, OfficeRoomInput, OfficeTaskInput, OfficeTaskPatch, OfficeTeamInput } from '../shared/office.ts';
+import type { ScheduleStore } from '../core/schedule.ts';
+import type { AgentKey, DailyInput, OfficeMetrics, OfficeRoomInput, OfficeTaskInput, OfficeTaskPatch, OfficeTeamInput } from '../shared/office.ts';
 import { dayKey, minuteOfDay, parseHour } from '../shared/office.ts';
 
 export function officeModule(deps: {
@@ -14,6 +15,7 @@ export function officeModule(deps: {
   runner: Runner;
   config: () => Config;
   scheduleName: (chatId: string) => string | undefined;
+  schedules: () => { lista: ReturnType<ScheduleStore['list']>; ultimas: ReturnType<ScheduleStore['lastRuns']> };
   /** Pasta onde a conversa trabalha. */
   folder: (chatId: string) => string | undefined;
   send: (canal: string, payload: unknown) => void;
@@ -29,7 +31,7 @@ export function officeModule(deps: {
     }, 120);
   };
   office = new Office({
-    store: deps.store, runner: deps.runner, config: deps.config, scheduleName: deps.scheduleName, changed,
+    store: deps.store, runner: deps.runner, config: deps.config, scheduleName: deps.scheduleName, schedules: deps.schedules, changed,
     event: (e) => deps.send('office-event', e), line: (l) => deps.send('office-line', l), chatCreated: () => deps.send('chats-changed', null),
   });
   const o = office;
@@ -57,6 +59,7 @@ export function officeModule(deps: {
 
   return {
     onEvent,
+    agendaChanged: () => o.agendaChanged(),
     stop: () => { if (aviso) clearTimeout(aviso); o.stop(); },
     handlers: {
       office: () => o.full(),
@@ -68,9 +71,10 @@ export function officeModule(deps: {
       officeSaveLook: (k: AgentKey, l: unknown) => o.saveLook(k, l),
       officeSaveTeam: (t: OfficeTeamInput, id?: string) => o.board.saveTeam(t, id),
       officeDeleteTeam: (id: string) => o.board.deleteTeam(String(id)),
-      officeAddTask: (t: OfficeTaskInput) => o.board.add({
+      officeAddTask: (t: OfficeTaskInput, comecar?: boolean) => o.board.create({
         projetoId: t.projetoId, titulo: t.titulo, detalhe: t.detalhe, prioridade: t.prioridade, responsavel: t.responsavel, equipe: t.equipe, revisor: t.revisor,
-      }),
+        criterios: t.criterios, etapas: t.etapas, ritmo: t.ritmo,
+      }, comecar === true),
       officeUpdateTask: (id: string, p: OfficeTaskPatch) => o.board.update(id, p),
       officeDeleteTask: (id: string) => o.board.remove(id),
       officeStartTask: (id: string) => o.board.start(id),
@@ -84,7 +88,10 @@ export function officeModule(deps: {
       officeEndRoom: (id: string, resumo: boolean) => o.rooms.end(id, resumo === true),
       officeDeleteRoom: (id: string) => o.rooms.remove(id),
       officeActionsToTasks: (id: string, xs: number[]) => o.rooms.actionsToTasks(id, xs),
-      officeDailyNow: () => { o.life.startDaily(); },
+      officeDailyNow: (d?: DailyInput) => {
+        o.life.startDaily({ ...(Array.isArray(d?.agentes) ? { agentes: d.agentes.map(String) } : {}), titulo: d?.titulo, mesa: d?.mesa });
+      },
+      officeDailyPreview: () => o.life.dailyPreview(),
       officeTournament: () => { o.life.startTournament(true); },
       officeDays: () => o.data.days(),
       officePaper: (d: string) => o.data.paper(dia(d)) ?? null,

@@ -25,7 +25,7 @@ const METODOS = [
   'office', 'officeSaveSettings', 'officeSaveLayout', 'officeLayouts', 'officeStoreLayout', 'officeDropLayout', 'officeSaveLook', 'officeSaveTeam', 'officeDeleteTeam',
   'officeAddTask', 'officeUpdateTask', 'officeDeleteTask', 'officeStartTask', 'officeStopTask', 'officeAnswerTask', 'officeAutoBoard',
   'officeCreateRoom', 'officeLines', 'officeSpeak', 'officeStopRoom', 'officeEndRoom', 'officeDeleteRoom', 'officeActionsToTasks',
-  'officeDailyNow', 'officeTournament', 'officeDays', 'officePaper', 'officePrintPaper', 'officeJournal', 'officeCheer', 'officeMetrics', 'officeFiles', 'officeFile',
+  'officeDailyNow', 'officeDailyPreview', 'officeTournament', 'officeDays', 'officePaper', 'officePrintPaper', 'officeJournal', 'officeCheer', 'officeMetrics', 'officeFiles', 'officeFile',
 ] as const;
 
 const api = Object.fromEntries(METODOS.map((m) => [m, call(m)])) as unknown as CardumeApi;

@@ -1,8 +1,8 @@
 // Os móveis do escritório, como modelos de caixas, cilindros e bolas (medidas em quadrados do piso; z para cima).
 // O lado y+ é a frente de quase tudo. Nas mesas, quem trabalha fica em y- e o tampo em y+.
 
-import { addRot, FURNITURE, STANDING, type FurnitureId, type Rot } from '../../../../shared/office-layout';
-import { buildSprite, dark, light, mix, type Prim, type Quad, type Slice } from '@/lib/office-iso';
+import { addRot, FURNITURE, STANDING, type FurnitureId, type Rot } from '../../../../shared/office-layout.ts';
+import { buildSprite, dark, light, mix, type Prim, type Quad, type Slice } from '../../lib/office-iso.ts';
 
 type Opt = { top?: string; o?: number; deco?: Quad[]; solo?: boolean };
 const b = (x: number, y: number, z: number, w: number, d: number, h: number, c: string, o: Opt = {}): Prim => ({ t: 'b', x, y, z, w, d, h, c, ...o });
@@ -128,11 +128,16 @@ export function model(tipo: FurnitureId, m: ModelOpts): Prim[] {
       b(0.06, 0.2, 0, 2.88, 0.62, 0.56, c, { deco: [q('y+', 0.82, [0.2, 0.08], [2.8, 0.46], light(c, 0.08)), q('y+', 0.82, [0.2, 0.05], [2.8, 0.08], '#7c4dff', true), q('y+', 0.82, [1.24, 0.18], [1.76, 0.38], '#7c4dff', true, 0.9)] }),
       b(0, 0.14, 0.56, 3, 0.74, 0.06, light(c, 0.25)), ...notebook(0.5, 0.5, 0.62, tela ?? '#7c4dff'), cy(1.8, 0.56, 0.62, 0.07, 0.05, '#c9a24a', { r2: 0.03 }), ...plantinha(2.6, 0.5, 0.62),
     ];
+    // Sofá e poltrona: encosto, braços, base e assento se encostam, sem um entrar no outro. Peças que se atravessam não têm ordem de pintura.
     case 'sofa': return [
-      b(0.06, 0.02, 0.24, 2.88, 0.24, 0.5, c), b(0.06, 0.02, 0.06, 2.88, 0.9, 0.18, dark(c, 0.1)), ...[0.26, 1.09, 1.92].map((x) => b(x, 0.26, 0.24, 0.82, 0.64, 0.1, light(c, 0.07))),
-      b(0, 0.02, 0.06, 0.24, 0.92, 0.42, c), b(2.76, 0.02, 0.06, 0.24, 0.92, 0.42, c), b(0.34, 0.28, 0.34, 0.34, 0.14, 0.3, light(c, 0.3)), ...pes(0.1, 0.08, 2.8, 0.8, 0.06, '#2b2d38'),
+      b(0, 0.02, 0.06, 3, 0.24, 0.68, dark(c, 0.06)), b(0.24, 0.26, 0.06, 2.52, 0.64, 0.18, dark(c, 0.14)),
+      ...[[0.24, 0.75], [1.01, 0.98], [2.01, 0.75]].map(([x, w]) => b(x!, 0.26, 0.24, w!, 0.66, 0.1, light(c, 0.07))),
+      ...[0, 2.76].map((x) => b(x, 0.26, 0.06, 0.24, 0.68, 0.42, c)), b(0.34, 0.28, 0.34, 0.34, 0.14, 0.3, light(c, 0.3)), ...pes(0.1, 0.08, 2.8, 0.8, 0.06, '#2b2d38'),
     ];
-    case 'poltrona': return [b(0.08, 0.02, 0.24, 0.84, 0.24, 0.54, c), b(0.08, 0.02, 0.06, 0.84, 0.88, 0.18, dark(c, 0.1)), b(0.22, 0.26, 0.24, 0.56, 0.62, 0.1, light(c, 0.08)), b(0.04, 0.02, 0.06, 0.2, 0.9, 0.42, c), b(0.76, 0.02, 0.06, 0.2, 0.9, 0.42, c)];
+    case 'poltrona': return [
+      b(0.04, 0.04, 0.06, 0.92, 0.22, 0.72, dark(c, 0.06)), b(0.24, 0.26, 0.06, 0.52, 0.64, 0.18, dark(c, 0.14)), b(0.24, 0.26, 0.24, 0.52, 0.66, 0.1, light(c, 0.1)),
+      ...[0.04, 0.76].map((x) => b(x, 0.26, 0.06, 0.2, 0.68, 0.4, c)), ...pes(0.1, 0.1, 0.8, 0.78, 0.06, '#2b2d38'),
+    ];
     case 'puff': return [cy(0.5, 0.5, 0, 0.38, 0.16, dark(c, 0.06), { r2: 0.42 }), cy(0.5, 0.5, 0.16, 0.42, 0.14, c, { r2: 0.32, top: light(c, 0.12) })];
     case 'mesa-centro': return [...pes(0.2, 0.2, 1.6, 0.6, 0.2, '#31343f'), b(0.12, 0.12, 0.2, 1.76, 0.76, 0.06, c), b(0.4, 0.3, 0.26, 0.36, 0.26, 0.04, '#2f7fe6'), b(0.42, 0.33, 0.3, 0.34, 0.24, 0.03, '#e8e2d6'), ...plantinha(1.4, 0.5, 0.26)];
     case 'cabine': return [b(0.02, 0.02, 0, 0.96, 0.08, 1.5, c), b(0.02, 0.1, 0, 0.08, 0.86, 1.5, c), b(0.9, 0.1, 0, 0.08, 0.86, 1.5, c, { o: 0.4 }), b(0.12, 0.1, 0.2, 0.78, 0.36, 0.08, light(c, 0.2)), b(0.02, 0.02, 1.5, 0.96, 0.94, 0.06, dark(c, 0.1), { deco: [q('z+', 1.56, [0.4, 0.4], [0.6, 0.6], m.ligado ? '#efb428' : light(c, 0.1), m.ligado)] })];

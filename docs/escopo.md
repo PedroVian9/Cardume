@@ -13,7 +13,7 @@ Dentro:
 - Botão "Carregar": atualiza agentes, skills e workflows de uma pasta com Git (`git pull`).
 - Aba de Agenda: um agente ou workflow roda sozinho num projeto em horários escolhidos (só com o app aberto).
 - Aba de Navegador: navegador embutido com os logins feitos nele (Zendesk, Jira...), usado pelos agentes com `navegador:` e aberto também ao lado de qualquer conversa.
-- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, equipes, reuniões e jornal do dia).
+- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, daily, equipes, reuniões e jornal do dia).
 - Time de suporte: assistente que monta, numa pasta de agentes, o time que analisa chamados (Zendesk, código, SQL) e leva a correção até o PR,
   com uma base igual para todas as equipes e um perfil com o que é de cada uma.
 - Conta do GitHub: login do `gh`/`git` da máquina ou token pessoal, para clonar e escolher repositórios.

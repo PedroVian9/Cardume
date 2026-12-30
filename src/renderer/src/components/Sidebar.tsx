@@ -46,6 +46,8 @@ export interface Selection {
   officeTela?: OfficeScreen;
   officeAgente?: string;
   officeSala?: string;
+  /** Sala da planta que o quadro, as equipes e a daily mostram. */
+  officeEspaco?: string;
 }
 
 export function chatSelection({ chatId, projetoId, alvo }: Pick<MessageHit, 'chatId' | 'projetoId' | 'alvo'>): Selection {
