@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Store } from '../src/core/db.ts';
 import { extractQuestion } from '../src/core/question.ts';
 import { Runner, buildInstructions, mentionedAgent } from '../src/core/runner.ts';
-import type { RunEvent, RunnerDeps } from '../src/core/runner.ts';
+import type { BrowserAccessRequest, RunEvent, RunnerDeps } from '../src/core/runner.ts';
 import type { Config } from '../src/core/config.ts';
 import type { EngineEvent, RunOptions } from '../src/engine/types.ts';
 
@@ -782,13 +782,13 @@ test('limite de ações: o Cardume para o turno do agente que passa do teto, e o
   store.close();
 });
 
-test('download do navegador: pergunta na conversa, vale no nível Editar, passa direto no Total e nunca em Só leitura', async () => {
+test('download e ação no navegador: perguntam na conversa, valem no nível Editar, passam direto no Total e nunca em Só leitura', async () => {
   const comNavegador: Config = {
     ...config,
     agents: [...config.agents, { nome: 'suporte', motor: 'claude', skills: [], navegador: {}, instrucoes: 'Analise chamados.', arquivo: 'agents/suporte.md' }],
   };
-  const rodar = async (nivel: 'leitura' | 'editar' | 'total', responder?: boolean) => {
-    let aprovar: ((texto: string, pasta: string) => Promise<boolean>) | undefined;
+  const rodar = async (nivel: 'leitura' | 'editar' | 'total', responder?: boolean, tipo: 'download' | 'navegador' = 'download') => {
+    let aprovar: BrowserAccessRequest['aprovar'];
     let cwd: string | undefined;
     const pedidos: unknown[] = [];
     let runner!: Runner;
@@ -810,7 +810,7 @@ test('download do navegador: pergunta na conversa, vale no nível Editar, passa 
         return { server: { name: 'cardume_navegador', url: 'http://127.0.0.1:1/mcp', token: 't' }, release: () => {} };
       },
       runTurn: async function* () {
-        const ok = await aprovar!('Baixar planilha.xlsx (2 KB) de empresa.zendesk.com para downloads/planilha.xlsx', pasta);
+        const ok = await aprovar!(tipo, 'Baixar planilha.xlsx (2 KB) de empresa.zendesk.com para downloads/planilha.xlsx', pasta);
         yield { type: 'done', text: ok ? 'baixou' : 'negado' };
       },
     });
@@ -828,6 +828,10 @@ test('download do navegador: pergunta na conversa, vale no nível Editar, passa 
   assert.equal(editar.pedidos.length, 1);
   assert.match(JSON.stringify(editar.pedidos[0]), /"tipo":"download"/);
   assert.equal((await rodar('editar', false)).resposta, 'negado');
+  const acao = await rodar('editar', false, 'navegador');
+  assert.equal(acao.resposta, 'negado');
+  assert.match(JSON.stringify(acao.pedidos[0]), /"tipo":"navegador"/);
+  assert.equal((await rodar('leitura', true, 'navegador')).pedidos.length, 0);
 
   const total = await rodar('total');
   assert.equal(total.resposta, 'baixou');

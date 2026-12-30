@@ -6,11 +6,11 @@ import { join, relative } from 'node:path';
 import type { Store } from '../core/db.ts';
 import type { Config } from '../core/config.ts';
 import { folderRoot, samePath } from '../core/library.ts';
-import { applyInstall, buildPackage, buildSkillPackage, installPlan, previewOf } from '../core/hub.ts';
+import { applyInstall, buildPackage, buildSkillPackage, installPlan, packageHash, previewOf } from '../core/hub.ts';
 import {
-  HUB_HEADER_NOME, HUB_HEADER_USUARIO, HUB_LIMITES, HUB_PROTOCOLO, HUB_ROTA, itemId, nameFromLogin, normalizeHubUrl, tipoOfId,
-  type HubComment, type HubConfig, type HubFile, type HubHealth, type HubHighlights, type HubInstalled,
-  type HubInstallResult, type HubItemDetail, type HubItemQuery, type HubItemSummary, type HubProduct, type HubPublishForm,
+  HUB_HEADER_NOME, HUB_HEADER_USUARIO, HUB_LIMITES, HUB_PROTOCOLO, HUB_ROTA, isLocalUrl, itemId, nameFromLogin, normalizeHubUrl, tipoOfId,
+  type HubComment, type HubConfig, type HubHealth, type HubHighlights, type HubInstalled,
+  type HubInstallResult, type HubItemDetail, type HubItemQuery, type HubItemSummary, type HubPackage, type HubProduct, type HubPublishForm,
   type HubPublishPreview, type HubPublishResult, type HubStatus, type HubTipo,
 } from '../shared/hub.ts';
 import type { Secrets } from './secrets.ts';
@@ -21,14 +21,6 @@ const INSTALADOS = 'hub:instalados';
 const SEGREDO = 'hub';
 /** Hub das instalações gravadas antes do campo `hub` (o servidor local de desenvolvimento). */
 const HUB_URL_ANTIGO = 'http://127.0.0.1:4317';
-
-const isLocal = (url: string) => {
-  try {
-    return /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-};
 
 /**
  * Hub de teste ao rodar pelo código (npm run dev): CARDUME_HUB_URL e CARDUME_HUB_TOKEN valem por cima do servidor
@@ -55,17 +47,20 @@ export function hubModule(deps: {
 }) {
   const { store, secrets } = deps;
   // Lido a cada pedido: trocar o servidor na tela vale na hora.
-  const alvo = (): { url: string; token?: string; fixo: boolean } => {
+  const alvo = (): { url: string; token?: string; fixo: boolean; semTlsAceito?: boolean } => {
     const teste = devHub(!!deps.dev);
     if (teste) return { ...teste, fixo: true };
-    const url = normalizeHubUrl(store.getSetting<Partial<HubConfig>>(KEY)?.url ?? '') ?? '';
-    return { url, token: url ? secrets.get(SEGREDO) : undefined, fixo: false };
+    const salvo = store.getSetting<Partial<HubConfig>>(KEY);
+    const url = normalizeHubUrl(salvo?.url ?? '') ?? '';
+    return { url, token: url ? secrets.get(SEGREDO) : undefined, fixo: false, semTlsAceito: salvo?.semTls === true };
   };
   // O nome mostrado vem do que a pessoa salvou nos ajustes; senão, do perfil ou do usuário do sistema.
   const cfg = (): HubConfig => {
     const c = store.getSetting<Partial<HubConfig>>(KEY);
     return { url: alvo().url, nome: c?.nome?.trim() || deps.nome?.() || nameFromLogin(deps.login()) };
   };
+  /** Servidor em outra máquina sem HTTPS: o token e os pacotes passam abertos, e quem estiver no caminho troca o conteúdo. */
+  const semTls = (url: string) => !!url && !isLocalUrl(url) && !url.startsWith('https:');
   // Todas as instalações desta máquina; as telas veem só as do hub configurado agora.
   const todosInstalados = (): HubInstalled[] => store.getSetting<HubInstalled[]>(INSTALADOS) ?? [];
   const instalados = (url = cfg().url): HubInstalled[] => todosInstalados()
@@ -75,9 +70,12 @@ export function hubModule(deps: {
   async function call<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
     const c = cfg();
     if (!c.url) throw new Error('Nenhum hub cadastrado: informe o endereço do servidor em Hub do time > Conectar a um hub.');
-    const { token } = alvo();
-    const login = deps.login();
-    if (!login && metodo !== 'GET') throw new Error('Não deu para saber o usuário deste computador, que identifica você no hub.');
+    const { token, fixo, semTlsAceito } = alvo();
+    if (semTls(c.url) && !fixo && !semTlsAceito) throw new Error(`O hub em ${c.url} não usa HTTPS. Use um endereço https:// ou aceite o risco em Servidor do hub.`);
+    // O usuário do sistema só vai para um hub desta própria máquina. Nos outros, quem diz quem é a pessoa é o token dela.
+    const local = isLocalUrl(c.url);
+    const login = local ? deps.login() : undefined;
+    if (local && !login && metodo !== 'GET') throw new Error('Não deu para saber o usuário deste computador, que identifica você no hub.');
     const headers: Record<string, string> = { accept: 'application/json', 'user-agent': `Cardume/${deps.version}` };
     if (login) {
       headers[HUB_HEADER_USUARIO] = encodeURIComponent(login);
@@ -104,7 +102,7 @@ export function hubModule(deps: {
       }
     } catch (err) {
       const e = err as Error & { cause?: { code?: string } };
-      if (isLocal(c.url)) throw new Error(`Não achei o hub em ${c.url}: suba o servidor com "npm run hub" na pasta do Cardume.`);
+      if (isLocalUrl(c.url)) throw new Error(`Não achei o hub em ${c.url}: suba o servidor com "npm run hub" na pasta do Cardume.`);
       const motivo = e.name === 'TimeoutError' ? 'não respondeu a tempo' : `não respondeu (${e.cause?.code ?? e.message})`;
       throw new Error(`O hub do time (${c.url}) ${motivo}. Confira o endereço e, se o servidor fica numa rede interna, se você está nela (ou na VPN).`);
     }
@@ -118,7 +116,22 @@ export function hubModule(deps: {
   const enc = encodeURIComponent;
   /** Caminho de um agente ou skill na API: o tipo sai do id. */
   const rota = (id: string, resto = '') => `/api/${HUB_ROTA[tipoOfId(id)]}/${enc(id)}${resto}`;
-  const filesOf = (id: string, versao?: number) => call<{ versao: number; arquivos: HubFile[] }>('GET', rota(id, `/pacote${versao ? `?versao=${versao}` : ''}`));
+  /** Pacote de uma versão, com o conteúdo conferido com o SHA-256 que o servidor publica. */
+  const filesOf = async (id: string, versao?: number): Promise<HubPackage> => {
+    const p = await call<HubPackage>('GET', rota(id, `/pacote${versao ? `?versao=${versao}` : ''}`));
+    if (!Array.isArray(p?.arquivos) || packageHash(p.arquivos) !== p.sha256) throw new Error('O pacote chegou diferente do que o hub publicou. Nada foi usado: tente de novo e, se continuar, avise quem cuida do servidor.');
+    return p;
+  };
+  /** SHA-256 do que a pessoa conferiu no plano, por item, versão e pasta: a instalação só grava esse mesmo conteúdo. */
+  const conferidos = new Map<string, string>();
+  const chaveDe = (id: string, versao: number, dir: string) => `${cfg().url}|${id}|${versao}|${dir}`;
+  /** Item e pacote da versão, com o SHA-256 batendo também com o da lista de versões. */
+  const detailAndFiles = async (id: string, versao: number): Promise<{ item: HubItemDetail; pacote: HubPackage }> => {
+    const item = await call<HubItemDetail>('GET', rota(id));
+    const pacote = await filesOf(id, versao);
+    if (item.versoes.find((v) => v.numero === versao)?.sha256 !== pacote.sha256) throw new Error('O pacote não é o da versão publicada. Nada foi gravado.');
+    return { item, pacote };
+  };
   /** Pacote do agente ou da skill escolhida na janela de publicar (pelo arquivo, absoluto e único entre as pastas). */
   const packageOf = (tipo: HubTipo, arquivo: string) => {
     if (tipo === 'skill') {
@@ -132,7 +145,7 @@ export function hubModule(deps: {
   };
   const status = async (): Promise<HubStatus> => {
     const { url, token, fixo } = alvo();
-    const base = { url, configurado: !!url, local: isLocal(url), temToken: !!token, fixo };
+    const base = { url, configurado: !!url, local: isLocalUrl(url), temToken: !!token, semTls: semTls(url), fixo };
     if (!url) return { ok: false, ...base };
     try {
       const saude = await call<HubHealth>('GET', '/api/saude');
@@ -152,24 +165,25 @@ export function hubModule(deps: {
       hubStatus: status,
       /**
        * Cadastra o servidor do hub. `token` vazio mantém o guardado só se o endereço for o mesmo: o token de um servidor
-       * nunca vai para outro.
+       * nunca vai para outro. `aceitaSemTls`: a pessoa aceitou um servidor de outra máquina sem HTTPS.
        */
-      hubSaveServer: async (endereco: string, token?: string): Promise<HubStatus> => {
+      hubSaveServer: async (endereco: string, token?: string, aceitaSemTls?: boolean): Promise<HubStatus> => {
         if (alvo().fixo) throw new Error('O hub veio de CARDUME_HUB_URL: tire a variável para cadastrar outro.');
         const url = normalizeHubUrl(endereco);
         if (!url) throw new Error('Endereço inválido. Use algo como https://hub.exemplo.com ou http://127.0.0.1:4317.');
+        if (semTls(url) && aceitaSemTls !== true) throw new Error('Sem HTTPS, o token e os agentes passam abertos pela rede. Use um endereço https:// ou marque que aceita o risco.');
         const novo = String(token ?? '').trim();
         if (/[^\x21-\x7e]/.test(novo)) throw new Error('O token tem espaços ou caracteres inválidos.');
         if (alvo().url !== url && !novo) secrets.remove(SEGREDO);
         if (novo) secrets.set(SEGREDO, novo);
-        store.setSetting(KEY, { ...store.getSetting<Partial<HubConfig>>(KEY), url });
+        store.setSetting(KEY, { ...store.getSetting<Partial<HubConfig>>(KEY), url, semTls: semTls(url) });
         return status();
       },
       /** Esquece o servidor e o token. Os itens instalados ficam nas pastas (e voltam à lista se o servidor voltar). */
       hubForgetServer: async (): Promise<HubStatus> => {
         if (alvo().fixo) throw new Error('O hub veio de CARDUME_HUB_URL: tire a variável para desconectar.');
         secrets.remove(SEGREDO);
-        store.setSetting(KEY, { ...store.getSetting<Partial<HubConfig>>(KEY), url: '' });
+        store.setSetting(KEY, { ...store.getSetting<Partial<HubConfig>>(KEY), url: '', semTls: false });
         return status();
       },
       hubProducts: () => call<HubProduct[]>('GET', '/api/produtos'),
@@ -224,10 +238,11 @@ export function hubModule(deps: {
       hubInstallPlan: async (id: string, versao: number, pasta: string) => {
         const dir = deps.writableFolder(String(pasta ?? ''));
         const root = folderRoot(dir);
-        const nome = (await call<HubItemDetail>('GET', rota(id))).nome;
-        const { arquivos } = await filesOf(id, versao);
+        const { item, pacote } = await detailAndFiles(id, versao);
         const rel = relTo(dir);
-        return installPlan(root, arquivos, nome, tipoOfId(id)).map((i) => ({ ...i, local: rel(join(root, i.local)) }));
+        const plano = installPlan(root, pacote.arquivos, item.nome, tipoOfId(id)).map((i) => ({ ...i, local: rel(join(root, i.local)) }));
+        conferidos.set(chaveDe(id, versao, dir), pacote.sha256);
+        return plano;
       },
       /** Baixa e grava (sem commit), registra a instalação nesta máquina e conta no hub. */
       hubInstall: async (id: string, versao: number, pasta: string, substituir?: string[]): Promise<HubInstallResult> => {
@@ -235,8 +250,8 @@ export function hubModule(deps: {
         const root = folderRoot(dir);
         const tipo = tipoOfId(id);
         const hub = cfg().url;
-        const a = await call<HubItemDetail>('GET', rota(id));
-        const pacote = await filesOf(id, versao);
+        const { item: a, pacote } = await detailAndFiles(id, versao);
+        if (conferidos.get(chaveDe(id, versao, dir)) !== pacote.sha256) throw new Error('O pacote mudou desde que você conferiu o que seria instalado. Nada foi gravado: feche e abra Instalar de novo.');
         const gravados = applyInstall(root, pacote.arquivos, a.nome, Array.isArray(substituir) ? substituir.map(String) : [], tipo);
         const registro: HubInstalled = { id, tipo, nome: a.nome, produto: a.produto, versao: pacote.versao, pasta: dir, em: Date.now(), hub };
         const outros = todosInstalados().filter((i) => !(i.id === id && samePath(i.pasta, dir) && (i.hub || HUB_URL_ANTIGO) === hub));

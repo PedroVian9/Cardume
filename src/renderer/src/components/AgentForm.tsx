@@ -253,13 +253,15 @@ function BrowserMission({ value, onChange, chrome, onChrome, motor }: {
   const [aviso, setAviso] = useState<string>();
   const sites = value?.sites ?? [];
   const leitura = value?.modo === 'leitura';
-  const montar = (lista: string[], soLeitura: boolean): AgentBrowser => ({ ...(soLeitura ? { modo: 'leitura' as const } : {}), ...(lista.length ? { sites: lista } : {}) });
-  const mudarSites = (lista: string[]) => onChange(montar(lista, leitura));
+  const qualquer = !!value && !value.sites;
+  /** `lista` undefined: qualquer site da internet. Vazia: nenhum. */
+  const montar = (lista: string[] | undefined, soLeitura: boolean): AgentBrowser => ({ ...(soLeitura ? { modo: 'leitura' as const } : {}), ...(lista ? { sites: lista } : {}) });
+  const mudarSites = (lista: string[] | undefined) => onChange(montar(lista, leitura));
   const adicionar = () => {
     const novos = texto.split(/[\s,;]+/).filter(Boolean);
     if (!novos.length) return;
     const validos = novos.map(normalizeSite).filter((x): x is string => !!x);
-    if (validos.length < novos.length) setAviso('Use só o domínio, como empresa.zendesk.com.');
+    if (validos.length < novos.length) setAviso('Use o domínio do site, como empresa.zendesk.com. Terminações sozinhas (com, com.br, github.io) não valem.');
     else setAviso(undefined);
     if (validos.length) mudarSites([...new Set([...sites, ...validos])]);
     setTexto('');
@@ -272,7 +274,7 @@ function BrowserMission({ value, onChange, chrome, onChrome, motor }: {
           { on: false, icon: <CircleOff />, titulo: 'Sem navegador', texto: 'Trabalha só com o pedido, o código e as ferramentas do motor.' },
           { on: true, icon: <Globe />, titulo: 'Usar o navegador', texto: 'Abre e lê páginas no navegador do Cardume com os logins que você fez nele (Zendesk, Jira, painéis). Você acompanha ao lado da conversa.' },
         ].map((m) => (
-          <button key={String(m.on)} type="button" onClick={() => onChange(m.on ? value ?? {} : undefined)}
+          <button key={String(m.on)} type="button" onClick={() => onChange(m.on ? value ?? { sites: [] } : undefined)}
             className={cn('flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors [&_svg]:size-4',
               !!value === m.on ? 'border-accent/60 bg-accent/10' : 'border-border bg-surface hover:bg-surface-hover')}>
             <span className={cn('flex items-center gap-1.5 text-sm font-medium', !!value === m.on ? 'text-text' : 'text-text-secondary')}>{m.icon}{m.titulo}</span>
@@ -285,7 +287,7 @@ function BrowserMission({ value, onChange, chrome, onChrome, motor }: {
           <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface/60 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 flex items-center gap-1.5 text-xs text-text-muted"><Globe className="size-3.5" />Sites</span>
-              {!sites.length && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent-text">Qualquer site</span>}
+              {!sites.length && <span className="rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">{qualquer ? 'Qualquer site' : 'Nenhum site'}</span>}
               {sites.map((site) => (
                 <span key={site} className="flex h-6 max-w-[320px] items-center gap-1 rounded-full border border-accent/40 bg-accent/10 pl-2 pr-1 font-mono text-[11.5px] text-text">
                   <span className="truncate">{site}</span>
@@ -298,21 +300,28 @@ function BrowserMission({ value, onChange, chrome, onChrome, motor }: {
                 className="h-6 min-w-[160px] flex-1 rounded-full border border-border-strong bg-black/10 px-2.5 text-xs text-text outline-none placeholder:text-text-dim" />
             </div>
             {aviso && <p className="text-[11.5px] text-warning">{aviso}</p>}
+            {!!value.invalidos?.length && <p className="text-[11.5px] text-warning">No arquivo há algo que não vale como site e não libera nada: {value.invalidos.join(', ')}. Salvar tira daqui.</p>}
             <p className="text-[11.5px] text-text-dim">
               {sites.length
-                ? 'O agente só abre estes sites e os subdomínios deles; o resto é recusado.'
-                : 'O agente pode abrir qualquer endereço. Liste os sites para ele ficar só neles.'}
+                ? 'O agente só abre estes sites e os subdomínios deles; o resto é recusado, inclusive por redirecionamento. Anexos em outro domínio pedem esse domínio aqui (os do Zendesk ficam em zdusercontent.com).'
+                : qualquer
+                  ? 'O agente pode abrir qualquer endereço da internet com os seus logins. Liste os sites para ele ficar só neles.'
+                  : 'Acrescente os sites que o agente vai usar. Sem nenhum, ele não abre nada.'}
             </p>
           </div>
           <Group>
-            <Row icon={<Lock />} label="Só leitura neste agente" chevron={false} onClick={() => onChange(montar(sites, !leitura))}
-              sub="Abre, lê, consulta e lê anexos, mas não clica, não digita e não baixa, mesmo que a permissão da máquina deixe.">
-              <Switch checked={leitura} onChange={(v) => onChange(montar(sites, v))} label="Só leitura neste agente" />
+            <Row icon={<Globe />} label="Liberar qualquer site" chevron={false} onClick={() => mudarSites(qualquer ? [] : undefined)}
+              sub="Sem lista: qualquer endereço da internet. Endereços desta máquina e da rede interna continuam recusados.">
+              <Switch checked={qualquer} onChange={(v) => mudarSites(v ? undefined : [])} label="Liberar qualquer site" />
+            </Row>
+            <Row icon={<Lock />} label="Só leitura neste agente" chevron={false} onClick={() => onChange(montar(value.sites, !leitura))}
+              sub="Só abre e lê páginas e anexos: não clica, não digita, não faz requisições com a sua sessão e não baixa, mesmo que a permissão da máquina deixe.">
+              <Switch checked={leitura} onChange={(v) => onChange(montar(value.sites, v))} label="Só leitura neste agente" />
             </Row>
           </Group>
           <p className="px-1 text-xs text-text-dim">
             Entre nos sites pela aba Navegador antes: o agente usa a sessão que está lá, e campos de senha são recusados.
-            As instruções dele pedem confirmação antes de mudar dados (responder, fechar um chamado); com a permissão Só leitura, ele não clica nem digita.
+            Ele trabalha nas abas que ele mesmo abre e não vê as suas. Cada clique, texto digitado ou tecla pede a sua aprovação na conversa (no nível Total, não).
             Consultas POST (Grafana, WIQL), downloads e a máscara de dados pessoais são regras desta máquina, nos ajustes do Navegador.
             No arquivo fica <code className="font-mono">{linha}</code>.
           </p>
@@ -395,7 +404,7 @@ const MODELOS: { nome: string; titulo: string; icon: ReactNode; navegador?: Agen
     ].join('\n'),
   },
   {
-    nome: 'analista-de-chamados', titulo: 'Analista de chamados', icon: <Globe />, navegador: {}, casos: true, limite: { acoes: 80 }, rosto: 'nuage', cor: '#8855fd', humor: 'curieux',
+    nome: 'analista-de-chamados', titulo: 'Analista de chamados', icon: <Globe />, navegador: { sites: [] }, casos: true, limite: { acoes: 80 }, rosto: 'nuage', cor: '#8855fd', humor: 'curieux',
     instrucoes: [
       'Você analisa chamados de suporte no navegador do Cardume (por exemplo, no Zendesk) e cruza com o código deste projeto.',
       '',

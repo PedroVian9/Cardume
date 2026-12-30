@@ -944,7 +944,6 @@ function InstallDialog({ item, versao, pastaInicial, onClose, onDone, onOpen }: 
   item: HubItemDetail; versao: number; pastaInicial?: string;
   onClose: () => void; onDone: () => Promise<void>; onOpen: (tipo: HubTipo, nome: string, pasta: string) => void;
 }) {
-  const hub = useHub();
   const T = HUB_TXT[item.tipo];
   const { folders } = useFolders();
   const [pasta, setPasta] = useState<string | undefined>(pastaInicial ?? folders.find((f) => f.existe)?.pasta);
@@ -963,9 +962,8 @@ function InstallDialog({ item, versao, pastaInicial, onClose, onDone, onOpen }: 
     window.cardume.hubInstallPlan(item.id, versao, pasta).then((p) => {
       if (n !== pedido.current) return;
       setPlano(p);
-      // Atualizando o que veio do hub nesta pasta: o que difere é trocado por padrão.
-      const atualizando = hub.instalados.some((i) => i.id === item.id && samePath(i.pasta, pasta));
-      setSubstituir(new Set(atualizando ? p.filter((i) => i.estado === 'difere').map((i) => i.chave) : []));
+      // Nada vem marcado, nem numa atualização: trocar um arquivo da pasta é sempre escolha da pessoa.
+      setSubstituir(new Set());
     }, (e) => n === pedido.current && setErro(errMsg(e)));
   }, [pasta, item.id, versao]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -979,6 +977,8 @@ function InstallDialog({ item, versao, pastaInicial, onClose, onDone, onOpen }: 
       await onDone();
     } catch (e) { setErro(errMsg(e)); } finally { setGravando(false); }
   };
+  const sha = item.versoes.find((v) => v.numero === versao)?.sha256;
+  const recursos = plano?.flatMap((i) => i.recursos ?? []) ?? [];
   const scripts = plano?.reduce((s, i) => s + i.scripts, 0) ?? 0;
   const nada = !!plano && plano.every((i) => i.estado === 'igual' || (i.estado === 'difere' && !substituir.has(i.chave)));
 
@@ -1031,10 +1031,17 @@ function InstallDialog({ item, versao, pastaInicial, onClose, onDone, onOpen }: 
               ))}
             </div>
           )}
+          {recursos.length > 0 && (
+            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-muted">
+              <p className="font-medium text-text-secondary">O arquivo deste agente pede:</p>
+              {recursos.map((x) => <p key={x} className={x === 'chrome' ? 'text-warning' : undefined}>{HUB_RECURSO_LABEL[x].titulo}: {HUB_RECURSO_LABEL[x].texto}</p>)}
+            </div>
+          )}
           {plano?.some((i) => i.estado === 'difere' && !substituir.has(i.chave)) && (
-            <p className="text-xs text-text-muted">O que está diferente e não for substituído fica como está na pasta{item.tipo === 'agente' ? ' (um agente usa a skill de mesmo nome que já existe lá)' : ''}.</p>
+            <p className="text-xs text-text-muted">Marque Substituir para trocar pelo que vem do hub. O que está diferente e não for marcado fica como está na pasta{item.tipo === 'agente' ? ' (um agente usa a skill de mesmo nome que já existe lá)' : ''}.</p>
           )}
           {scripts > 0 && <Alert tom="aviso">O pacote traz {scripts} script(s). Eles só rodam no nível Comandos e passam pela aprovação. Revise na aba Arquivos antes, se ainda não olhou.</Alert>}
+          {sha && <p className="selectable break-all font-mono text-[11px] text-text-dim">SHA-256 {sha}</p>}
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button variant="ghost" onClick={onClose}>Cancelar</Button>
             <Button variant="light" className="rounded-full" disabled={!plano || gravando || nada} onClick={() => void gravar()}>

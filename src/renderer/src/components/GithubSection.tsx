@@ -139,7 +139,7 @@ export function GithubSection() {
       {(error || st.erro) && <p role="alert" className="selectable rounded-lg bg-danger/12 px-3 py-2 text-xs text-danger-text">{error ?? st.erro}</p>}
       <p className="px-1 text-xs text-text-dim">
         {pedirToken
-          ? 'Crie em github.com/settings/tokens. Para o repositório da equipe basta ler e escrever conteúdo (Contents) nele.'
+          ? 'Prefira um token fino (github.com/settings/personal-access-tokens) só com o repositório da equipe e Contents: ler e escrever. Um clássico com escopos além de repo e read:org é recusado.'
           : 'Vale para o Git do Cardume: clonar o repositório da equipe, Carregar e Enviar. Os agentes não recebem o token; publicar continua pedindo aprovação.'}
       </p>
     </Section>

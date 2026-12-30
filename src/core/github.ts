@@ -53,7 +53,15 @@ export function validToken(t: string): boolean {
   return t.length >= 20 && t.length <= 300 && /^[A-Za-z0-9_]+$/.test(t);
 }
 
-/** Confere o token em GET /user. Devolve o login, o nome e os escopos; nunca o token. */
+/** Escopos de token clássico que o Cardume aceita: ler e gravar repositórios e listar os da organização. */
+const ESCOPOS_ACEITOS = new Set(['repo', 'public_repo', 'repo:status', 'repo_deployment', 'repo:invite', 'read:org', 'read:user', 'user:email']);
+
+/** Escopos além do necessário (apagar repositório, administrar a organização...). Token fino não informa: volta vazio. */
+export function excessScopes(escopos: string[] | undefined): string[] {
+  return (escopos ?? []).filter((e) => !ESCOPOS_ACEITOS.has(e));
+}
+
+/** Confere o token em GET /user, com os escopos dentro do aceito. Devolve o login, o nome e os escopos; nunca o token. */
 export async function checkToken(token: string, f: Fetch = fetch): Promise<Pick<GithubStatus, 'usuario' | 'escopos' | 'erro'>> {
   try {
     const r = await f(`${API}/user`, { headers: { ...HEADERS, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
@@ -61,10 +69,18 @@ export async function checkToken(token: string, f: Fetch = fetch): Promise<Pick<
     if (r.status === 403) return { erro: 'O GitHub negou o acesso (403). Confira se o token pode ler o perfil.' };
     if (!r.ok) return { erro: `O GitHub respondeu ${r.status}.` };
     const j = (await r.json()) as { login?: unknown; name?: unknown; avatar_url?: unknown };
-    const escopos = r.headers.get('x-oauth-scopes');
+    const cabecalho = r.headers.get('x-oauth-scopes');
+    const escopos = cabecalho == null ? undefined : cabecalho.split(',').map((x) => x.trim()).filter(Boolean);
+    const sobra = excessScopes(escopos);
+    if (sobra.length) {
+      return {
+        escopos,
+        erro: `Este token pode mais do que o Cardume precisa (${sobra.join(', ')}). Crie um token fino com acesso só ao repositório da equipe (Contents: ler e escrever) ou um clássico só com o escopo repo.`,
+      };
+    }
     return {
       usuario: { login: String(j.login ?? ''), nome: typeof j.name === 'string' && j.name ? j.name : undefined, avatar: typeof j.avatar_url === 'string' ? j.avatar_url : undefined },
-      escopos: escopos == null ? undefined : escopos.split(',').map((x) => x.trim()).filter(Boolean),
+      escopos,
     };
   } catch (e) {
     const err = e as Error & { cause?: { code?: string } };

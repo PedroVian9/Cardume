@@ -6,7 +6,7 @@ import type { Chat, ChatTarget, Message, MessageHit, Pause, Project } from '../c
 import type { LoadResult, RepoStatus } from '../core/git.ts';
 import type { LiveState, PendingApproval, QueuedMessage, RunEvent } from '../core/runner.ts';
 import type { EngineName, PermissionLevel } from '../engine/types.ts';
-import type { InstallStage } from '../engine/install.ts';
+import type { InstallPlan, InstallStage } from '../engine/install.ts';
 import type { ModelInfo } from '../engine/models.ts';
 import type { UsageInfo } from '../engine/usage.ts';
 import type { Profile } from './profile.ts';
@@ -37,8 +37,8 @@ export type * from './office.ts';
 export type { OfficeLayout, OfficeItem } from './office-layout.ts';
 import type { OfficeApi } from './office.ts';
 import type {
-  HubComment, HubFile, HubHighlights, HubInstalled, HubInstallItem, HubInstallResult, HubItemDetail,
-  HubItemQuery, HubItemSummary, HubProduct, HubPublishForm, HubPublishPreview, HubPublishResult, HubStatus, HubTipo,
+  HubComment, HubHighlights, HubInstalled, HubInstallItem, HubInstallResult, HubItemDetail,
+  HubItemQuery, HubItemSummary, HubPackage, HubProduct, HubPublishForm, HubPublishPreview, HubPublishResult, HubStatus, HubTipo,
 } from './hub.ts';
 
 import type { SupportProfile, SupportTeamItem } from './support-profile.ts';
@@ -91,7 +91,7 @@ export interface LoginProgressEvent {
   output: string;
 }
 
-export type { InstallStage } from '../engine/install.ts';
+export type { InstallPlan, InstallStage } from '../engine/install.ts';
 
 export interface CliVersionInfo {
   instalado: boolean;
@@ -208,6 +208,8 @@ export interface CardumeApi extends OfficeApi {
   cliVersions(): Promise<Record<EngineName, CliVersionInfo>>;
   /** Instala pelo instalador oficial. Termina com o programa conferido; o andamento chega por onInstallProgress. */
   installCli(motor: EngineName): Promise<CliVersionInfo>;
+  /** Endereço e comando que o Instalar vai rodar, para mostrar antes do clique. */
+  installPlan(motor: EngineName): Promise<InstallPlan>;
   cancelInstall(motor: EngineName): Promise<void>;
   onInstallProgress(fn: (ev: { motor: EngineName; etapa: InstallStage }) => void): () => void;
   updateCli(motor: EngineName): Promise<CliVersionInfo>;
@@ -291,8 +293,8 @@ export interface CardumeApi extends OfficeApi {
   // O que trabalha com um id não leva o tipo: ele sai do id (`tipoOfId`).
   /** Situação do servidor cadastrado (sem servidor, `configurado: false`). */
   hubStatus(): Promise<HubStatus>;
-  /** Cadastra o servidor; `token` vai só para o cofre. Vazio mantém o atual se o endereço não mudou. */
-  hubSaveServer(url: string, token?: string): Promise<HubStatus>;
+  /** Cadastra o servidor; `token` vai só para o cofre. Vazio mantém o atual se o endereço não mudou. `aceitaSemTls`: outra máquina sem HTTPS. */
+  hubSaveServer(url: string, token?: string, aceitaSemTls?: boolean): Promise<HubStatus>;
   /** Esquece o servidor e o token. */
   hubForgetServer(): Promise<HubStatus>;
   hubProducts(): Promise<HubProduct[]>;
@@ -301,7 +303,7 @@ export interface CardumeApi extends OfficeApi {
   hubItems(tipo: HubTipo, q?: HubItemQuery): Promise<HubItemSummary[]>;
   hubItem(id: string): Promise<HubItemDetail>;
   /** Arquivos de uma versão (a atual sem `versao`), para revisar antes de instalar. */
-  hubFiles(id: string, versao?: number): Promise<{ versao: number; arquivos: HubFile[] }>;
+  hubFiles(id: string, versao?: number): Promise<HubPackage>;
   hubComments(id: string): Promise<HubComment[]>;
   hubComment(id: string, texto: string, respostaA?: string): Promise<HubComment>;
   hubDeleteComment(id: string): Promise<{ ok: true }>;

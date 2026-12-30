@@ -610,6 +610,8 @@ def main():
                              if os.path.isdir(os.path.join(BASE, "servicos", d)))
         sys.exit(f"Informe --servico. Disponiveis: {', '.join(disponiveis)}")
 
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", a.servico):
+        sys.exit(f"Id de servico invalido: {a.servico!r}")
     pasta = os.path.join(BASE, "servicos", a.servico)
     modelo = json.load(open(os.path.join(pasta, "modelo.json"), encoding="utf-8"))
     regras_p = os.path.join(pasta, "regras.json")

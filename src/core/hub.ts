@@ -2,13 +2,15 @@
 // de apoio) ou de uma skill sozinha, e instala um pacote baixado numa pasta de agentes, em dois tempos (plano e gravação),
 // sem sobrescrever nada calado.
 // O pacote baixado é conferido aqui de novo: o app não confia no servidor.
+// O servidor usa daqui o que lê o pacote (`packageMeta`, `packageHash`): os dois lados entendem o arquivo do mesmo jeito.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
-import { parseAgent, readConfigFiles, splitFrontmatter, type Agent, type Config, type Skill } from './config.ts';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { parseAgent, parseSkill, readConfigFiles, splitFrontmatter, type Agent, type Config, type Skill } from './config.ts';
 import { scopedConfig } from './library.ts';
 import {
-  HUB_LIMITES, isScript, packageBytes, packagePathProblem, packageProblems, recursosOf, scanSecrets, slugify,
+  HUB_LIMITES, isScript, packageBytes, packagePathProblem, packageProblems, packageText, recursosOf, scanSecrets, slugify,
   type HubAgentMeta, type HubFile, type HubInstallItem, type HubPublishPreview, type HubSkillMeta, type HubTipo,
 } from '../shared/hub.ts';
 
@@ -48,19 +50,54 @@ export function buildPackage(cfg: Config, agent: Agent, read: (abs: string) => B
   checkSecrets(arquivos, bloqueios, avisos);
   bloqueios.push(...packageProblems(arquivos, agent.nome));
   if (arquivos.length > 1 && arquivos.some((f) => isScript(f.caminho))) avisos.push('O pacote leva scripts: quem instalar vai poder rodá-los no nível Comandos.');
-  const meta: HubAgentMeta = {
+  return { meta: agentMeta(agent, usadas), arquivos, bloqueios: [...new Set(bloqueios)], avisos };
+}
+
+/** O que o hub mostra do agente, tirado do arquivo dele. */
+function agentMeta(agent: Agent, skills: string[]): HubAgentMeta {
+  return {
     nome: agent.nome,
-    ...(agent.titulo ? { titulo: agent.titulo } : {}),
+    ...(agent.titulo ? { titulo: agent.titulo.slice(0, 80) } : {}),
     motor: agent.motor,
-    ...(agent.modelo ? { modelo: agent.modelo } : {}),
-    ...(agent.esforco ? { esforco: agent.esforco } : {}),
-    ...(agent.rosto ? { rosto: agent.rosto } : {}),
-    ...(agent.cor ? { cor: agent.cor } : {}),
-    ...(agent.humor ? { humor: agent.humor } : {}),
-    skills: usadas,
+    ...(agent.modelo ? { modelo: agent.modelo.slice(0, 60) } : {}),
+    ...(agent.esforco ? { esforco: agent.esforco.slice(0, 20) } : {}),
+    ...(agent.rosto ? { rosto: agent.rosto.slice(0, 30) } : {}),
+    ...(agent.cor ? { cor: agent.cor.slice(0, 20) } : {}),
+    ...(agent.humor ? { humor: agent.humor.slice(0, 30) } : {}),
+    skills,
     recursos: recursosOf(agent),
   };
-  return { meta, arquivos, bloqueios: [...new Set(bloqueios)], avisos };
+}
+
+/** O que o hub mostra da skill, tirado do SKILL.md dela. */
+function skillMeta(skill: Skill): HubSkillMeta {
+  const titulo = skillTitle(skill);
+  return {
+    nome: skill.nome,
+    ...(titulo ? { titulo } : {}),
+    ...(skill.descricao ? { descricao: skill.descricao.slice(0, 400) } : {}),
+    ...(skill.grupo ? { grupo: skill.grupo.slice(0, 40) } : {}),
+  };
+}
+
+export const packageHash = (arquivos: HubFile[]): string => createHash('sha256').update(packageText(arquivos)).digest('hex');
+
+/**
+ * Confere o pacote e tira dele o que o hub mostra: o que o app declara não vale, só o que está nos arquivos.
+ * Lança com o motivo se o pacote não for o do item `nome`, ou se levar uma skill que o agente não usa.
+ */
+export function packageMeta(arquivos: HubFile[], nome: string, tipo: HubTipo): HubAgentMeta | HubSkillMeta {
+  checkDownloaded(arquivos, nome, tipo);
+  const mds = arquivos.filter((f) => /^skills\/[^/]+\/SKILL\.md$/.test(f.caminho));
+  if (tipo === 'skill') {
+    const dir = mds[0]!.caminho.split('/')[1]!;
+    return skillMeta(parseSkill(mds[0]!.conteudo, dir, dir, mds[0]!.caminho));
+  }
+  const agente = parseAgent(arquivos.find((f) => f.caminho === `agents/${nome}.md`)!.conteudo, `agents/${nome}.md`);
+  const nomes = mds.map((f) => skillNameOf(f.conteudo, f.caminho.split('/')[1]!));
+  const sobra = nomes.find((n) => !agente.skills.includes(n));
+  if (sobra) throw new Error(`Pacote recusado: a skill "${sobra}" vai no pacote, mas o agente não a usa`);
+  return agentMeta(agente, agente.skills.filter((s) => nomes.includes(s)));
 }
 
 /** Pasta da skill dentro do pacote: a do disco, se for um nome aceito; senão, um slug. */
@@ -108,14 +145,7 @@ export function buildSkillPackage(skill: Skill, read: (abs: string) => Buffer = 
   checkSecrets(arquivos, bloqueios, avisos);
   bloqueios.push(...packageProblems(arquivos, skill.nome, 'skill'));
   if (arquivos.some((f) => isScript(f.caminho))) avisos.push('O pacote leva scripts: quem instalar vai poder rodá-los no nível Comandos.');
-  const titulo = skillTitle(skill);
-  const meta: HubSkillMeta = {
-    nome: skill.nome,
-    ...(titulo ? { titulo } : {}),
-    ...(skill.descricao ? { descricao: skill.descricao.slice(0, 400) } : {}),
-    ...(skill.grupo ? { grupo: skill.grupo } : {}),
-  };
-  return { meta, arquivos, bloqueios: [...new Set(bloqueios)], avisos };
+  return { meta: skillMeta(skill), arquivos, bloqueios: [...new Set(bloqueios)], avisos };
 }
 
 /** Prévia que a janela de publicar mostra (sem o conteúdo dos arquivos). */
@@ -180,6 +210,7 @@ function plan(root: string, arquivos: HubFile[], nome: string, tipo: HubTipo): P
       chave: `agente:${nome}`, tipo: 'agente', nome,
       estado: !existsSync(arquivoAgente) ? 'novo' : sameText(arquivoAgente, md.conteudo) ? 'igual' : 'difere',
       local: slash(relative(root, arquivoAgente)), arquivos: 1, scripts: 0,
+      recursos: recursosOf(parseAgent(md.conteudo, md.caminho)),
       destino: arquivoAgente, arquivosDoItem: [{ rel: '', conteudo: md.conteudo }],
     });
   }
@@ -209,26 +240,53 @@ export function installPlan(root: string, arquivos: HubFile[], nome: string, tip
   return plan(root, arquivos, nome, tipo).map(({ destino: _d, arquivosDoItem: _a, ...item }) => item);
 }
 
+/** `abs` fica dentro de `base` (os dois já resolvidos)? */
+function inside(base: string, abs: string): boolean {
+  const rel = relative(base, abs);
+  return !!rel && !isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..';
+}
+
+/**
+ * Recusa um destino que saia da raiz, escrito ou de verdade: um link simbólico (ou junção do Windows) no caminho, ou no
+ * lugar do próprio arquivo, levaria a gravação para outra pasta.
+ */
+function checkTarget(base: string, alvo: string, rotulo: string): void {
+  if (!inside(base, resolve(alvo))) throw new Error(`Caminho fora da pasta de agentes: ${rotulo}`);
+  let existente = resolve(alvo);
+  while (!lstatSync(existente, { throwIfNoEntry: false })) existente = dirname(existente);
+  const ehLink = lstatSync(existente).isSymbolicLink();
+  let real: string;
+  try {
+    real = realpathSync(existente);
+  } catch {
+    throw new Error(`${rotulo} é um link quebrado na pasta de agentes. Tire o link e instale de novo.`);
+  }
+  // O próprio `.cardume` de um projeto clonado pode vir como link.
+  if (basename(base) === '.cardume' && lstatSync(base, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('A pasta .cardume é um link simbólico para outra pasta. Nada foi gravado.');
+  const raiz = existsSync(base) ? realpathSync(base) : base;
+  const fora = existsSync(base) && real !== raiz && !inside(raiz, real);
+  if (fora || (ehLink && existente === resolve(alvo))) throw new Error(`${rotulo} passa por um link simbólico, que pode levar para fora da pasta de agentes. Nada foi gravado.`);
+}
+
 /**
  * Grava o pacote: itens novos sempre; os que diferem só se a chave estiver em `substituir` (`agente:<nome>`, `skill:<nome>`);
  * iguais ficam. Nunca escreve fora da raiz. Devolve os arquivos gravados (absolutos, barras normais).
  */
 export function applyInstall(root: string, arquivos: HubFile[], nome: string, substituir: string[] = [], tipo: HubTipo = 'agente'): string[] {
   const base = resolve(root);
-  const dentro = (abs: string) => {
-    const rel = relative(base, resolve(abs));
-    return !!rel && !rel.startsWith('..') && !/^[a-z]:/i.test(rel) && !rel.startsWith('/') && !rel.startsWith('\\');
-  };
-  const gravados: string[] = [];
+  const gravar: { alvo: string; conteudo: string }[] = [];
   for (const e of plan(root, arquivos, nome, tipo)) {
     if (e.estado === 'igual' || (e.estado === 'difere' && !substituir.includes(e.chave))) continue;
     for (const f of e.arquivosDoItem) {
       const alvo = f.rel ? join(e.destino, ...f.rel.split('/')) : e.destino;
-      if (!dentro(alvo)) throw new Error(`Caminho fora da pasta de agentes: ${f.rel || e.local}`);
-      mkdirSync(dirname(alvo), { recursive: true });
-      writeFileSync(alvo, f.conteudo, 'utf8');
-      gravados.push(slash(alvo));
+      checkTarget(base, alvo, f.rel || e.local);
+      gravar.push({ alvo, conteudo: f.conteudo });
     }
   }
-  return gravados;
+  // Só grava depois de conferir todos: um caminho ruim não deixa o pacote pela metade.
+  for (const g of gravar) {
+    mkdirSync(dirname(g.alvo), { recursive: true });
+    writeFileSync(g.alvo, g.conteudo, 'utf8');
+  }
+  return gravar.map((g) => slash(g.alvo));
 }

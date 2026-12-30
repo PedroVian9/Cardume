@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Download, EyeOff, Plus, Search, X } from 'lucide-react';
+import { Download, EyeOff, Network, Plus, Search, X } from 'lucide-react';
 import type { BrowserAgentRules } from '../../../../shared/browser';
-import { DEFAULT_BROWSER_RULES, hostOf, isBlank, normalizeQueryRule, QUERY_PRESETS } from '../../../../shared/browser';
+import { DEFAULT_BROWSER_RULES, hostOf, isBlank, normalizeQueryRule, normalizeSite, QUERY_PRESETS } from '../../../../shared/browser';
 import { errMsg } from '@/lib/utils';
 import { Dialog } from '../ui/dialog';
 import { Group, Row, Section, Switch } from '../ui/settings';
@@ -19,6 +19,7 @@ export function BrowserRulesDialog({ open, onOpenChange, regras, urlAtual }: {
 }) {
   const atual = regras ?? DEFAULT_BROWSER_RULES;
   const [texto, setTexto] = useState('');
+  const [interno, setInterno] = useState('');
   const [erro, setErro] = useState<string>();
   const origem = urlAtual && !isBlank(urlAtual) ? (() => { try { return new URL(urlAtual).origin; } catch { return ''; } })() : '';
 
@@ -37,6 +38,12 @@ export function BrowserRulesDialog({ open, onOpenChange, regras, urlAtual }: {
     setTexto('');
     void salvar({ ...atual, consultas: [...atual.consultas, r] });
   };
+  const liberarInterno = () => {
+    const host = normalizeSite(interno);
+    if (!host) return setErro('Use o nome ou o IP do servidor, como jira.empresa.local, 10.0.0.5 ou localhost.');
+    setInterno('');
+    void salvar({ ...atual, internos: [...new Set([...atual.internos, host])] });
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Regras dos agentes no navegador" className="w-[min(640px,calc(100vw-32px))]"
@@ -45,7 +52,7 @@ export function BrowserRulesDialog({ open, onOpenChange, regras, urlAtual }: {
         <Section title="Consultas liberadas (POST)" action={<span className="text-xs text-text-dim">{atual.consultas.length} endereço(s)</span>}>
           <p className="px-1 text-xs text-text-muted">
             Buscas que usam POST mas só leem (Grafana, WIQL do Azure DevOps). O agente manda o corpo JSON com a sua sessão,
-            pela aba aberta no mesmo site, e só nestes endereços. Qualquer outro POST continua proibido.
+            pela aba aberta no mesmo site, e só nestes endereços. Qualquer outro POST continua proibido. Agentes só leitura não fazem consultas.
           </p>
           {atual.consultas.length > 0 && (
             <Group>
@@ -76,6 +83,32 @@ export function BrowserRulesDialog({ open, onOpenChange, regras, urlAtual }: {
               </button>
             ))}
           </div>
+        </Section>
+
+        <Section title="Endereços internos" action={<span className="text-xs text-text-dim">{atual.internos.length} endereço(s)</span>}>
+          <p className="px-1 text-xs text-text-muted">
+            Os agentes não abrem esta máquina (localhost) nem a rede interna, mesmo com o site na lista deles. Libere aqui os servidores
+            da empresa que eles precisam usar. O servidor de uma consulta liberada acima já vale.
+          </p>
+          {atual.internos.length > 0 && (
+            <Group>
+              {atual.internos.map((host) => (
+                <Row key={host} icon={<Network />} label={<span className="font-mono text-xs">{host}</span>} chevron={false}>
+                  <button type="button" onClick={() => void salvar({ ...atual, internos: atual.internos.filter((x) => x !== host) })}
+                    aria-label={`Tirar ${host}`} className="flex size-6 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text">
+                    <X className="size-3.5" />
+                  </button>
+                </Row>
+              ))}
+            </Group>
+          )}
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); liberarInterno(); }}>
+            <input value={interno} onChange={(e) => setInterno(e.target.value)} spellCheck={false} placeholder="jira.empresa.local" aria-label="Endereço interno"
+              className="h-8 min-w-0 flex-1 rounded-md border border-border-strong bg-black/10 px-2.5 font-mono text-xs text-text outline-none placeholder:text-text-dim" />
+            <button type="submit" disabled={!interno.trim()} className="flex h-8 items-center gap-1 rounded-md border border-border-strong px-3 text-xs text-text hover:bg-surface-hover disabled:opacity-50">
+              <Plus className="size-3.5" />Liberar
+            </button>
+          </form>
         </Section>
 
         <Section title="Arquivos e dados pessoais">

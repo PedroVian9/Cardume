@@ -87,6 +87,23 @@ def abas_ods(caminho):
         yield tb.get(T_ODS + 'name'), linhas
 
 
+# O Excel executa como fórmula a célula de CSV que começa assim, e os valores vêm do banco de um cliente.
+FORMULA = ('=', '+', '-', '@', '\t', '\r', '\n')
+NUMERO = re.compile(r'[+-]?(\d[\d.,]*|[.,]\d+)([eE][+-]?\d+)?%?')
+
+
+def celula(valor):
+    """Valor para o CSV: o que viraria fórmula ganha um apóstrofo na frente (número com sinal fica como está)."""
+    if isinstance(valor, str) and valor.startswith(FORMULA) and not NUMERO.fullmatch(valor):
+        return "'" + valor
+    return valor
+
+
+def sem_apostrofo(valor):
+    """Desfaz `celula` ao ler de volta, para o CSV gravado aqui comparar igual à planilha de origem."""
+    return valor[1:] if valor[:1] == "'" and celula(valor[1:]) == valor else valor
+
+
 def abas_csv(caminho):
     with open(caminho, 'rb') as f:
         bruto = f.read()
@@ -96,7 +113,7 @@ def abas_csv(caminho):
         texto = bruto.decode('cp1252', 'replace')
     primeira = texto.split('\n', 1)[0]
     separador = max(';\t,|', key=primeira.count)
-    linhas = [l for l in csv.reader(io.StringIO(texto, newline=''), delimiter=separador) if any(l)]
+    linhas = [[sem_apostrofo(v) for v in l] for l in csv.reader(io.StringIO(texto, newline=''), delimiter=separador) if any(l)]
     # Um CSV só tem uma aba: nome fixo, para casar arquivos de nomes diferentes.
     yield 'dados', linhas
 
@@ -277,8 +294,8 @@ def cmd_ler(a):
             usados.add(arq.lower())
             with open(os.path.join(a.saida, arq + '.csv'), 'w', encoding='utf-8-sig', newline='') as f:
                 w = csv.writer(f, delimiter=';')
-                w.writerow(cab)
-                w.writerows([r[c] for c in cab] for r in registros)
+                w.writerow([celula(c) for c in cab])
+                w.writerows([celula(r[c]) for c in cab] for r in registros)
         print('CSV por aba em: ' + a.saida)
     return 0
 
@@ -336,7 +353,7 @@ def cmd_comparar(a):
     with open(os.path.join(a.saida, 'diferencas.csv'), 'w', encoding='utf-8-sig', newline='') as f:
         w = csv.writer(f, delimiter=';')
         w.writerow(['aba', 'chave', 'situacao', 'coluna', 'producao', 'simulacao'])
-        w.writerows(detalhes)
+        w.writerows([celula(v) for v in d] for d in detalhes)
     print('\n'.join(linhas))
     print('Gravado em: ' + a.saida)
     return 1 if ruins or faltam else 0

@@ -10,6 +10,7 @@ import { CASE_CERTAINTY, CASE_OUTCOMES } from './cases.ts';
 import { profileNotes, profileSkill, SUPPORT_SKILLS, type KitSkill } from './support-kit.ts';
 import { loadSupportTools, SUPPORT_TOOLS_DIR } from './support-tools.ts';
 import { cleanProfile, EMPTY_PROFILE, PROFILE_FIELDS, PRODUCT_FIELDS, SUPPORT_PROFILE_SKILL, type SupportProfile, type SupportTeamItem } from '../shared/support-profile.ts';
+import { normalizeSite } from '../shared/browser.ts';
 import { supportTool, toolSkillsFor } from '../shared/support-tools.ts';
 
 type Motor = 'claude' | 'codex';
@@ -71,7 +72,7 @@ function planned(root: string, opcoes: SupportTeamOptions, perfil: SupportProfil
   const cfg = readConfigFiles(root);
   const notas = profileNotes(lerTexto(join(profileDir(root), 'SKILL.md')));
   const skills = [profileSkill(perfil, notas), ...SUPPORT_SKILLS, ...loadSupportTools(opcoes.ferramentasDir ?? SUPPORT_TOOLS_DIR, perfil.ferramentas)];
-  const agentes = SUPPORT_TEAM(opcoes.motor, perfil.ferramentas);
+  const agentes = SUPPORT_TEAM(opcoes.motor, perfil.ferramentas, supportSites(perfil));
   const itens: Planned[] = [
     ...skills.map((k) => ({ tipo: 'skill' as const, nome: k.nome, descricao: k.descricao, padrao: `skills/${k.nome}/SKILL.md`, existente: cfg.skills.find((x) => x.nome === k.nome)?.arquivo })),
     ...agentes.map((a) => ({ tipo: 'agente' as const, nome: a.nome, descricao: firstSentence(a.instrucoes) || a.titulo || a.nome, padrao: `agents/${a.nome}.md`, existente: cfg.agents.find((x) => x.nome === a.nome)?.arquivo })),
@@ -189,11 +190,23 @@ const REGRAS_COMUNS = [
   '- Não faça commit nem push. Se gravar arquivos, diga quais.',
 ];
 
-/** Os agentes do time de suporte, com as skills das ferramentas escolhidas (`ferramentas`) em quem as usa. */
-export const SUPPORT_TEAM = (motor: Motor, ferramentas: string[] = []): AgentInput[] =>
-  BASE_TEAM(motor).map((a) => ({ ...a, skills: [...a.skills, ...toolSkillsFor(a.nome, ferramentas).filter((s) => !a.skills.includes(s))] }));
+/**
+ * Sites que o analista pode abrir: os endereços do perfil (chamados, Grafana, quadro, portal de versões, regras) e, com
+ * Zendesk, o domínio dos anexos dele. Perfil sem endereço: lista vazia, que não libera nenhum.
+ */
+export function supportSites(perfil: SupportProfile): string[] {
+  const textos = [perfil.chamados, perfil.grafana, perfil.quadroUrl, perfil.portalVersoes, perfil.regras, perfil.outrasFontes, ...perfil.produtos.flatMap((p) => [p.indices, p.notas])];
+  const urls = textos.flatMap((t) => (t ?? '').match(/https?:\/\/[^\s"'<>)\],;]+/gi) ?? []);
+  const sites = [normalizeSite(perfil.chamados), ...urls.map(normalizeSite)].filter((x): x is string => !!x && x.includes('.'));
+  if (sites.some((x) => x.endsWith('.zendesk.com'))) sites.push('zdusercontent.com');
+  return [...new Set(sites)];
+}
 
-const BASE_TEAM = (motor: Motor): AgentInput[] => [
+/** Os agentes do time de suporte, com as skills das ferramentas escolhidas (`ferramentas`) em quem as usa. */
+export const SUPPORT_TEAM = (motor: Motor, ferramentas: string[] = [], sites: string[] = []): AgentInput[] =>
+  BASE_TEAM(motor, sites).map((a) => ({ ...a, skills: [...a.skills, ...toolSkillsFor(a.nome, ferramentas).filter((s) => !a.skills.includes(s))] }));
+
+const BASE_TEAM = (motor: Motor, sites: string[]): AgentInput[] => [
   {
     nome: 'analista-de-chamados',
     titulo: 'Analista de chamados',
@@ -203,7 +216,7 @@ const BASE_TEAM = (motor: Motor): AgentInput[] => [
     humor: 'attentif',
     skills: ['analise-de-chamado', 'sql-de-suporte', 'versao-da-correcao', PERFIL],
     casos: true,
-    navegador: {},
+    navegador: { sites },
     limite: { acoes: 150 },
     instrucoes: [
       'Você é o analista N2 de chamados do produto: entende o relato, confirma no sistema, procura casos e erros parecidos, acha a causa',
@@ -220,7 +233,8 @@ const BASE_TEAM = (motor: Motor): AgentInput[] => [
       '',
       '## Regras',
       ...REGRAS_COMUNS,
-      '- No navegador, clique e digite só para navegar e buscar; nunca em botões que salvam, enviam ou excluem.',
+      '- No navegador, prefira ler e requisicao: cada clique e cada texto digitado passa pela aprovação do usuário. Clique e digite só',
+      '  para navegar e buscar; nunca em botões que salvam, enviam ou excluem.',
     ].join('\n'),
   },
   {

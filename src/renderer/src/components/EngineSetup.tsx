@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Copy, Download, ExternalLink, KeyRound, Loader2, LogIn, RefreshCw, X } from 'lucide-react';
-import type { EngineName, LoginProgressEvent } from '../../../shared/api';
+import type { EngineName, InstallPlan, LoginProgressEvent } from '../../../shared/api';
 import { startInstall, useInstalls } from '@/lib/install';
 import { Input } from './ui/input';
 import { ENGINE_LABEL } from './EngineDot';
@@ -25,6 +25,8 @@ export const ENGINE_INFO: Record<EngineName, { de: string; site: string; conta: 
 /** Botão que instala o programa oficial, o andamento e, se falhar, o motivo com outra saída. */
 export function InstallEngine({ motor }: { motor: EngineName }) {
   const s = useInstalls().por[motor];
+  const [plano, setPlano] = useState<InstallPlan>();
+  useEffect(() => { window.cardume.installPlan(motor).then(setPlano).catch(() => setPlano(undefined)); }, [motor]);
   const info = ENGINE_INFO[motor];
   const nome = ENGINE_LABEL[motor];
   if (s?.inicio) return <Progress motor={motor} inicio={s.inicio} texto={s.etapa === 'instalando' ? `Instalando o ${nome}…` : `Baixando o ${nome}…`} />;
@@ -52,6 +54,15 @@ export function InstallEngine({ motor }: { motor: EngineName }) {
         )}
       </div>
       {!s?.erro && <p className="text-xs text-text-muted">Baixa o programa oficial {info.de} ({info.site}). Não pede senha de administrador.</p>}
+      {plano && (
+        <div className="text-xs text-text-muted">
+          <p>Roda o instalador que está em <span className="selectable break-all font-mono text-[11px] text-text-secondary">{plano.url}</span></p>
+          <details className="mt-1">
+            <summary className="cursor-pointer">Ver o comando completo</summary>
+            <pre className="selectable mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface px-3 py-2 font-mono text-[11px]">{plano.comando}</pre>
+          </details>
+        </div>
+      )}
     </div>
   );
 }

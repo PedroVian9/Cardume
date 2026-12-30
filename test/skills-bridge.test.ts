@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { claudeHostDecision, isSensitivePath, MAX_READ_FOLDERS, parseReadFolders, safeGrants } from '../src/engine/host-permissions.ts';
+import { claudeHostDecision, isSensitivePath, MAX_READ_FOLDERS, parseReadFolders, readGrant } from '../src/engine/host-permissions.ts';
 import { cleanupStaleBridges, leadingSkill, machinePlugins, prepareSkillBridge } from '../src/core/skill-bridge.ts';
 import { runTurn } from '../src/engine/run.ts';
 import { Store } from '../src/core/db.ts';
@@ -35,7 +35,7 @@ test('host: comandos só no nível Comandos, e lá a pessoa decide', () => {
   assert.equal(editar.action, 'deny');
   assert.match((editar as { message: string }).message, /nível Comandos/);
   assert.deepEqual(claudeHostDecision(req('PowerShell', { command: 'claude mcp list' }), ctx('comandos')),
-    { action: 'approval', kind: 'comando', command: 'claude mcp list', grant: [] });
+    { action: 'approval', kind: 'comando', command: 'claude mcp list' });
 });
 
 test('host: credenciais e configuração do CLI nunca são lidas nem gravadas', () => {
@@ -66,8 +66,8 @@ test('host: leitura fora das pastas pede aprovação e libera só a pasta, só n
   assert.ok(d.action === 'approval');
   assert.equal(d.kind, 'leitura');
   assert.equal(d.command, join(pasta, 'config.json'));
-  assert.deepEqual(d.grant, [sessao]);
   assert.match(d.detail ?? '', /minha-skill/);
+  assert.equal(d.libera, d.detail);
   // Depois de aprovada, outra leitura na mesma pasta (mesmo pedida ao mesmo tempo) passa sem cartão; fora dela, pergunta.
   const liberadas = [d.detail!];
   assert.deepEqual(claudeHostDecision(req('Read', { file_path: join(pasta, 'outro.json') }), { ...ctx(), liberadas }), { action: 'allow' });
@@ -76,13 +76,90 @@ test('host: leitura fora das pastas pede aprovação e libera só a pasta, só n
   assert.equal(claudeHostDecision(req('Read', { file_path: h('.claude', 'minha-skill-2', 'x.json') }), { ...ctx(), liberadas }).action, 'approval');
   // Pasta que guarda credenciais (a de usuário, a do Claude, a raiz do disco) não é liberada inteira.
   for (const r of process.platform === 'win32' ? ['//c/Users/dev/**', '//c/Users/dev/.claude/**', '//c/**', '//c/Users/**'] : ['/home/dev/**', '/home/dev/.claude/**', '/**']) {
-    assert.deepEqual(safeGrants([{ ...sessao, rules: [{ toolName: 'Read', ruleContent: r }] }], ctx()), [], r);
+    assert.equal(readGrant([{ ...sessao, rules: [{ toolName: 'Read', ruleContent: r }] }], [join(pasta, 'config.json')], ctx()), undefined, r);
+  }
+  // A sugestão só vale para a leitura pedida: outra pasta, outra ferramenta, pasta de trabalho nova ou negação não abrem nada.
+  const alvo = [join(pasta, 'config.json')];
+  for (const s of [
+    { ...sessao, rules: [{ toolName: 'Read', ruleContent: regra.replace('minha-skill', 'outra') }] },
+    { ...sessao, rules: [{ toolName: 'Bash', ruleContent: 'git push:*' }] },
+    { ...sessao, rules: [{ toolName: 'mcp__conta__apagar' }] },
+    { ...sessao, rules: [{ toolName: 'Edit', ruleContent: regra }] },
+    { ...sessao, behavior: 'deny' },
+    { type: 'addDirectories', directories: [pasta], destination: 'session' },
+    { type: 'setMode', mode: 'bypassPermissions', destination: 'session' },
+  ]) assert.equal(readGrant([s], alvo, ctx()), undefined, JSON.stringify(s));
+  assert.ok(readGrant([{ ...sessao, rules: [{ toolName: 'Bash', ruleContent: 'rm:*' }, ...sessao.rules] }], alvo, ctx())?.includes('minha-skill'), 'só a parte de leitura vale');
+});
+
+test('host: chaves e logins de outros programas, cookies do navegador e .env fora do projeto nunca são lidos', () => {
+  const projeto = h('projetos', 'loja');
+  const c = { ...ctx(), cwd: projeto };
+  const nega = (tool: string, input: Record<string, unknown>) => assert.equal(claudeHostDecision(req(tool, input), c).action, 'deny', `${tool} ${JSON.stringify(input)}`);
+  for (const p of [
+    h('.aws', 'credentials'), h('.config', 'gh', 'hosts.yml'), h('AppData', 'Roaming', 'GitHub CLI', 'hosts.yml'), h('.kube', 'config'), h('.docker', 'config.json'),
+    h('.gnupg', 'x'), h('.azure', 'x'), h('.netrc'), h('.npmrc'), h('.git-credentials'),
+    h('AppData', 'Roaming', 'Cardume', 'Partitions', 'navegador', 'Network', 'Cookies'), h('.config', 'Cardume', 'cardume.db'),
+    h('projetos', 'outro', '.env'), h('projetos', 'outro', '.env.local'), h('chaves', 'id_rsa'), h('chaves', 'servidor.pem'),
+    '../outro/.env', '../../.ssh/id_rsa', '~/.ssh/id_rsa',
+  ]) nega('Read', { file_path: p });
+  assert.equal(isSensitivePath(join(projeto, '.env'), c), false, 'o do projeto é trabalho do agente');
+  assert.equal(isSensitivePath(h('projetos', 'outro', '.env.example'), c), false);
+  assert.equal(isSensitivePath(h('AppData', 'Roaming', 'Cardume', 'agent-chats', '1', 'nota.md'), c), false, 'pasta de conversa antiga');
+
+  // Sem `path`, o próprio padrão do Glob diz onde procurar; no Grep, o filtro de arquivos.
+  nega('Glob', { pattern: '../../.ssh/**' });
+  nega('Glob', { pattern: '{src,../../.ssh}/*' });
+  nega('Glob', { pattern: h('.aws', '**').replace(/\\/g, '/') });
+  nega('Glob', { pattern: '~/.ssh/*' });
+  nega('Glob', { pattern: '*/../../../.ssh/*' });
+  nega('Glob', { pattern: '**/.env*', path: h('projetos', 'outro') });
+  nega('Grep', { pattern: 'senha', path: h('projetos', 'outro'), glob: '.env*' });
+  nega('Grep', { pattern: 'token', path: h('.config') });
+  nega('Grep', { pattern: 'token', path: h('AppData', 'Roaming') });
+  // Pasta liberada não estica pelo padrão.
+  const liberadas = [h('dados')];
+  assert.deepEqual(claudeHostDecision(req('Glob', { pattern: '**/*.csv', path: h('dados') }), { ...c, liberadas }), { action: 'allow' });
+  assert.equal(claudeHostDecision(req('Glob', { pattern: '../projetos/outro/**', path: h('dados') }), { ...c, liberadas }).action, 'approval');
+});
+
+test('host: no Windows, outras grafias do mesmo caminho também são reconhecidas', { skip: process.platform !== 'win32' }, () => {
+  for (const p of [
+    '\\\\?\\C:\\Users\\dev\\.ssh\\id_rsa', '\\\\localhost\\c$\\Users\\dev\\.ssh\\id_rsa', '/c/Users/dev/.ssh/id_rsa',
+    'C:\\Users\\dev\\.ssh.\\id_rsa', 'C:\\Users\\dev\\.claude\\.credentials.json::$DATA', 'c:/USERS/DEV/.SSH/id_rsa',
+  ]) assert.equal(isSensitivePath(p, ctx()), true, p);
+});
+
+test('host: um link dentro do projeto não esconde aonde ele leva', () => {
+  const casa = mkdtempSync(join(tmpdir(), 'cardume-casa-'));
+  try {
+    const projeto = join(casa, 'projeto');
+    mkdirSync(projeto);
+    mkdirSync(join(casa, '.ssh'));
+    mkdirSync(join(casa, 'dados'));
+    mkdirSync(join(casa, 'outra'));
+    writeFileSync(join(casa, '.ssh', 'id_rsa'), 'chave');
+    writeFileSync(join(casa, 'outra', 'x.txt'), 'x');
+    symlinkSync(join(casa, '.ssh'), join(projeto, 'docs'), 'junction');
+    symlinkSync(join(casa, 'outra'), join(casa, 'dados', 'atalho'), 'junction');
+    const c = { permission: 'editar' as const, home: casa, cwd: projeto, liberadas: [join(casa, 'dados')] };
+    assert.equal(claudeHostDecision(req('Read', { file_path: join(projeto, 'docs', 'id_rsa') }), c).action, 'deny');
+    assert.equal(claudeHostDecision(req('Read', { file_path: 'docs/novo' }), c).action, 'deny', 'nem o que ainda não existe');
+    assert.equal(claudeHostDecision(req('Write', { file_path: join(projeto, 'docs', 'authorized_keys'), content: 'x' }), c).action, 'deny');
+    assert.equal(claudeHostDecision(req('Grep', { pattern: 'BEGIN', path: join(projeto, 'docs') }), c).action, 'deny');
+    // Link para fora de uma pasta liberada: pergunta, mostrando o destino.
+    const d = claudeHostDecision(req('Read', { file_path: join(casa, 'dados', 'atalho', 'x.txt') }), c);
+    assert.ok(d.action === 'approval');
+    assert.match(d.command, /→.*outra/);
+    assert.throws(() => parseReadFolders([join(projeto, 'docs')], { home: casa }), /credenciais/);
+  } finally {
+    rmSync(casa, { recursive: true, force: true });
   }
 });
 
 test('host: outra ferramenta (MCP, web) vira cartão de ferramenta com o motivo', () => {
   const d = claudeHostDecision(req('mcp__kibana__buscar', { query: 'erro 500' }, { display_name: 'Kibana: buscar', decision_reason: 'Ferramenta MCP sem regra' }), ctx());
-  assert.deepEqual(d, { action: 'approval', kind: 'ferramenta', command: 'Kibana: buscar: erro 500', grant: [], detail: 'Ferramenta MCP sem regra' });
+  assert.deepEqual(d, { action: 'approval', kind: 'ferramenta', command: 'Kibana: buscar: erro 500', detail: 'Ferramenta MCP sem regra' });
 });
 
 test('leitura liberada da máquina: aceita subpastas, recusa as que guardam credenciais e caminho relativo', () => {
@@ -209,7 +286,7 @@ test('ponte: limpa as pastas de turnos antigos e reconhece a skill chamada no co
 
 // ---------------------------------------------------------------- motor: pergunta e leitura pelo protocolo do CLI
 
-test('claude: pergunta e leitura fora das pastas passam pelo Cardume (só a liberação de sessão vai ao CLI)', { timeout: 10_000 }, async () => {
+test('claude: pergunta e leitura fora das pastas passam pelo Cardume (nenhuma regra volta ao CLI)', { timeout: 10_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cardume-host-'));
   const fora = mkdtempSync(join(tmpdir(), 'cardume-fora-'));
   process.env.HOST_CLI_FORA = fora;
@@ -237,7 +314,7 @@ test('claude: pergunta e leitura fora das pastas passam pelo Cardume (só a libe
   delete process.env.HOST_CLI_FORA;
   assert.deepEqual(skills, ['configurar', 'claude-da-maquina:revisar']);
   assert.deepEqual(vistos, ['pergunta: Qual ambiente? [Homologação|Produção]', `leitura: ${fora}/config.json`]);
-  assert.equal(final, 'resposta=Homologação; leitura liberada (session)');
+  assert.equal(final, 'resposta=Homologação; leitura liberada (só esta vez)');
   // O que a pessoa decidiu num cartão não aparece como recusa da permissão.
   assert.deepEqual(recusas, [{ tool: 'Bash', detail: 'claude mcp list' }]);
 });

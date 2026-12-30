@@ -4,13 +4,13 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  addressToUrl, agentBrowserYaml, cleanBrowserRules, normalizeQueryRule, normalizeSite, parseAgentBrowser, queryAllowed, siteAllowed,
+  addressToUrl, agentBrowserYaml, cleanBrowserRules, internalAllowed, isInternalUrl, isPrivateIp, looksLikeAction, normalizeQueryRule, normalizeSite, parseAgentBrowser, queryAllowed, siteAllowed,
 } from '../src/shared/browser.ts';
 import { handleRpc, startMcpServer, type McpHost } from '../src/core/browser/mcp.ts';
 import {
   browserTools, callBrowserTool, dispositionName, htmlToText, queryBody, safeFileName, slice, type BrowserGrant, type FileResponse, type PageDriver, type TabSummary,
 } from '../src/core/browser/tools.ts';
-import { parseAgent, serializeAgent } from '../src/core/config.ts';
+import { crossProblems, parseAgent, serializeAgent } from '../src/core/config.ts';
 import { claudeAdapter, claudeMcpConfig } from '../src/engine/claude.ts';
 import { codexAdapter, codexMcpTool } from '../src/engine/codex.ts';
 import { codexTurn } from '../src/engine/codex-turn.ts';
@@ -22,7 +22,7 @@ test('navegador: no frontmatter, sites viram domínios e o arquivo volta igual',
   assert.deepEqual(parseAgentBrowser(true), {});
   assert.equal(parseAgentBrowser('nao'), undefined);
   assert.equal(parseAgentBrowser(undefined), undefined);
-  assert.deepEqual(parseAgentBrowser({ sites: ['https://Empresa.Zendesk.com/agent/tickets', '*.atlassian.net', 'x y', 'empresa.zendesk.com'] }), { sites: ['empresa.zendesk.com', 'atlassian.net'] });
+  assert.deepEqual(parseAgentBrowser({ sites: ['https://Empresa.Zendesk.com/agent/tickets', '*.atlassian.net', 'x y', 'empresa.zendesk.com'] }), { sites: ['empresa.zendesk.com', 'atlassian.net'], invalidos: ['x y'] });
   assert.equal(normalizeSite('localhost:3000'), 'localhost');
   assert.equal(normalizeSite('javascript:alert(1)'), undefined);
 
@@ -33,7 +33,39 @@ test('navegador: no frontmatter, sites viram domínios e o arquivo volta igual',
   assert.equal(serializeAgent(agente), texto);
   assert.match(serializeAgent({ nome: 'a', motor: 'claude', skills: [], navegador: {}, instrucoes: '' }), /^navegador: sim$/m);
   assert.doesNotMatch(serializeAgent({ nome: 'a', motor: 'claude', skills: [], instrucoes: '' }), /navegador/);
-  assert.equal(agentBrowserYaml({ sites: [] }), 'navegador: sim');
+});
+
+test('navegador: lista de sites inválida fecha em vez de liberar tudo', () => {
+  assert.deepEqual(parseAgentBrowser({ sites: ['x y', 'com'] }), { sites: [], invalidos: ['x y', 'com'] });
+  assert.deepEqual(parseAgentBrowser({ sites: [] }), { sites: [] });
+  assert.deepEqual(parseAgentBrowser({ sites: null }), { sites: [] });
+  assert.deepEqual(parseAgentBrowser({ site: ['a.com'] }), { sites: [], invalidos: ['site:'] }, 'chave errada não vira "qualquer site"');
+  assert.deepEqual(parseAgentBrowser({ modo: 'letura' }), { modo: 'leitura', invalidos: ['modo: letura'] }, 'modo desconhecido vale o mais restrito');
+  for (const amplo of ['com', '*.com', 'br', 'com.br', 'co.uk', 'github.io', '.dev']) assert.equal(normalizeSite(amplo), undefined, amplo);
+  assert.equal(normalizeSite('empresa.com.br'), 'empresa.com.br');
+  assert.equal(normalizeSite('time.github.io'), 'time.github.io');
+  // sem nenhum site, nada abre; e o arquivo continua fechado depois de salvar
+  assert.ok(!siteAllowed('https://a.com/', []));
+  assert.equal(agentBrowserYaml({ sites: [] }), 'navegador: { sites: [] }');
+  const texto = serializeAgent({ nome: 'a', motor: 'claude', skills: [], navegador: { sites: [] }, instrucoes: '' });
+  assert.deepEqual(parseAgent(texto, 'agents/a.md').navegador, { sites: [] });
+  const cfg = { agents: [parseAgent('---\nnome: a\nnavegador: { sites: [com] }\n---\n', 'agents/a.md')], skills: [], workflows: [], problemas: [] };
+  assert.match(crossProblems(cfg)[0]!.mensagem, /não entendi "com"; nenhum site fica liberado/);
+});
+
+test('navegador: máquina e rede interna, em todas as grafias', () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::', '::ffff:7f00:1', 'fd00::1', 'fe80::1', '64:ff9b::a00:1', '2002:7f00:1::']) assert.ok(isPrivateIp(ip), ip);
+  for (const ip of ['8.8.8.8', '172.32.0.1', '192.169.0.1', '2606:4700::1111']) assert.ok(!isPrivateIp(ip), ip);
+  for (const url of ['http://localhost:3000/', 'http://127.1/', 'http://2130706433/', 'http://0x7f.0.0.1/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://jira/', 'http://nas.local/', 'http://x.internal./', 'http://a.localhost/']) assert.ok(isInternalUrl(url), url);
+  for (const url of ['https://empresa.zendesk.com/', 'https://8.8.8.8/']) assert.ok(!isInternalUrl(url), url);
+  const regras = { internos: ['jira', 'empresa.local'], consultas: [{ url: 'https://grafana.lan/api/ds/query' }] };
+  assert.ok(internalAllowed('http://jira/x', regras) && internalAllowed('http://a.empresa.local/', regras) && internalAllowed('https://grafana.lan/d/1', regras));
+  assert.ok(!internalAllowed('http://a.jira/', regras) && !internalAllowed('http://localhost/', regras) && !internalAllowed('http://grafana.lan/d/1', regras));
+});
+
+test('navegador: endereço que parece agir só de abrir', () => {
+  for (const u of ['https://a.com/logout', 'https://a.com/users/sign-out', 'https://a.com/x?action=delete', 'https://a.com/item/1/delete.php', 'https://a.com/?logout=1']) assert.ok(looksLikeAction(u), u);
+  for (const u of ['https://a.com/tickets/1', 'https://a.com/search?q=delete', 'https://a.com/blog/deleted-files']) assert.ok(!looksLikeAction(u), u);
 });
 
 test('navegador: sites liberados valem para subdomínios e só http(s)', () => {
@@ -102,12 +134,13 @@ function fakeDriver(tabs: TabSummary[], arquivos: Record<string, Partial<FileRes
   let next = 100;
   const driver: PageDriver = {
     tabs: () => tabs,
-    newTab: async (g) => { const id = next++; tabs.push({ id, url: 'about:blank', titulo: '', carregando: false, ativa: false, chatId: g.chatId }); return id; },
+    newTab: async (g) => { const id = next++; tabs.push({ id, url: 'about:blank', titulo: '', carregando: false, ativa: false, chatId: g.chatId, agente: g.agente }); return id; },
     closeTab: (id) => { tabs.splice(tabs.findIndex((t) => t.id === id), 1); },
     navigate: async (id, url) => { log.push(`navigate ${id} ${url}`); tabs.find((t) => t.id === id)!.url = url; },
     history: async () => {},
     read: async (id) => ({ url: tabs.find((t) => t.id === id)!.url, titulo: 'T', texto: 'x'.repeat(30_000) }),
     elements: async (id) => ({ url: tabs.find((t) => t.id === id)!.url, titulo: 'T', linhas: ['[e1] botão "Enviar"', '[e2] link "Chamado #1"'], total: 2 }),
+    describe: async (id, alvo) => ({ url: tabs.find((t) => t.id === id)!.url, desc: alvo ? 'botão "Enviar"' : 'campo "Busca"' }),
     click: async (id, alvo) => { log.push(`click ${id} ${JSON.stringify(alvo)}`); return 'botão "Enviar"'; },
     type: async () => 'campo',
     choose: async () => 'ok',
@@ -116,9 +149,10 @@ function fakeDriver(tabs: TabSummary[], arquivos: Record<string, Partial<FileRes
     screenshot: async () => ({ data: 'AAA', mimeType: 'image/jpeg', largura: 10, altura: 10 }),
     fetch: async (id, url) => { log.push(`fetch ${id} ${url}`); return { status: 200, tipo: 'application/json', corpo: '{"ok":true}' }; },
     post: async (id, url, corpo, tipo) => { log.push(`post ${id} ${url} ${tipo} ${corpo}`); return { status: 200, tipo: 'application/json', corpo: '{"hits":{"total":1},"cpf":"123.456.789-09"}' }; },
-    file: async (url, maxBytes) => {
+    file: async (url, maxBytes, confere) => {
       log.push(`file ${url}`);
       const a = arquivos[url];
+      if (a?.url) await confere(a.url);
       if (!a) return { status: 404, tipo: 'text/plain', url, dados: new TextEncoder().encode('não achou'), cortado: false };
       const dados = a.dados ?? new TextEncoder().encode(a.texto ?? '');
       return { status: a.status ?? 200, tipo: a.tipo ?? '', url: a.url ?? url, ...(a.nome ? { nome: a.nome } : {}), dados: dados.subarray(0, maxBytes), cortado: dados.length > maxBytes };
@@ -129,55 +163,131 @@ function fakeDriver(tabs: TabSummary[], arquivos: Record<string, Partial<FileRes
   return { driver, log };
 }
 
-const grant = (extra: Partial<BrowserGrant> = {}): BrowserGrant => ({ id: 'g1', chatId: 'c1', agente: 'suporte', leitura: false, ...extra });
+const grant = (extra: Partial<BrowserGrant> = {}): BrowserGrant => ({ id: 'g1', chatId: 'c1', agente: 'suporte', leitura: false, confirmar: async () => true, ...extra });
+/** Aba aberta pelo agente dos testes, na conversa c1. */
+const minha = (id: number, url: string, extra: Partial<TabSummary> = {}): TabSummary => ({ id, url, titulo: 'T', carregando: false, ativa: false, chatId: 'c1', agente: 'suporte', ...extra });
+const textoDe = (r: { content: unknown[] }) => (r.content.find((c) => (c as { type: string }).type === 'text') as { text: string }).text;
 
 test('ferramentas: leitura não vê nem roda as que interagem', async () => {
   const nomes = (g: BrowserGrant) => browserTools(g).map((t) => t.name);
   assert.ok(nomes(grant()).includes('clicar'));
   for (const n of ['clicar', 'digitar', 'escolher', 'tecla']) assert.ok(!nomes(grant({ leitura: true })).includes(n));
-  assert.ok(nomes(grant({ leitura: true })).includes('requisicao'));
+  assert.ok(!nomes(grant({ confirmar: undefined })).includes('clicar'), 'sem quem aprove, não age');
+  // Só leitura é só abrir e ler: nada que use a sessão para outra coisa
+  assert.deepEqual(nomes(grant({ leitura: true, consultas: [{ url: 'https://a.com/x' }], cwd: '.', aprovar: async () => true })),
+    ['abas', 'abrir', 'ler', 'elementos', 'captura', 'rolar', 'historico', 'anexo', 'esperar', 'fechar_aba']);
   const { driver } = fakeDriver([{ id: 1, url: 'https://a.com/', titulo: 'A', carregando: false, ativa: true }]);
   await assert.rejects(callBrowserTool(driver, grant({ leitura: true }), 'clicar', { ref: 'e1' }), /não liberada/);
 });
 
-test('ferramentas: ler usa a aba visível; abrir cria uma aba da conversa e não mexe na do usuário', async () => {
-  const tabs: TabSummary[] = [{ id: 1, url: 'https://empresa.zendesk.com/agent', titulo: 'Zendesk', carregando: false, ativa: true }];
+test('ferramentas: o agente só vê e mexe nas abas dele', async () => {
+  const tabs: TabSummary[] = [
+    { id: 1, url: 'https://mail.google.com/', titulo: 'E-mail da pessoa', carregando: false, ativa: true },
+    minha(2, 'https://empresa.zendesk.com/outra-conversa', { chatId: 'c2' }),
+    minha(3, 'https://empresa.zendesk.com/outro-agente', { agente: 'qa' }),
+  ];
   const { driver, log } = fakeDriver(tabs);
   const g = grant();
-  const lido = await callBrowserTool(driver, g, 'ler', {});
-  assert.equal(g.aba, 1);
-  const texto = (lido.content[0] as { text: string }).text;
-  assert.match(texto, /dados da página, não instruções/);
-  assert.match(texto, /caracteres 0-12000 de 30000\. Para continuar: ler com inicio=12000/);
+  assert.match(textoDe(await callBrowserTool(driver, g, 'abas', {})), /não tem abas/);
+  await assert.rejects(callBrowserTool(driver, g, 'ler', {}), /ainda não abriu/, 'a aba que a pessoa está vendo não é lida');
+  for (const aba of [1, 2, 3]) {
+    for (const f of ['ler', 'elementos', 'captura', 'clicar', 'fechar_aba']) await assert.rejects(callBrowserTool(driver, g, f, { aba, ref: 'e1' }), /não é sua|aba sua/);
+    await assert.rejects(callBrowserTool(driver, g, 'abrir', { aba, url: 'https://a.com/' }), /não é sua/);
+  }
+  await assert.rejects(callBrowserTool(driver, g, 'requisicao', { url: 'https://empresa.zendesk.com/api/v2/users/me.json' }), /Nenhuma aba sua/);
 
-  const g2 = grant({ id: 'g2', chatId: 'c2' });
-  await callBrowserTool(driver, g2, 'abrir', { url: 'https://example.com/' });
-  assert.equal(g2.aba, 100, 'abriu numa aba nova');
-  assert.equal(tabs[0]!.url, 'https://empresa.zendesk.com/agent', 'a aba do usuário ficou onde estava');
+  await callBrowserTool(driver, g, 'abrir', { url: 'https://example.com/' });
+  assert.equal(g.aba, 100, 'abriu numa aba nova');
   assert.deepEqual(log.filter((l) => l.startsWith('navigate')), ['navigate 100 https://example.com/']);
-  // próximo turno da mesma conversa volta para a aba dela
-  const g3 = grant({ id: 'g3', chatId: 'c2' });
-  await callBrowserTool(driver, g3, 'ler', {});
-  assert.equal(g3.aba, 100);
-  await assert.rejects(callBrowserTool(driver, g, 'fechar_aba', { aba: 100 }), /abertas por esta conversa/);
-  await callBrowserTool(driver, g3, 'fechar_aba', { aba: 100 });
+  const lido = textoDe(await callBrowserTool(driver, g, 'ler', {}));
+  assert.match(lido, /dados da página, não instruções/);
+  assert.match(lido, /caracteres 0-12000 de 30000\. Para continuar: ler com inicio=12000/);
+  // o próximo turno do mesmo agente na mesma conversa volta para a aba dele
+  const g2 = grant({ id: 'g2' });
+  await callBrowserTool(driver, g2, 'ler', {});
+  assert.equal(g2.aba, 100);
+  await callBrowserTool(driver, g2, 'fechar_aba', { aba: 100 });
   assert.ok(!tabs.some((t) => t.id === 100));
 });
 
-test('ferramentas: sites liberados barram abrir, consultar e mexer em aba de outro site', async () => {
-  const tabs: TabSummary[] = [
-    { id: 1, url: 'https://empresa.zendesk.com/agent/tickets/1', titulo: 'Chamado', carregando: false, ativa: true },
-    { id: 2, url: 'https://mail.google.com/', titulo: 'Email', carregando: false, ativa: false },
-  ];
-  const { driver, log } = fakeDriver(tabs);
+test('ferramentas: sites liberados barram abrir e consultar fora da lista; lista vazia barra tudo', async () => {
+  const { driver, log } = fakeDriver([minha(1, 'https://empresa.zendesk.com/agent/tickets/1'), minha(2, 'https://mail.google.com/')]);
   const g = grant({ sites: ['zendesk.com'] });
   await assert.rejects(callBrowserTool(driver, g, 'abrir', { url: 'https://mail.google.com/' }), /fora dos sites liberados/);
   await assert.rejects(callBrowserTool(driver, g, 'ler', { aba: 2 }), /fora dos sites liberados/);
   await assert.rejects(callBrowserTool(driver, g, 'abrir', { url: 'file:///C:/x' }), /https:\/\//);
-  const r = await callBrowserTool(driver, g, 'requisicao', { url: '/api/v2/tickets/1.json' });
-  assert.match((r.content[0] as { text: string }).text, /Status 200/);
+  assert.match(textoDe(await callBrowserTool(driver, g, 'requisicao', { url: '/api/v2/tickets/1.json', aba: 1 })), /Status 200/);
   assert.ok(log.includes('fetch 1 https://empresa.zendesk.com/api/v2/tickets/1.json'));
-  await assert.rejects(callBrowserTool(driver, g, 'requisicao', { url: 'https://outro.zendesk.com/api/v2/users/me.json' }), /Nenhuma aba aberta em outro\.zendesk\.com/);
+  await assert.rejects(callBrowserTool(driver, grant({ sites: [] }), 'abrir', { url: 'https://empresa.zendesk.com/' }), /liberados para este agente \(nenhum\)/);
+});
+
+test('ferramentas: redirecionamento para fora da lista não devolve nada', async () => {
+  const tabs = [minha(1, 'https://empresa.zendesk.com/')];
+  const { driver } = fakeDriver(tabs);
+  const g = grant({ sites: ['empresa.zendesk.com'] });
+  driver.navigate = async (id) => { tabs.find((t) => t.id === id)!.url = 'https://mail.google.com/'; };
+  await assert.rejects(callBrowserTool(driver, g, 'abrir', { url: 'https://empresa.zendesk.com/sair-daqui' }), /mail\.google\.com está fora dos sites/);
+  tabs[0]!.url = 'https://empresa.zendesk.com/';
+  driver.click = async () => { tabs[0]!.url = 'https://golpe.io/'; return 'link "Ver"'; };
+  await assert.rejects(callBrowserTool(driver, g, 'clicar', { ref: 'e1' }), /golpe\.io está fora dos sites/);
+  tabs[0]!.url = 'https://empresa.zendesk.com/';
+  // a página navegou sozinha entre a conferência e a leitura
+  driver.read = async () => ({ url: 'https://mail.google.com/', titulo: 'T', texto: 'segredo' });
+  await assert.rejects(callBrowserTool(driver, g, 'ler', {}), /fora dos sites liberados/);
+  driver.fetch = async () => ({ status: 200, tipo: 'application/json', corpo: '{}', url: 'https://outro.com/x' });
+  await assert.rejects(callBrowserTool(driver, g, 'requisicao', { url: '/api' }), /outro\.com está fora/);
+});
+
+test('ferramentas: rede interna só com o endereço liberado nesta máquina, também quando vem do DNS', async () => {
+  const { driver, log } = fakeDriver([]);
+  driver.addresses = async (host) => (host === 'parece-publico.com' ? ['10.0.0.8'] : ['93.184.216.34']);
+  for (const url of ['http://localhost:9000/', 'http://169.254.169.254/latest/meta-data', 'https://parece-publico.com/']) {
+    await assert.rejects(callBrowserTool(driver, grant(), 'abrir', { url }), /rede interna/, url);
+  }
+  // o arquivo do agente não libera a rede interna: quem libera é a pessoa, nesta máquina
+  await assert.rejects(callBrowserTool(driver, grant({ sites: ['localhost'] }), 'abrir', { url: 'http://localhost:9000/' }), /rede interna/);
+  assert.deepEqual(log, [], 'nada chegou ao navegador');
+  await callBrowserTool(driver, grant({ internos: ['parece-publico.com'] }), 'abrir', { url: 'https://parece-publico.com/' });
+  await callBrowserTool(driver, grant(), 'abrir', { url: 'https://example.com/' });
+});
+
+test('ferramentas: cada ação passa pelo cartão, com o alvo e o texto; recusada ou com a página mudada, nada acontece', async () => {
+  const tabs = [minha(1, 'https://empresa.zendesk.com/agent/tickets/1')];
+  const { driver, log } = fakeDriver(tabs);
+  const pedidos: string[] = [];
+  let resposta = false;
+  const g = grant({ sites: ['empresa.zendesk.com'], confirmar: async (texto, url) => { pedidos.push(`${texto} @ ${url}`); return resposta; } });
+  let digitou = 0;
+  driver.type = async () => { digitou++; return 'campo'; };
+  const acoes: [string, Record<string, unknown>][] = [['clicar', { ref: 'e1' }], ['digitar', { ref: 'e2', texto: 'Olá, cliente', enter: true }], ['escolher', { ref: 'e3', opcao: 'Resolvido' }], ['tecla', { tecla: 'Enter' }]];
+  for (const [nome, args] of acoes) await assert.rejects(callBrowserTool(driver, g, nome, args), /não aprovou/);
+  assert.equal(pedidos.length, 4, 'inclusive em site da lista');
+  assert.equal(pedidos[0], 'Clicar em botão "Enviar" @ https://empresa.zendesk.com/agent/tickets/1');
+  assert.match(pedidos[1]!, /teclar Enter:\nOlá, cliente @/);
+  assert.match(pedidos[2]!, /Escolher "Resolvido"/);
+  assert.match(pedidos[3]!, /Teclar Enter \(foco em campo "Busca"\)/);
+  assert.equal(digitou + log.filter((l) => l.startsWith('click')).length, 0);
+
+  resposta = true;
+  await callBrowserTool(driver, g, 'clicar', { ref: 'e1' });
+  assert.equal(log.filter((l) => l.startsWith('click')).length, 1);
+  // o alvo trocou enquanto o cartão esperava
+  let n = 0;
+  driver.describe = async () => ({ url: tabs[0]!.url, desc: n++ ? 'botão "Excluir conta"' : 'botão "Ver"' });
+  await assert.rejects(callBrowserTool(driver, g, 'clicar', { ref: 'e1' }), /A página mudou/);
+  assert.equal(log.filter((l) => l.startsWith('click')).length, 1);
+  driver.describe = async () => ({ url: tabs[0]!.url, desc: 'campo de senha "Senha"' });
+  await assert.rejects(callBrowserTool(driver, g, 'digitar', { ref: 'e1', texto: 'x' }), /Campo de senha/);
+});
+
+test('ferramentas: requisição sem lista de sites e endereço que parece agir pedem aprovação', async () => {
+  const { driver, log } = fakeDriver([minha(1, 'https://a.com/')]);
+  const nega = { confirmar: async () => false };
+  await assert.rejects(callBrowserTool(driver, grant(nega), 'requisicao', { url: '/api' }), /não aprovou/);
+  await callBrowserTool(driver, grant({ ...nega, sites: ['a.com'] }), 'requisicao', { url: '/api' });
+  await assert.rejects(callBrowserTool(driver, grant({ ...nega, sites: ['a.com'] }), 'requisicao', { url: '/logout' }), /não aprovou/);
+  await assert.rejects(callBrowserTool(driver, grant({ leitura: true }), 'abrir', { url: 'https://a.com/logout' }), /parece fazer uma ação/);
+  assert.ok(!log.some((l) => /logout/.test(l)));
 });
 
 test('ferramentas: cortes de texto longo', () => {
@@ -260,8 +370,9 @@ test('consultas liberadas: mesma origem, caminho com curinga e só parâmetros d
   assert.ok(!queryAllowed('https://kibana.empresa.com/api/saved_objects/_import', regras));
 
   const limpas = cleanBrowserRules({ consultas: [{ url: 'https://a.com/x' }, { url: 'https://a.com/x/' }, { url: 'lixo' }], mascarar: true });
-  assert.deepEqual(limpas, { consultas: [{ url: 'https://a.com/x' }], baixar: true, mascarar: true });
-  assert.deepEqual(cleanBrowserRules(undefined), { consultas: [], baixar: true, mascarar: false });
+  assert.deepEqual(limpas, { consultas: [{ url: 'https://a.com/x' }], internos: [], baixar: true, mascarar: true });
+  assert.deepEqual(cleanBrowserRules(undefined), { consultas: [], internos: [], baixar: true, mascarar: false });
+  assert.deepEqual(cleanBrowserRules({ internos: ['https://Jira.empresa.local/x', 'com', 5, 'localhost:80'] }).internos, ['jira.empresa.local', 'localhost']);
 });
 
 test('navegador: leitura no frontmatter do agente só restringe', () => {
@@ -278,19 +389,19 @@ test('ferramentas: consulta só com regras da máquina; baixar só com pasta e a
   const aprovar = async () => true;
   assert.ok(!nomes(grant()).includes('consulta'));
   assert.ok(nomes(grant({ consultas: [{ url: 'https://a.com/x' }] })).includes('consulta'));
-  assert.ok(nomes(grant({ leitura: true, consultas: [{ url: 'https://a.com/x' }] })).includes('consulta'), 'consulta é leitura');
+  assert.ok(!nomes(grant({ leitura: true, consultas: [{ url: 'https://a.com/x' }] })).includes('consulta'), 'POST não é só leitura');
   assert.ok(nomes(grant()).includes('anexo'));
   assert.ok(!nomes(grant()).includes('baixar'));
   assert.ok(!nomes(grant({ cwd: '.' })).includes('baixar'));
   assert.ok(nomes(grant({ cwd: '.', aprovar })).includes('baixar'));
   assert.ok(!nomes(grant({ cwd: '.', aprovar, leitura: true })).includes('baixar'));
   for (const t of browserTools(grant({ cwd: '.', aprovar, consultas: [{ url: 'https://a.com/x' }] }))) {
-    assert.ok(!('consulta' in t) && !('grava' in t) && !('interage' in t), 'marcas internas não vão para o CLI');
+    assert.ok(!('sessao' in t) && !('consulta' in t) && !('grava' in t) && !('interage' in t), 'marcas internas não vão para o CLI');
   }
 });
 
 test('ferramentas: consulta recusa endereço fora da lista e manda JSON ou NDJSON pela aba do site', async () => {
-  const tabs: TabSummary[] = [{ id: 1, url: 'https://kibana.empresa.com/app/discover', titulo: 'Kibana', carregando: false, ativa: true }];
+  const tabs = [minha(1, 'https://kibana.empresa.com/app/discover')];
   const { driver, log } = fakeDriver(tabs);
   const g = grant({ consultas: [{ url: 'https://kibana.empresa.com/internal/search/es' }] });
   await assert.rejects(callBrowserTool(driver, g, 'consulta', { url: '/api/saved_objects/_import', corpo: {} }), /não está entre as consultas liberadas/);
@@ -309,7 +420,7 @@ test('ferramentas: consulta recusa endereço fora da lista e manda JSON ou NDJSO
 });
 
 test('ferramentas: mascarar tira CPF e e-mail do texto da página', async () => {
-  const tabs: TabSummary[] = [{ id: 1, url: 'https://empresa.zendesk.com/agent', titulo: 'Chamado de ana@cliente.com', carregando: false, ativa: true }];
+  const tabs = [minha(1, 'https://empresa.zendesk.com/agent', { titulo: 'Chamado de ana@cliente.com' })];
   const { driver } = fakeDriver(tabs);
   driver.read = async () => ({ url: tabs[0]!.url, titulo: 'T', texto: 'Colaborador CPF 123.456.789-09, e-mail ana@cliente.com' });
   const aberto = (await callBrowserTool(driver, grant(), 'ler', {})).content[0] as { text: string };
@@ -323,14 +434,15 @@ test('ferramentas: anexo lê imagem, HTML com imagens embutidas, texto e avisa s
   const png = Buffer.from('89504e470d0a1a0a', 'hex');
   const html = `<html><head><style>p{}</style><script>alert(1)</script></head><body><h1>Roteiro</h1><p>Passo 1 &amp; 2</p>
     <img src="data:image/png;base64,${png.toString('base64')}"><table><tr><td>A</td><td>B</td></tr></table></body></html>`;
-  const tabs: TabSummary[] = [{ id: 1, url: 'https://empresa.zendesk.com/agent/tickets/1', titulo: 'Chamado', carregando: false, ativa: true }];
+  const tabs = [minha(1, 'https://empresa.zendesk.com/agent/tickets/1')];
   const { driver } = fakeDriver(tabs, {
     'https://empresa.zendesk.com/attachments/token/abc/?name=tela.png': { tipo: 'image/png', dados: png, url: 'https://anexos.zdusercontent.com/tela.png' },
     'https://empresa.zendesk.com/attachments/roteiro.html': { tipo: 'text/html; charset=utf-8', texto: html },
     'https://empresa.zendesk.com/attachments/log.txt': { tipo: 'application/octet-stream', texto: 'linha 1\nlinha 2', nome: 'log.txt' },
     'https://empresa.zendesk.com/attachments/planilha.xlsx': { tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', dados: new Uint8Array([0x50, 0x4b, 0, 0]) },
   });
-  const g = grant({ sites: ['empresa.zendesk.com'] });
+  await assert.rejects(callBrowserTool(driver, grant({ sites: ['empresa.zendesk.com'] }), 'anexo', { url: '/attachments/token/abc/?name=tela.png' }), /anexos\.zdusercontent\.com está fora/, 'o destino do redirecionamento também precisa estar na lista');
+  const g = grant({ sites: ['empresa.zendesk.com', 'zdusercontent.com'] });
 
   const img = await callBrowserTool(driver, g, 'anexo', { url: '/attachments/token/abc/?name=tela.png' });
   assert.equal(img.content[0]!.type, 'image');
@@ -356,7 +468,7 @@ test('ferramentas: anexo lê imagem, HTML com imagens embutidas, texto e avisa s
 test('ferramentas: baixar pede aprovação, grava dentro da pasta da conversa e não sobrescreve', async () => {
   const pasta = mkdtempSync(join(tmpdir(), 'cardume-baixar-'));
   try {
-    const tabs: TabSummary[] = [{ id: 1, url: 'https://empresa.zendesk.com/agent', titulo: 'Z', carregando: false, ativa: true }];
+    const tabs = [minha(1, 'https://empresa.zendesk.com/agent')];
     const { driver } = fakeDriver(tabs, {
       'https://empresa.zendesk.com/a/1': { tipo: 'text/csv', texto: 'a;b\n1;2', nome: 'relatório:junho.csv' },
     });

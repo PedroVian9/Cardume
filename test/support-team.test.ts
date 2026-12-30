@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { folderRoot, readLibraries, scopedConfig } from '../src/core/library.ts';
 import { workflowProblems } from '../src/core/config.ts';
 import { evalCondition } from '../src/core/workflow.ts';
-import { createSupportTeam, readSupportProfile, SUPPORT_TEAM, SUPPORT_WORKFLOWS, supportTeamPlan } from '../src/core/support-team.ts';
+import { createSupportTeam, readSupportProfile, SUPPORT_TEAM, SUPPORT_WORKFLOWS, supportSites, supportTeamPlan } from '../src/core/support-team.ts';
 import { profileNotes, profileSkill, SUPPORT_SKILLS } from '../src/core/support-kit.ts';
 import { loadSupportTools, SUPPORT_TOOLS_DIR } from '../src/core/support-tools.ts';
 import { cleanProducts, cleanProfile, EMPTY_PROFILE, profileGaps, SUPPORT_PROFILE_SKILL, visibleFields, type SupportProfile } from '../src/shared/support-profile.ts';
@@ -340,4 +340,10 @@ test('kit de suporte: textos sem caracteres invisíveis nem travessão', () => {
   const varios = profileSkill(cleanProfile(VARIOS));
   assert.doesNotMatch(varios.conteudo, EXOTICOS);
   assert.doesNotMatch(varios.arquivos['produtos.md']!, EXOTICOS);
+});
+
+test('time de suporte: o navegador do analista só abre os sites do perfil, e sem perfil não abre nenhum', () => {
+  assert.deepEqual(supportSites(VENDAS).sort(), ['acme.zendesk.com', 'github.com', 'grafana.exemplo.com', 'zdusercontent.com']);
+  assert.deepEqual(supportSites(EMPTY_PROFILE), []);
+  assert.deepEqual(SUPPORT_TEAM('claude').find((a) => a.nome === 'analista-de-chamados')!.navegador, { sites: [] });
 });

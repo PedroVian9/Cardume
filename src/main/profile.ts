@@ -7,7 +7,7 @@ import { isWin } from '../engine/platform.ts';
 import { cleanName, type Profile } from '../shared/profile.ts';
 
 const PERFIL = 'perfil';
-/** Login guardado pelas versões que pediam usuário e senha (até a 0.21.0). */
+/** Login guardado pelas versões que pediam usuário e senha (de teste, nunca publicadas). */
 const LEMBRADO = 'sessao:lembrado';
 
 export function profileHandlers({ store }: { store: Store }) {

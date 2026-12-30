@@ -165,7 +165,7 @@ export async function* runTurn(opts: RunOptions): AsyncGenerator<EngineEvent> {
       if (claudeHost && obj.type === 'control_request') {
         const request = (obj.request ?? {}) as HostRequest & { tool_use_id?: string };
         // O que o Claude Code perguntaria no terminal, o Cardume pergunta na conversa (host-permissions.ts).
-        const d = claudeHostDecision(request, { permission: opts.permission ?? 'editar', accountDir: opts.accountDir, liberadas });
+        const d = claudeHostDecision(request, { permission: opts.permission ?? 'editar', accountDir: opts.accountDir, cwd: opts.cwd, liberadas });
         let decision: Record<string, unknown>;
         if (d.action === 'allow') {
           decision = { behavior: 'allow', updatedInput: request.input };
@@ -181,10 +181,11 @@ export async function* runTurn(opts: RunOptions): AsyncGenerator<EngineEvent> {
           yield { type: 'approval', kind: d.kind, command: d.command, ...(d.detail ? { detail: d.detail } : {}), cwd: opts.cwd, signal, respond: (ok) => { approved = ok; } };
           if (request.tool_use_id) decididas.add(request.tool_use_id);
           decision = approved && !signal.aborted
-            ? { behavior: 'allow', updatedInput: request.input, ...(d.grant.length ? { updatedPermissions: d.grant } : {}) }
+            ? { behavior: 'allow', updatedInput: request.input }
             : { behavior: 'deny', message: NEGADO[d.kind] };
-          // Leitura aprovada com a pasta liberada: as próximas leituras nela (mesmo as pedidas ao mesmo tempo) não perguntam de novo.
-          if (approved && d.kind === 'leitura' && d.detail && d.grant.length) liberadas.push(d.detail);
+          // Leitura aprovada com a pasta: as próximas leituras nela (mesmo as pedidas ao mesmo tempo) não perguntam de novo.
+          // A liberação fica aqui, sem regra no CLI: cada leitura continua passando pela conferência de credenciais.
+          if (approved && d.libera) liberadas.push(d.libera);
         } else decision = { behavior: 'deny', message: d.message };
         send({ type: 'control_response', response: {
           subtype: 'success', request_id: obj.request_id, response: { ...decision, toolUseID: request.tool_use_id },

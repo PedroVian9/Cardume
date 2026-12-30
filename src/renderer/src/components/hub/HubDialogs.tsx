@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AlertTriangle, Bot, Check, ChevronDown, FileText, Loader2, Lock, Search, ShieldAlert, Sparkles, Terminal, Upload } from 'lucide-react';
 import type { Agent, Config, HubPublishPreview, HubStatus, HubTipo, Skill } from '../../../../shared/api';
-import { HUB_LIMITES, HUB_PORTA_PADRAO, normalizeHubUrl } from '../../../../shared/hub';
+import { HUB_LIMITES, HUB_PORTA_PADRAO, isLocalUrl, normalizeHubUrl } from '../../../../shared/hub';
 import { cn, errMsg } from '@/lib/utils';
 import { HUB_TXT, plural, useHub } from '@/lib/hub';
 import { folderLabel, useFolders } from '@/lib/folders';
@@ -20,6 +20,7 @@ export function HubServerDialog({ open, onOpenChange, onSaved }: { open: boolean
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [atual, setAtual] = useState<HubStatus>();
+  const [aceita, setAceita] = useState(false);
   const [erro, setErro] = useState<string>();
   const [salvando, setSalvando] = useState(false);
   const mexeu = useRef(false);
@@ -29,6 +30,7 @@ export function HubServerDialog({ open, onOpenChange, onSaved }: { open: boolean
     mexeu.current = false;
     setErro(undefined);
     setToken('');
+    setAceita(false);
     window.cardume.hubStatus()
       .then((s) => { if (!vivo) return; setAtual(s); if (!mexeu.current) setUrl(s.url); })
       .catch((e) => { if (vivo) setErro(errMsg(e)); });
@@ -47,19 +49,27 @@ export function HubServerDialog({ open, onOpenChange, onSaved }: { open: boolean
     } catch (e) { setErro(errMsg(e)); } finally { setSalvando(false); }
   };
   const destino = normalizeHubUrl(url);
-  const conectar = () => { if (destino && !salvando && !atual?.fixo) void rodar(() => window.cardume.hubSaveServer(url, token)); };
+  const aberto = !!destino && destino.startsWith('http://') && !isLocalUrl(destino);
+  const pode = !!destino && !salvando && !atual?.fixo && (!aberto || aceita);
+  const conectar = () => { if (pode) void rodar(() => window.cardume.hubSaveServer(url, token, aceita)); };
   const enter = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); conectar(); } };
   const mesmo = !!atual?.url && destino === atual.url;
-  const aberto = !!destino && destino.startsWith('http://') && !/^http:\/\/(127\.|localhost|\[::1\])/i.test(destino);
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Servidor do hub" description="O hub é um servidor do seu time onde se publicam, avaliam e instalam agentes e skills. É opcional: o resto do Cardume funciona sem ele.">
       <div className="flex flex-col gap-4">
-        <Field label="Endereço" hint={aberto ? 'Sem https, o token e os dados passam abertos pela rede: use só numa rede de confiança.' : 'O que a pessoa que cuida do hub passou para o time.'}>
+        <Field label="Endereço" hint="O que a pessoa que cuida do hub passou para o time.">
           <Input value={url} onChange={(e) => { mexeu.current = true; setUrl(e.target.value); }} onKeyDown={enter} placeholder="https://hub.exemplo.com" spellCheck={false} autoFocus disabled={atual?.fixo} />
         </Field>
-        <Field label="Token (se o servidor pedir)" hint={mesmo && atual?.temToken ? 'Já há um token guardado. Deixe vazio para manter.' : 'Fica cifrado neste computador. Trocar o endereço apaga o token anterior.'}>
+        {aberto && (
+          <label className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-xs text-text-secondary">
+            <input type="checkbox" checked={aceita} onChange={(e) => setAceita(e.target.checked)} className="mt-0.5 accent-[var(--accent)]" />
+            <span>Este endereço não usa HTTPS: o seu token passa aberto, e quem estiver no caminho pode trocar os agentes que você instala. Aceito, porque esta rede é de confiança.</span>
+          </label>
+        )}
+        <Field label="Seu token" hint={mesmo && atual?.temToken ? 'Já há um token guardado. Deixe vazio para manter.' : 'É seu, não do time: é ele que diz ao hub quem você é. Peça a quem cuida do servidor. Fica cifrado neste computador, e trocar o endereço apaga o anterior.'}>
           <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} onKeyDown={enter} autoComplete="off" spellCheck={false} disabled={atual?.fixo} />
         </Field>
+        {atual?.ok && atual.saude?.voce && <p className="text-xs text-text-muted">Conectado como {atual.saude.voce}{atual.saude.porPessoa ? '' : ' (hub desta máquina, sem conferir quem é)'}.</p>}
         {atual?.fixo && <Alert>O endereço vem da variável CARDUME_HUB_URL. Tire a variável para cadastrar outro por aqui.</Alert>}
         {atual && !atual.configurado && (
           <p className="rounded-lg border border-border bg-surface/60 px-3 py-2.5 text-xs text-text-muted">
@@ -73,7 +83,7 @@ export function HubServerDialog({ open, onOpenChange, onSaved }: { open: boolean
             <Button variant="danger" className="mr-auto rounded-full" disabled={salvando} onClick={() => void rodar(() => window.cardume.hubForgetServer())}>Desconectar</Button>
           )}
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button variant="light" className="rounded-full" disabled={!destino || salvando || atual?.fixo} onClick={conectar}>
+          <Button variant="light" className="rounded-full" disabled={!pode} onClick={conectar}>
             {salvando && <Loader2 className="animate-spin" />} Conectar
           </Button>
         </div>

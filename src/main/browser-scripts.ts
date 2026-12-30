@@ -135,6 +135,15 @@ const el = document.elementFromPoint(${arg(x)}, ${arg(y)});
 return el ? __desc(el) : 'um ponto vazio';
 `);
 
+/** Endereço da página e descrição do alvo (uma ref, um ponto ou o que está com foco), sem mexer em nada: vai no cartão de aprovação. */
+export const describeTarget = (alvo: { ref: string } | { x: number; y: number } | undefined) => wrap(String.raw`
+const alvo = ${arg(alvo ?? null)};
+const el = !alvo ? document.activeElement : 'ref' in alvo ? __ref(alvo.ref) : document.elementFromPoint(alvo.x, alvo.y);
+if (alvo && 'ref' in alvo && !el) return { erro: __sumiu(alvo.ref), url: location.href, desc: '' };
+const nada = !el || el === document.body || el === document.documentElement;
+return { url: location.href, desc: nada ? (alvo ? 'um ponto vazio' : 'nenhum campo') : __desc(el) };
+`);
+
 /** Foca o campo (ref ou o que já tem foco) e posiciona o cursor: no fim, ou com tudo selecionado para trocar. */
 export const focusField = (ref: string | undefined, limpar: boolean) => wrap(String.raw`
 const ref = ${arg(ref ?? null)};
@@ -235,19 +244,20 @@ export const fetchGet = (url: string) => `(async () => {
   try {
     const r = await fetch(${arg(url)}, { credentials: 'include', headers: { accept: 'application/json, text/plain, */*' } });
     const corpo = await r.text();
-    return { status: r.status, tipo: r.headers.get('content-type') || '', corpo: corpo.slice(0, 3000000) };
+    return { status: r.status, tipo: r.headers.get('content-type') || '', corpo: corpo.slice(0, 3000000), url: r.url };
   } catch (e) {
     return { erro: String((e && e.message) || e) };
   }
 })()`;
 
 /**
- * POST de consulta (corpo JSON ou NDJSON) com a sessão da página. Quem decide se o endereço pode é a lista de consultas liberadas (src/core/browser/tools.ts).
+ * POST de consulta (corpo JSON ou NDJSON) com a sessão da página, sem seguir redirecionamento (um 307 repetiria o POST
+ * num endereço que ninguém liberou). Quem decide se o endereço pode é a lista de consultas liberadas (src/core/browser/tools.ts).
  */
 export const fetchPost = (url: string, corpo: string, tipo: string) => `(async () => {
   try {
     const r = await fetch(${arg(url)}, {
-      method: 'POST', credentials: 'include', body: ${arg(corpo)},
+      method: 'POST', credentials: 'include', redirect: 'error', body: ${arg(corpo)},
       headers: { 'content-type': ${arg(tipo)}, accept: 'application/json, text/plain, */*' },
     });
     const corpo = await r.text();

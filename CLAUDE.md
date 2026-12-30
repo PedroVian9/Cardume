@@ -36,7 +36,7 @@ Fora (não implementar):
 - Gatilhos por evento (webhook, push, e-mail). A agenda é só por horário.
 - Conectores de e-mail, Slack e afins.
 - Servidor próprio ou sincronização em nuvem para os dados do app. Tudo é local; o compartilhamento é pelo Git.
-  Única exceção: o hub do time, opcional, que só guarda os agentes e as skills publicados, as notas e os comentários.
+  Única exceção: o hub do time, opcional, que só guarda os agentes e as skills publicados, as notas, os comentários e o cadastro de quem pode usar.
 
 ## Projetos de referência
 
@@ -112,7 +112,8 @@ fica fixa; para mudar, crie de novo na outra. Código em `src/core/library.ts` (
   pelo Cardume (`cloneRepo`, `createRepo`, `useRepo`) e, sozinhos, os projetos que já têm `.cardume/` (ao abrir o app e ao
   adicionar o projeto). "Tirar da lista" não apaga arquivos.
 - O antigo `configRepo` (um repositório só) vira a primeira pasta da lista na primeira vez que o app abre
-  (`migrateConfigRepo`), e as conversas de agente dele passam a apontar para a pasta.
+  (`migrateConfigRepo`, `src/core/config-repo.ts`), e as conversas de agente dele passam a apontar para a pasta. Não tem volta: a 0.14.2 não acha
+  mais essas conversas nem o que está em `.cardume/` (o CHANGELOG avisa).
 - Mesmo nome em pastas diferentes é permitido. A resolução é sempre "da mesma pasta primeiro" (`scopedConfig`):
   o agente de um alvo com `pasta` vem dessa pasta; sem `pasta`, vem da pasta do projeto da conversa; as skills de um
   agente e os agentes dos passos de um workflow vêm primeiro da pasta dele, depois das outras.
@@ -141,7 +142,7 @@ nome: backend
 motor: claude        # claude | codex
 modelo: opus
 skills: [backend, testes]
-navegador: sim       # opcional: navegador embutido (ou leitura, ou { modo: leitura, sites: [empresa.zendesk.com] })
+navegador: { sites: [empresa.zendesk.com] }  # opcional: navegador embutido (modo: leitura só abre e lê; `sim` libera qualquer site)
 chrome: sim          # opcional: Claude in Chrome (extensão do Chrome do usuário; só no motor Claude)
 casos: sim           # opcional: base de casos da pasta (casos_buscar, caso_ler, caso_gravar)
 limite: { acoes: 80 }  # opcional: teto de ações por turno (5 a 1000)
@@ -193,16 +194,22 @@ Permissão: é de quem usa a máquina, não do agente. Um único nível por máq
     recebe a negativa e pode encerrar com um bloco `pergunta`.
   - Gravação (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) em caminho protegido (`.claude/skills`, `.claude/agents`...) ou fora das pastas da conversa:
     **Aprovar gravação**.
-  - Leitura (`Read`, `Glob`, `Grep`, `LS`) fora das pastas da conversa: **Aprovar leitura**. Aprovar aplica só a sugestão de sessão do CLI (a pasta,
-    até o fim do turno; as de `localSettings`/projeto gravariam arquivo e nunca vão) e o Cardume libera as próximas leituras nela no mesmo turno.
-    Nunca libera inteira a pasta de usuário, a raiz do disco, `~/.claude`, `~/.codex`, `~/.cardume` ou `~/.ssh`.
+  - Leitura (`Read`, `Glob`, `Grep`, `LS`) fora das pastas da conversa: **Aprovar leitura**. Aprovar abre a pasta da sugestão de sessão do CLI
+    até o fim do turno, só se a sugestão for de leitura e cobrir o que foi pedido (`readGrant`). A liberação fica no Cardume (`liberadas`): nenhuma regra volta para o
+    CLI (`updatedPermissions` nunca vai), então cada leitura continua passando pela conferência, e aprovar uma leitura não libera comando nem MCP.
+    Nunca abre inteira a pasta de usuário, a raiz do disco, `~/.claude`, `~/.codex`, `~/.cardume` ou uma pasta de chaves (`~/.ssh`, `~/.aws`...).
     **Leitura liberada** (Contas, `leituraLiberada` nos ajustes, só desta máquina; `parseReadFolders`): pastas lidas sem cartão, inclusive nos agendamentos
     (como `~/.claude/minha-skill`, a configuração de uma skill). Entram no turno como já aprovadas (`readDirs`); as mesmas pastas proibidas acima são
     recusadas ao salvar, e `isSensitivePath` continua valendo dentro delas. No `leitura` (`dontAsk` com `Read` liberado) o Claude já lê fora das pastas sem perguntar.
   - Outra ferramenta (MCP registrado na conta, web): **Aprovar ferramenta**, só aquela vez.
   - Comando (`Bash`, `PowerShell`): só no nível `comandos` (os da lista de aprovação e os que o próprio CLI ainda quer confirmar); no `editar`, negado.
   - Credenciais nunca, nem com aprovação (`isSensitivePath`): `.credentials.json`, `.claude.json`, arquivos da raiz de `~/.claude`, `~/.codex`, `~/.cardume`
-    e da pasta da conta, as pastas das contas fora de `skills/` e `plugins/`, `~/.ssh` e os bancos do Cardume; `Grep` na pasta de usuário ou de configuração também.
+    e da pasta da conta, as pastas das contas fora de `skills/` e `plugins/`, chaves e logins de outros programas (`SECRET_DIRS` e `SECRET_FILES`: `~/.ssh`, `~/.aws`,
+    `~/.config/gh`, `~/.netrc`, perfis dos navegadores...), os dados do app (bancos, cofre e os cookies do navegador embutido) e, fora da pasta da conversa, `.env*` e
+    chaves privadas; `Grep` na pasta de usuário ou de configuração também.
+  - Todo caminho é conferido duas vezes, como foi escrito e para onde leva de verdade (`realpath`: links e junções), e o cartão mostra o destino quando difere.
+    No `Glob` e no `Grep` valem também o `pattern` e o `glob` (`../../.ssh/**`); padrão que não dá para conferir é negado.
+  - Isso vale onde o CLI pergunta (`editar` e `comandos`). No `leitura` (`dontAsk`) e no `total` o Claude Code decide sozinho, sem passar por aqui.
   Mesmo fluxo e mesma fila da aprovação de comandos (um cartão por vez por conversa; 2 minutos, ou 10 numa pergunta). No `leitura` não há cartões.
 - O que a permissão recusou no turno (`permission_denials` do resultado) aparece numa mensagem da conversa, com a dica de como liberar (`denialText`).
   O que a pessoa negou ou dispensou num cartão não entra (o motor tira pelo `tool_use_id`): não foi a permissão da máquina.
@@ -266,10 +273,12 @@ Regras:
 - Sem senha e sem cadastro: o app só pergunta como a pessoa quer ser chamada (`Welcome.tsx`) e abre. Não voltar a pedir a senha do Windows
   (quem entra com PIN não sabe qual senha usar). O nome fica em `perfil` nos ajustes (`src/main/profile.ts`, regras em `src/shared/profile.ts`),
   muda em Contas → Você e aparece na saudação da sessão nova e no hub.
-- O autor no hub é o usuário do sistema (`hubIdentity`, `src/core/machine-login.ts`), nunca o nome digitado: ele pode mudar ou se repetir.
-  `sessao:lembrado`, das versões com login, ainda é lido só para isso.
+- O autor no hub sai do token da pessoa; só num hub desta própria máquina é o usuário do sistema (`hubIdentity`, `src/core/machine-login.ts`). Nunca o nome digitado: ele pode mudar ou se repetir.
+  `sessao:lembrado`, das versões de teste com login (nunca publicadas), ainda é lido só para isso.
 - Depois do nome, `FirstRun.tsx` instala o Claude Code e o Codex e faz o login ali mesmo (o mesmo botão em Contas, `EngineSetup.tsx`). Texto para quem nunca usou um terminal.
   `src/engine/install.ts` roda só os instaladores oficiais (endereços fixos em `INSTALLERS`, nunca vindos da interface), no clique da pessoa, sem Node nem administrador.
+  A tela mostra antes o endereço e o comando (`installPlan`), e o script roda só com as variáveis de `cleanEnv` (sistema, pastas do usuário, proxy e certificados):
+  é código baixado, e nenhum token do ambiente chega nele.
   Terminou, `widenPath` põe a pasta nova no PATH e `cliVersion` confere se o programa abre. O andamento fica em `lib/install.ts`, fora das janelas.
   Teste sempre com instalador falso: o do Codex mexe no PATH do usuário (registro).
 
@@ -374,25 +383,32 @@ Regras:
   e a view sai da frente até fecharem. Arrastar a borda do painel usa o mesmo caminho (uma camada no `body`).
 - Sessão: user agent sem `Electron/` e sem o nome do app (SSO), permissões negadas (fora copiar e tela cheia), pop-ups `window.open` na mesma sessão
   (login por janela) e os outros viram abas. Ctrl+L/T/W/R, F5, Alt+setas e Ctrl+Shift+I funcionam com o foco na página.
-- Agentes: frontmatter `navegador: sim` ou `navegador: { sites: [empresa.zendesk.com] }` (o domínio vale para os subdomínios; sem lista, qualquer http/https).
+- Agentes: frontmatter `navegador: { sites: [empresa.zendesk.com] }` (o domínio vale para os subdomínios). A lista falha fechada: vazia ou só com itens inválidos
+  (um TLD, `com.br`, uma hospedagem compartilhada) não abre nada, e o Carregar acusa o que não valeu. Só `navegador: sim`, escrito assim, libera qualquer site;
+  no formulário isso é uma chave à parte, com aviso.
   A cada turno de um agente com navegador, o runner pede um acesso (`browserAccess`) e o libera no fim do turno, inclusive em pausa e workflow.
   O acesso é um servidor MCP HTTP em `127.0.0.1` (porta aleatória, JSON-RPC, uma resposta JSON por pedido) com um token por turno, só no ambiente do CLI
   (`CARDUME_MCP_CARDUME_NAVEGADOR_TOKEN`). Pedido com `Origin` ou com `Host` errado é recusado.
   - Claude: `--mcp-config` com `Authorization: Bearer ${...}` e `mcp__cardume_navegador` em `--allowedTools` (no nível total não precisa).
   - Codex: `-c mcp_servers.cardume_navegador.url=...` e `bearer_token_env_var` (depois de `exec`; antes de `app-server`). **Ainda não testado com o CLI de verdade.**
-- Ferramentas (nomes em português): `abas`, `abrir`, `ler`, `elementos`, `captura`, `rolar`, `historico`, `requisicao` (GET com a sessão, rodando na página),
-  `esperar`, `fechar_aba` e, fora do nível `leitura`, `clicar`, `digitar`, `escolher` e `tecla`. No nível `leitura` essas quatro nem aparecem e são recusadas no servidor.
+- Ferramentas (nomes em português). Leitura: `abas`, `abrir`, `ler`, `elementos`, `captura`, `rolar`, `historico`, `anexo`, `esperar`, `fechar_aba`. Fora do nível
+  `leitura`: `clicar`, `digitar`, `escolher`, `tecla`, `requisicao` (GET com a sessão), `consulta` e `baixar`. No nível `leitura` estas nem aparecem e são recusadas no servidor.
   Texto da página vai marcado como dado, nunca instrução; saídas são cortadas (com `inicio` para continuar). Campos de senha são recusados.
   Os scripts rodam num mundo isolado; cookies e tokens nunca voltam para o agente.
-- A aba do agente: a que ele indicou, senão a última que usou no turno, senão a última da conversa; `ler` sem aba usa a ativa, `abrir` sem aba cria uma.
-  Site fora da lista é recusado antes de qualquer ação.
+- Aprovação por ação: `clicar`, `digitar`, `escolher` e `tecla` pedem o cartão **Aprovar ação no site** a cada vez, com o elemento e o endereço, também nos sites
+  da lista (no nível `total`, passam). `requisicao` pede quando o agente não tem lista de sites ou quando o endereço parece uma ação (`looksLikeAction`). Depois de Parar ou do fim do turno, a aprovação não vale.
+- Abas do agente: só as que ele abriu nesta conversa. As da pessoa, as de outro agente e as de outra conversa não aparecem nem são alcançadas; uma aba em que a
+  pessoa navega pela barra de endereço passa a ser dela. `ler` sem aba usa a última dele, `abrir` sem aba cria uma.
+- Endereços: o site é conferido antes da ação, a cada redirecionamento e pelo IP resolvido. Localhost, rede privada e nomes de intranet (`isInternalUrl`) são recusados
+  e bloqueados também dentro da página (`webRequest`), a menos que a pessoa libere em Regras dos agentes.
 - Interface: "Mostrar a aba que o agente usa" (`seguir`, padrão ligado) troca a aba visível e abre o painel na conversa do agente. "Parar" recusa as
   próximas ações daquele acesso até o turno acabar. Favoritos e `seguir` ficam em `navegador` nos ajustes. "Limpar dados de navegação" apaga cookies e cache da partição.
 - Claude in Chrome: `chrome: sim` no agente passa `--chrome` ao Claude e libera `mcp__claude-in-chrome` (no nível `leitura`, só as ferramentas
   de leitura: abas, navegar, ler a página, procurar, console e rede). Usa a extensão no Chrome do usuário, com os logins dele, então o Chrome
   precisa estar aberto com a extensão. No Codex não existe: o turno roda sem ele e avisa na conversa.
-- O frontmatter só restringe: `navegador: leitura` (ou `modo: leitura`) tira `clicar`, `digitar`, `escolher`, `tecla` e `baixar` mesmo fora do nível `leitura`.
+- O frontmatter só restringe: `navegador: leitura` (ou `modo: leitura`) deixa só as ferramentas de leitura mesmo fora do nível `leitura`.
 - Regras da máquina (menu do navegador, **Regras dos agentes...**, em `navegador.regras` nos ajustes; nunca no frontmatter):
+  - `internos`: endereços internos (localhost, rede privada, intranet) que os agentes podem abrir. Vazio, nenhum.
   - `consultas`: endereços onde o agente pode fazer POST de leitura com a sessão (`consulta`: Grafana, WIQL do Azure DevOps).
     Só caminho exato (o `*` vale um trecho), sem parâmetros fora de uma lista segura (`QUERY_SAFE_PARAMS`). Qualquer outro POST é recusado.
   - `baixar`: `baixar` grava um arquivo do site (até 50 MB) dentro da pasta da conversa (padrão `downloads/`), com aprovação no chat a cada arquivo
@@ -429,6 +445,8 @@ Regras:
   equipe de verdade fica no `perfil.yaml` da pasta dela, nunca aqui.
 - Agentes (`src/core/support-team.ts`), todos com `perfil-da-equipe`: `analista-de-chamados`, `verificador-de-versao`, `revisor-de-parecer`,
   `redator-de-parecer`, `implementador-de-correcao` e `revisor-de-codigo` (mais as skills das ferramentas escolhidas, em quem as usa).
+- O navegador do analista abre só os sites do perfil (`supportSites`); perfil sem endereço, nenhum.
+- Scripts: o id de `--servico` vira pasta e é conferido (`pasta_do_servico`); CSV gravado neutraliza o que o Excel leria como fórmula (`celula`).
 - Workflows: `analise-de-chamado`, `chamado-ate-pr`, `corrigir-e-abrir-pr`, `parecer-de-bug` e `triagem-de-chamados`.
   `chamado-ate-pr`: análise, versão (`correcao_existe`), revisão (e uma volta se devolvida), implementação com o plano confirmado por `pergunta`,
   revisão de código (e uma volta), commit/push/PR e, se não implementou, o parecer. Implementa só `desfecho: bug` revisado e sem correção existente
@@ -446,28 +464,35 @@ Regras:
   As telas são as mesmas, parametrizadas pelo tipo (`HUB_TXT` em `src/renderer/src/lib/hub.tsx` guarda os textos com o gênero de cada um).
   A skill não tem rosto: usa um ladrilho com o ícone do assunto e a cor do nome (`SkillGlyph` em `parts.tsx`).
 - Código: protocolo e regras puras em `src/shared/hub.ts` (`HUB_PROTOCOLO`, limites, `packageProblems`, `scanSecrets`, ordem e selos); servidor em `src/hub/`
-  (`store.ts` e `server.ts`, só `node:http` e `node:sqlite`, sem dependências; TypeScript que o Node roda direto); entrada `scripts/hub.ts`;
+  (`store.ts` e `server.ts`, `node:http` e `node:sqlite`; de `src/core/hub.ts` vêm a leitura do pacote e o hash, com o `yaml`; TypeScript que o Node roda direto); entrada `scripts/hub.ts`;
   pacote e instalação em `src/core/hub.ts`; ponte em `src/main/hub.ts`; interface em `src/renderer/src/components/hub/` e `src/renderer/src/lib/hub.tsx`.
 - Servidor: `npm run hub`. Variáveis `HUB_PORTA` (4317), `HUB_HOST` (127.0.0.1; `0.0.0.0` abre para a rede), `HUB_DADOS` (`~/.cardume-hub`, banco `hub.db`)
-  e `HUB_TOKEN` (opcional, exigido como Bearer).
+  e `HUB_TOKEN` (só num hub local sem pessoas cadastradas). Tetos por minuto e cotas por pessoa (`POR_MINUTO`, `HUB_LIMITES`): passou, 429.
 - Servidor cadastrado por cada pessoa na janela **Servidor do hub** (`HubServerDialog`, `hubSaveServer`/`hubForgetServer`): o endereço fica em `hub.url`
   nos ajustes (`normalizeHubUrl`) e o token no cofre (`segredo:hub`), nunca de volta para a interface. Trocar o endereço sem informar token apaga o
-  anterior: o token de um servidor nunca vai para outro. Sem endereço (`configurado: false`), nada vai à rede. Nenhum endereço nem token no código.
+  anterior: o token de um servidor nunca vai para outro. Outra máquina sem HTTPS só com o aceite da pessoa (`semTls`), conferido também a cada chamada. Sem endereço (`configurado: false`), nada vai à rede. Nenhum endereço nem token no código.
   Só pelo código (`npm run dev`), `CARDUME_HUB_URL` e `CARDUME_HUB_TOKEN` valem por cima do cadastrado (`devHub`, `fixo` no status).
   Conexão que não chega a abrir é tentada mais uma vez (uma VPN às vezes perde uma); queda no meio do pedido, só nas leituras.
   API JSON em `/api`: `saude`, `produtos`, `destaques?tipo=`, `agentes` e `skills` (busca, ordem, autor; motor só em agentes), `agentes/:id` e `skills/:id`
   (+ `pacote`, `instalacoes`, `avaliacao`, `comentarios`) e `comentarios/:id`. Id de skill na rota de agentes (ou o contrário) dá 404.
-  Pedido com cabeçalho `Origin` é recusado (página web não fala com o hub). Protocolo 2: app e servidor de versões diferentes não se falam.
+  Pedido com cabeçalho `Origin` é recusado (página web não fala com o hub). Protocolo 3: app e servidor de versões diferentes não se falam.
 - Banco: tabela `itens` (com `tipo`, único por tipo, produto e nome) e as filhas (`versoes`, `avaliacoes`, `comentarios`, `instalacoes`) pela coluna `item`;
-  `PRAGMA user_version = 2`. Banco da versão de testes, anterior às skills (tabela `agentes`), é recusado com o aviso de apontar outro `HUB_DADOS`.
-- Identidade: o usuário do sistema e o nome do perfil vão nos cabeçalhos `x-hub-usuario` e `x-hub-nome`, declarados pelo próprio app, sem conferência.
-  Antes de abrir o hub para a rede, trocar `identify()` em `src/hub/server.ts` por um login de verdade. O `HUB_TOKEN` só barra quem não tem o token.
+  mais `pessoas` (login, nome e o hash do token) e `ajustes`. `PRAGMA user_version = 3`. Os esquemas e protocolos 1 e 2 só existiram em desenvolvimento, nunca numa versão
+  publicada: o 2 é migrado (`migrarDa2`), e o 1 (tabela `agentes`) é recusado com o aviso de apontar outro `HUB_DADOS`.
+- Identidade: um token por pessoa (`npm run hub -- pessoa criar|revogar|listar`), de onde sai quem ela é (`authenticate()` em `src/hub/server.ts`, o ponto único para
+  trocar por um SSO). O banco guarda só o SHA-256 do token. Fora do loopback o servidor não sobe sem pessoas cadastradas, e a partir da primeira (mesmo
+  que todas sejam revogadas) nenhum cabeçalho vale. Sem ninguém cadastrado, em `127.0.0.1`, vale o que o app declara em `x-hub-usuario` e `x-hub-nome`,
+  e pedido vindo de proxy ou com outro `Host` é recusado. O app só manda esses cabeçalhos a um hub da própria máquina: o usuário do sistema não sai dela.
+  Para os outros, o autor é um identificador opaco (`publicId`) e o nome cadastrado; o login nunca sai do servidor.
+- Conferência do pacote: cada versão tem o SHA-256 do texto canônico (`packageText`, `packageHash`). O app confere o que baixou com o hash do pacote e o da lista de versões, e
+  instalar exige o mesmo hash do plano que a pessoa viu.
 - Pastas de produto: as mesmas para agentes e skills. Começam com os produtos de `HUB_PRODUTOS_INICIAIS`; qualquer pessoa cria outra ("Nova pasta de produto").
   A contagem vem por tipo (`HubProduct.por`), e a pasta de um produto avisa quando também tem itens do outro tipo.
 - Pacote de agente: `agents/<nome>.md` (o arquivo do agente como está) e `skills/<skill>/...` das skills que ele usa (da mesma pasta primeiro).
   Pacote de skill: só `skills/<pasta>/...`, com o SKILL.md (uma pasta, sem agente; ao instalar, o SKILL.md tem de ter o mesmo nome). Só texto,
   até 150 arquivos, 512 KB por arquivo e 2 MB no total; o caminho é conferido no servidor e de novo ao instalar. Antes de enviar, `scanSecrets` bloqueia
-  tokens e senhas e avisa CPF, CNPJ e e-mail. Item com script aparece marcado no card e no plano de instalação.
+  tokens e senhas e avisa CPF, CNPJ e e-mail; o servidor roda a mesma varredura e recusa segredo no pacote, nos textos e nos comentários.
+  O que a vitrine mostra (motor, skills, `recursos`, título) o servidor lê do arquivo (`packageMeta`), nunca do que o app declara, e skill no pacote que o agente não usa é recusada. Item com script aparece marcado no card e no plano de instalação.
 - Relacionados (`relacionados` no detalhe): a página de um agente liga às skills dele publicadas no hub (pelo nome, a mesma pasta de produto primeiro);
   a de uma skill mostra os agentes publicados que a usam.
 - Versões: só quem publicou manda versão nova ou tira do hub; o mesmo nome no mesmo produto e tipo, de outra pessoa, é recusado.
@@ -477,7 +502,8 @@ Regras:
 - Vitrine (uma por tipo): **Em alta** (`trendScore`: instalações da semana, nota bayesiana, comentários e novidade), **Mais bem avaliados** (`bayesNota`, média com
   3,5 de partida e peso 3) e **Chegaram agora**, sem repetir item entre as prateleiras. Selos de `badgesOf`: em alta, novo, bem avaliado, atualizado.
 - Instalar, em dois passos como o time de suporte: plano (cada item novo, igual ou diferente) e gravação. Grava em `.cardume/` da pasta escolhida
-  (na raiz num repositório no formato antigo), sem commit; o que é diferente só é trocado se marcado. O registro fica em `hub:instalados` nos ajustes
+  (na raiz num repositório no formato antigo), sem commit; o que é diferente só é trocado se marcado, e nada vem marcado, nem numa atualização.
+  O destino é conferido pelo caminho de verdade antes da primeira gravação: link simbólico que leva para fora da pasta é recusado. O registro fica em `hub:instalados` nos ajustes
   (id, tipo, versão, pasta e o endereço do hub; a lista mostra só os do hub configurado), que liga o "versão nova disponível". O instalado é um arquivo
   comum: o frontmatter não ganha campo do hub. Depois de instalar, o agente abre na conversa e a skill no editor.
 - Ajustes: `hub` guarda o endereço e o nome mostrado (sem ele, vale o nome do perfil).
@@ -485,7 +511,8 @@ Regras:
 ## GitHub
 
 - Modo `maquina`: usa o `gh` já logado (lista contas, conta ativa, repositórios) e o autor do `git config`. O Cardume nunca lê o token do `gh`.
-- Modo `token`: o token é validado no GitHub antes de salvar e fica no cofre. O `git` do Cardume o recebe por `GIT_CONFIG_*`
+- Modo `token`: o token é validado no GitHub antes de salvar e fica no cofre. Um clássico com escopos além de ler e gravar repositórios e listar os da
+  organização (`excessScopes`) é recusado, e um gravado antes disso para de ser usado. O `git` do Cardume o recebe por `GIT_CONFIG_*`
   (cabeçalho de autorização só para `https://github.com/`), nunca na linha de comando. Os agentes não recebem o token.
 
 ## Aprovação de comandos

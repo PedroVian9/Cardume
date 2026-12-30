@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { INSTALLERS, installCli, installCommand, installProblem, installStage, isStandaloneCodex, type InstallStage } from '../src/engine/install.ts';
+import { cleanEnv, INSTALLERS, installCli, installCommand, installPlan, installProblem, installStage, isStandaloneCodex, type InstallStage } from '../src/engine/install.ts';
 import { accountStatus } from '../src/engine/login.ts';
 import { isWin, widenPath } from '../src/engine/platform.ts';
 
@@ -15,6 +15,10 @@ test('instalar: só os endereços oficiais, por https', () => {
     for (const url of Object.values(INSTALLERS[m])) assert.match(url, /^https:\/\/(claude\.ai|chatgpt\.com)\//);
     assert.ok(installCommand(m, true).args.at(-1)!.includes(INSTALLERS[m].win));
     assert.ok(installCommand(m, false).args.at(-1)!.includes(INSTALLERS[m].unix));
+    // O que a tela mostra antes do clique é o que roda.
+    for (const win of [true, false]) {
+      assert.deepEqual(installPlan(m, win), { url: INSTALLERS[m][win ? 'win' : 'unix'], comando: installCommand(m, win).args.at(-1) });
+    }
   }
 });
 
@@ -28,6 +32,17 @@ test('instalar: etapas e fim com sucesso', async () => {
 
 test('instalar: o Codex roda sem perguntas', async () => {
   await installCli('codex', { command: falso("process.exit(process.env.CODEX_NON_INTERACTIVE === '1' ? 0 : 1)") }).done;
+});
+
+test('instalar: o script baixado não vê tokens nem o que mais estiver no ambiente do Cardume', async () => {
+  const limpo = cleanEnv({ Path: 'x', HTTPS_PROXY: 'http://proxy', ANTHROPIC_API_KEY: 'a', GITHUB_TOKEN: 'b', CARDUME_HUB_TOKEN: 'c', NODE_OPTIONS: '-r x', BASH_ENV: 'y' });
+  assert.deepEqual(limpo, { Path: 'x', HTTPS_PROXY: 'http://proxy' });
+  process.env.CARDUME_TESTE_SEGREDO = 'nao-vaza';
+  try {
+    await installCli('claude', { command: falso("process.exit(process.env.CARDUME_TESTE_SEGREDO || !(process.env.PATH || process.env.Path) ? 1 : 0)") }).done;
+  } finally {
+    delete process.env.CARDUME_TESTE_SEGREDO;
+  }
 });
 
 test('instalar: falha vira motivo claro, com a saída em seguida', async () => {

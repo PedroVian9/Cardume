@@ -187,29 +187,44 @@ Não coloque contas, tokens ou dados pessoais nas pastas de agentes.
 
 ## Hub do time (opcional)
 
-O hub é um servidor pequeno, sem dependências, onde o time publica agentes e skills para os colegas instalarem.
-Sem ele, o resto do Cardume funciona igual. Para subir um, com o código do Cardume e o Node 22.18 ou mais novo:
+O hub é um servidor pequeno onde o time publica agentes e skills para os colegas instalarem.
+Sem ele, o resto do Cardume funciona igual. Para subir um, com o código do Cardume, o Node 22.18 ou mais novo e `npm install`:
 
 ```bash
 npm run hub                    # http://127.0.0.1:4317, só nesta máquina
 ```
 
+Assim ele serve para testar: **só atende esta máquina**, e quem publica é quem o app disser que é, sem conferência.
+
+### Abrir para o time
+
+Cada pessoa precisa de um token próprio. É dele que sai a identidade: ninguém publica, comenta ou remove no nome de outro.
+Sem ninguém cadastrado, o servidor se recusa a escutar fora desta máquina.
+
+```bash
+npm run hub -- pessoa criar maria "Maria Souza"   # mostra o token uma vez; repetir troca o token
+npm run hub -- pessoa listar
+npm run hub -- pessoa revogar maria               # para de valer na hora
+```
+
+O banco guarda só o hash do token. Entregue cada um por um canal seguro.
+
 | Variável | Para quê | Padrão |
 | --- | --- | --- |
-| `HUB_HOST` | `0.0.0.0` abre para a rede | `127.0.0.1` |
+| `HUB_HOST` | `0.0.0.0` abre para a rede (exige pessoas cadastradas) | `127.0.0.1` |
 | `HUB_PORTA` | Porta | `4317` |
 | `HUB_DADOS` | Pasta do banco (`hub.db`) | `~/.cardume-hub` |
-| `HUB_TOKEN` | Exige este token de quem conecta | sem token |
+| `HUB_TOKEN` | Token único de um hub local sem pessoas cadastradas; com pessoas, não vale | sem token |
 
-No app, cada pessoa abre **Agentes → Hub do time → Conectar a um hub** e informa o endereço e o token.
-O token fica cifrado no computador dela.
+No app, cada pessoa abre **Agentes → Hub do time → Conectar a um hub** e informa o endereço e o token dela, que fica cifrado no computador.
 
-Antes de abrir o hub para outras máquinas:
-
-- Defina um `HUB_TOKEN` longo e deixe o servidor numa rede interna ou VPN. Para usar pela internet, ponha um proxy com HTTPS na frente.
-- **A identidade não é conferida.** O app declara o usuário do computador, e o servidor acredita: quem tem o token pode se passar
-  por outra pessoa. Serve para um time que se conhece, não para um serviço aberto.
+- **Use HTTPS.** O servidor fala HTTP: ponha um proxy com certificado (Caddy, nginx) na frente e deixe o hub escutando só para ele.
+  Sem HTTPS, o token passa aberto e quem estiver no caminho pode trocar os pacotes; o app só conecta assim se a pessoa aceitar o risco.
+- O app confere o SHA-256 de cada pacote com o que o hub publica e grava exatamente o que a pessoa viu no plano. Isso pega
+  corrupção e troca no meio, não um servidor invadido: quem controla o hub controla os pacotes e os hashes.
+- O que a vitrine mostra (skills, navegador, Chrome) sai do arquivo do agente, e pacote com token ou senha é recusado no servidor.
 - Agentes e skills rodam na máquina de quem instala. O plano de instalação mostra o que vem no pacote: leia antes de aceitar.
+- O login das pessoas não sai do servidor; os colegas veem só o nome cadastrado.
 
 ## Desenvolvimento
 

@@ -786,6 +786,7 @@ const APROVACAO: Record<Exclude<NonNullable<PendingApproval['tipo']>, 'pergunta'
   arquivo: { rotulo: 'Aprovação de gravação', titulo: 'Aprovar gravação', icon: <FilePen className="size-4" /> },
   leitura: { rotulo: 'Aprovação de leitura', titulo: 'Aprovar leitura', icon: <FileSearch className="size-4" /> },
   ferramenta: { rotulo: 'Aprovação de ferramenta', titulo: 'Aprovar ferramenta', icon: <Wrench className="size-4" /> },
+  navegador: { rotulo: 'Aprovação de ação no navegador', titulo: 'Aprovar ação no site', icon: <Globe className="size-4" /> },
 };
 
 function ApprovalCard({ pedido, busy, onAnswer }: { pedido: PendingApproval; busy: boolean; onAnswer: (approved: boolean) => void }) {
@@ -807,6 +808,9 @@ function ApprovalCard({ pedido, busy, onAnswer }: { pedido: PendingApproval; bus
       )}
       {pedido.tipo === 'ferramenta' && (
         <p className="mb-1 text-xs text-text-muted">O Claude Code pede confirmação para usar esta ferramenta{pedido.detalhe ? ` (${pedido.detalhe})` : ''}. Aprovar libera só esta vez.</p>
+      )}
+      {pedido.tipo === 'navegador' && (
+        <p className="mb-1 text-xs text-text-muted">O agente quer agir nesta página com o seu login. O nome do botão ou do campo vem do site: confira na aba do navegador. Aprovar libera só esta vez.</p>
       )}
       <p className="selectable break-all text-xs text-text-muted">{pedido.pasta}</p>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

@@ -420,6 +420,9 @@ export function crossProblems(cfg: Config): ConfigProblem[] {
     for (const s of a.skills) {
       if (!cfg.skills.some((k) => k.nome === s)) out.push({ ...at(a), mensagem: `skill "${s}" não existe` });
     }
+    if (a.navegador?.invalidos?.length) {
+      out.push({ ...at(a), mensagem: `navegador: não entendi ${a.navegador.invalidos.map((x) => `"${x}"`).join(', ')}${a.navegador.sites && !a.navegador.sites.length ? '; nenhum site fica liberado' : ''}` });
+    }
   }
   for (const w of cfg.workflows) out.push(...workflowProblems(w, cfg.agents).map((mensagem) => ({ ...at(w), mensagem })));
   return out;

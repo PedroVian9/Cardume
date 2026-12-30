@@ -23,7 +23,7 @@ Fora (não implementar):
 - Gatilhos por evento (webhook, push, e-mail). A agenda é só por horário.
 - Conectores de e-mail, Slack e afins.
 - Servidor próprio ou sincronização em nuvem para os dados do app. Tudo é local; o compartilhamento é pelo Git.
-  Única exceção: o hub do time, opcional, que só guarda os agentes e as skills publicados, as notas e os comentários.
+  Única exceção: o hub do time, opcional, que só guarda os agentes e as skills publicados, as notas, os comentários e o cadastro de quem pode usar.
 
 ## Projetos de referência
 

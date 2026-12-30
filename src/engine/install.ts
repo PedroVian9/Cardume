@@ -1,6 +1,8 @@
 // Instala o Claude Code e o Codex pelo instalador oficial de cada um, a pedido da pessoa (botão "Instalar").
 // Os dois instaladores baixam do site do fabricante, conferem o SHA-256 e gravam na pasta do usuário:
 // não precisam de Node, de terminal nem de administrador. O Cardume só roda o script e acompanha a saída.
+// Antes do clique a pessoa vê o endereço e o comando (`installPlan`), e o script roda só com as variáveis de `cleanEnv`:
+// é código baixado da internet, e os tokens que estiverem no ambiente do Cardume não são da conta dele.
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -26,7 +28,8 @@ export interface InstallRun {
 export function installCommand(engine: EngineName, windows = isWin): { file: string; args: string[] } {
   if (!windows) {
     const sh = engine === 'claude' ? 'bash' : 'sh';
-    return { file: '/bin/bash', args: ['-c', `set -o pipefail; curl -fsSL ${INSTALLERS[engine].unix} | ${sh}`] };
+    // Baixa tudo antes de rodar: uma conexão que cai no meio não executa um script pela metade.
+    return { file: '/bin/bash', args: ['-c', `instalador="$(curl --proto '=https' -fsSL ${INSTALLERS[engine].unix})" && printf '%s\\n' "$instalador" | ${sh}`] };
   }
   const sistema = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // UseBasicParsing: sem ele, o Invoke-WebRequest do PowerShell 5.1 pode parar num aviso que ninguém vê.
@@ -39,6 +42,30 @@ export function installCommand(engine: EngineName, windows = isWin): { file: str
     'Invoke-Expression $instalador',
   ].join('; ');
   return { file: existsSync(sistema) ? sistema : 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script] };
+}
+
+/** O que o botão Instalar vai rodar, para a pessoa ver antes. */
+export interface InstallPlan {
+  url: string;
+  comando: string;
+}
+
+export function installPlan(engine: EngineName, windows = isWin): InstallPlan {
+  const { args } = installCommand(engine, windows);
+  return { url: INSTALLERS[engine][windows ? 'win' : 'unix'], comando: args.at(-1)! };
+}
+
+/** Variáveis que o instalador recebe: as do sistema, as pastas do usuário, o proxy e os certificados. Nada mais passa. */
+const ENV_OK = new Set([
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'OS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'NUMBER_OF_PROCESSORS',
+  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'PUBLIC',
+  'TEMP', 'TMP', 'TMPDIR', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_BIN_HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE',
+]);
+
+export function cleanEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => ENV_OK.has(k.toUpperCase())));
 }
 
 /** Em que pé está, pelo que o instalador já escreveu. */
@@ -77,7 +104,7 @@ export function installCli(
   const child = spawn(file, args, {
     cwd: homedir(),
     // Sem ninguém no terminal, o instalador do Codex não pergunta nada.
-    env: { ...process.env, CODEX_NON_INTERACTIVE: '1' },
+    env: { ...cleanEnv(), CODEX_NON_INTERACTIVE: '1' },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

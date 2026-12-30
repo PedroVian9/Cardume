@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkToken, gitAuthEnv, machineStatus, parseGhStatus, redact, validToken } from '../src/core/github.ts';
+import { checkToken, excessScopes, gitAuthEnv, machineStatus, parseGhStatus, redact, validToken } from '../src/core/github.ts';
 
 const GH_DUAS = `github.com
   ✓ Logged in to github.com account dev-trabalho (keyring)
@@ -42,6 +42,11 @@ test('token: formato, conferência no GitHub e escopos', async () => {
   assert.deepEqual(ok, { usuario: { login: 'dev', nome: undefined, avatar: undefined }, escopos: ['repo', 'read:org'] });
   const recusado = await checkToken('t', (async () => new Response('', { status: 401 })) as typeof fetch);
   assert.match(recusado.erro!, /recusou o token/);
+  // Clássico com poder demais: não conecta, e o erro diz o que sobra.
+  const demais = await checkToken('t', (async () => new Response(JSON.stringify({ login: 'dev' }), { status: 200, headers: { 'x-oauth-scopes': 'repo, admin:org, delete_repo' } })) as typeof fetch);
+  assert.match(demais.erro!, /admin:org, delete_repo/);
+  assert.equal(demais.usuario, undefined);
+  assert.deepEqual(excessScopes(undefined), [], 'token fino não informa escopos');
 });
 
 test('git: token vai por variável de ambiente só para o github.com, e some das mensagens', () => {

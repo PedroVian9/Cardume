@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, join, relative } from 'node:path';
 import { configPaths, readConfig, saveAgent, saveSkill, saveWorkflow, deleteFile, deleteSkill, type Config } from '../core/config.ts';
+import { FOLDERS_KEY, migrateConfigRepo, REPO_KEY } from '../core/config-repo.ts';
 import { CARDUME_DIR, folderName, folderRoot, locate, normalizeFolder, readLibraries, samePath, scopedConfig, type AgentFolder } from '../core/library.ts';
 import { Store } from '../core/db.ts';
 import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
@@ -38,7 +39,7 @@ import { isPermissionLevel, type EngineEvent, type PermissionLevel } from '../en
 import { DEFAULT_APPROVAL_COMMANDS, parseApprovalCommands } from '../engine/approvals.ts';
 import { parseReadFolders } from '../engine/host-permissions.ts';
 import { findOnPath, isWin, killTree, spawnable, widenPath } from '../engine/platform.ts';
-import { installCli, isStandaloneCodex, type InstallRun } from '../engine/install.ts';
+import { installCli, installPlan, isStandaloneCodex, type InstallRun } from '../engine/install.ts';
 import type { AccountInfo, AgentFolderInfo, AutoSwitchConfig, CliVersionInfo, ConfigRepo, UsageInfo, EngineName, ModelInfo, RunEvent } from '../shared/api.ts';
 
 widenPath();
@@ -66,8 +67,6 @@ let runner: Runner;
 
 // Pastas de agentes: cada agente, skill e workflow mora numa pasta escolhida ao criar (a de um
 // projeto ou a de um repositório da equipe). Antes havia um repositório só (`configRepo`).
-const REPO_KEY = 'configRepo';
-const FOLDERS_KEY = 'pastasAgentes';
 const folders = (): AgentFolder[] => store.getSetting<AgentFolder[]>(FOLDERS_KEY) ?? [];
 const folderPaths = (): string[] => folders().map((f) => f.pasta);
 const isDir = (p: string) => {
@@ -151,21 +150,6 @@ const folderInfo = (f: AgentFolder): AgentFolderInfo => {
   const root = folderRoot(f.pasta);
   return { ...f, nome: projeto?.nome ?? folderName(f.pasta), local: relative(f.pasta, root).split(/[\\/]/).join('/') || '.', existe: existsSync(f.pasta), projetoId: projeto?.id };
 };
-/**
- * Uma vez só: o repositório único de antes (`configRepo`) vira a primeira pasta de agentes, e as
- * conversas de agente que eram dele passam a apontar para a pasta.
- */
-function migrateConfigRepo(): void {
-  if (store.getSetting<AgentFolder[]>(FOLDERS_KEY) !== undefined) return;
-  const antigo = store.getSetting<ConfigRepo>(REPO_KEY);
-  const lista: AgentFolder[] = [];
-  if (antigo?.pasta) {
-    const pasta = normalizeFolder(antigo.pasta);
-    lista.push({ pasta, ...(antigo.url ? { url: antigo.url } : {}) });
-    store.moveAgentChats(antigo.url || antigo.pasta, pasta);
-  }
-  store.setSetting(FOLDERS_KEY, lista);
-}
 /** Pasta de projeto com .cardume/ entra na lista de pastas de agentes (sem perguntar). */
 function discoverFolder(pasta: string): void {
   if (folders().some((f) => samePath(f.pasta, pasta))) return;
@@ -681,6 +665,10 @@ const handlers: Record<string, Handler> = {
     const [claude, codex] = await Promise.all([cliVersion('claude'), cliVersion('codex')]);
     return { claude, codex };
   },
+  installPlan: (motor: EngineName) => {
+    if (motor !== 'claude' && motor !== 'codex') throw new Error('Motor desconhecido.');
+    return installPlan(motor);
+  },
   installCli: (motor: EngineName) => {
     if (motor !== 'claude' && motor !== 'codex') throw new Error('Programa desconhecido.');
     return runInstall(motor);
@@ -871,7 +859,7 @@ app.whenReady().then(() => {
     const pasta = rebase(antigo.pasta, LEGACY_HOME, join(homedir(), '.cardume'));
     if (pasta !== antigo.pasta) store.setSetting(REPO_KEY, { ...antigo, pasta });
   }
-  migrateConfigRepo();
+  migrateConfigRepo(store);
   // Projeto que já veio com agentes (.cardume/ no repositório, de um git pull): entra na lista.
   for (const p of store.listProjects()) discoverFolder(p.pasta);
   runner = new Runner({

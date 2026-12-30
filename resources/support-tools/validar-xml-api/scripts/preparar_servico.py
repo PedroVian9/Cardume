@@ -37,6 +37,16 @@ def chave(ns, nome):
     return f"{ns}|{nome}"
 
 
+def pasta_do_servico(servico: str) -> str:
+    """Pasta do servico, sempre dentro de servicos/: o id vira nome de pasta e nao pode levar para outro lugar."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", servico) or servico.endswith("."):
+        sys.exit(f"Id de servico invalido: {servico!r}. Use so letras, numeros, ponto, hifen e sublinhado, ex: pedidos-v1")
+    pasta = os.path.join(SERVICOS, servico)
+    if os.path.dirname(os.path.realpath(pasta)) != os.path.realpath(SERVICOS):
+        sys.exit(f"A pasta do servico {servico!r} e um link para fora de servicos/. Nada foi gravado.")
+    return pasta
+
+
 # --------------------------------------------------------------------- WSDL
 def ler_wsdl(texto: str):
     raiz = parse(texto)
@@ -309,7 +319,7 @@ def main():
     ap.add_argument("--atualizar-wsdl", action="store_true")
     a = ap.parse_args()
 
-    pasta = os.path.join(SERVICOS, a.servico)
+    pasta = pasta_do_servico(a.servico)
     os.makedirs(pasta, exist_ok=True)
     arq_wsdl = os.path.join(pasta, "servico.wsdl")
     arq_doc = os.path.join(pasta, "documentacao.md")

@@ -5,10 +5,13 @@
 
 /** Porta do servidor do hub (`npm run hub`; HUB_PORTA troca). */
 export const HUB_PORTA_PADRAO = 4317;
-/** Versão do protocolo: o servidor devolve em /api/saude e o app recusa um servidor de outra versão. */
-export const HUB_PROTOCOLO = 2;
+/**
+ * Versão do protocolo: o servidor devolve em /api/saude e o app recusa um servidor de outra versão.
+ * As versões 1 e 2 só existiram em desenvolvimento, antes de o hub ser publicado; a 3 é a primeira que sai numa versão do Cardume.
+ */
+export const HUB_PROTOCOLO = 3;
 
-/** Cabeçalhos de identidade. Em desenvolvimento valem como declarados (ver `identify` no servidor). */
+/** Cabeçalhos de identidade declarada: só valem num hub desta própria máquina, sem ninguém cadastrado (ver `identify` no servidor). */
 export const HUB_HEADER_USUARIO = 'x-hub-usuario';
 export const HUB_HEADER_NOME = 'x-hub-nome';
 
@@ -25,6 +28,11 @@ export const HUB_LIMITES = {
   tag: 24,
   produtoNome: 60,
   produtoDescricao: 200,
+  /** Cotas de cada pessoa: itens publicados, soma das versões guardadas e pastas de produto criadas. */
+  itensPorPessoa: 200,
+  bytesPorPessoa: 100 * 1024 * 1024,
+  produtosPorPessoa: 20,
+  comentariosPorDia: 200,
 } as const;
 
 export type HubEngine = 'claude' | 'codex';
@@ -34,10 +42,11 @@ export const HUB_TIPOS: HubTipo[] = ['agente', 'skill'];
 /** Trecho da URL da API de cada tipo (`/api/agentes`, `/api/skills`). */
 export const HUB_ROTA: Record<HubTipo, string> = { agente: 'agentes', skill: 'skills' };
 /** Ferramentas do Cardume que o agente pede no frontmatter (aparecem na página do agente antes de instalar). */
-export type HubRecurso = 'navegador' | 'casos' | 'limite';
-export const HUB_RECURSOS: HubRecurso[] = ['navegador', 'casos', 'limite'];
+export type HubRecurso = 'navegador' | 'chrome' | 'casos' | 'limite';
+export const HUB_RECURSOS: HubRecurso[] = ['navegador', 'chrome', 'casos', 'limite'];
 export const HUB_RECURSO_LABEL: Record<HubRecurso, { titulo: string; texto: string }> = {
-  navegador: { titulo: 'Navegador embutido', texto: 'Usa as abas e os logins do navegador do Cardume.' },
+  navegador: { titulo: 'Navegador embutido', texto: 'Abre páginas com os logins que você fez no navegador do Cardume.' },
+  chrome: { titulo: 'Claude in Chrome', texto: 'Age no seu Chrome de verdade, com todos os logins que estão nele.' },
   casos: { titulo: 'Base de casos', texto: 'Busca e grava fichas em casos/ na pasta de agentes.' },
   limite: { titulo: 'Teto de ações', texto: 'Para o turno depois de um número de ações.' },
 };
@@ -72,7 +81,7 @@ export interface HubProduct {
   atualizadoEm?: number;
 }
 
-/** O que o app manda sobre o agente ao publicar (vem do frontmatter; o arquivo vai inteiro no pacote). */
+/** O que o hub mostra do agente. O servidor lê do arquivo do pacote, nunca do que o app declara. */
 export interface HubAgentMeta extends HubLook {
   titulo?: string;
   motor: HubEngine;
@@ -82,7 +91,7 @@ export interface HubAgentMeta extends HubLook {
   recursos: HubRecurso[];
 }
 
-/** O que o app manda sobre a skill ao publicar (vem do SKILL.md; a pasta vai inteira no pacote). */
+/** O que o hub mostra da skill. Nome, título e descrição o servidor lê do SKILL.md do pacote; só o grupo é declarado. */
 export interface HubSkillMeta {
   /** Nome da skill como está no SKILL.md (pode ter maiúsculas e pontos; a chave no hub é `skillKey`). */
   nome: string;
@@ -100,7 +109,7 @@ export interface HubItemBase {
   produto: string;
   resumo: string;
   tags: string[];
-  /** Login de quem publicou (dono das versões). */
+  /** Identificador de quem publicou, opaco: o login da pessoa não sai do servidor. */
   autor: string;
   autorNome: string;
   versao: number;
@@ -133,6 +142,8 @@ export interface HubVersion {
   bytes: number;
   arquivos: number;
   instalacoes: number;
+  /** SHA-256 do pacote (`packageText`). O app confere com o que baixou. */
+  sha256: string;
 }
 
 /** Agente ou skill do hub ligado a outro: as skills publicadas que um agente usa, os agentes que usam uma skill. */
@@ -204,6 +215,13 @@ export interface HubPublishForm {
   notas?: string;
 }
 
+/** Pacote de uma versão, como o servidor devolve. */
+export interface HubPackage {
+  versao: number;
+  arquivos: HubFile[];
+  sha256: string;
+}
+
 export interface HubPublishResult {
   id: string;
   versao: number;
@@ -217,8 +235,12 @@ export interface HubHealth {
   produtos: number;
   agentes: number;
   skills: number;
-  /** O servidor exige token (HUB_TOKEN). */
+  /** O servidor exige token. */
   token: boolean;
+  /** Cada pessoa tem o seu token, e a identidade sai dele. Falso: hub local, com a identidade declarada pelo app. */
+  porPessoa: boolean;
+  /** Nome de quem está pedindo, como o servidor conhece. */
+  voce?: string;
 }
 
 export interface HubHighlights {
@@ -233,7 +255,7 @@ export interface HubItemQuery {
   ordem?: HubOrdem;
   /** Só agentes. */
   motor?: HubEngine;
-  /** Só os de um autor (login). */
+  /** Só os de um autor (o identificador opaco, ou `eu`). */
   autor?: string;
   limite?: number;
 }
@@ -244,8 +266,10 @@ export interface HubItemQuery {
 export interface HubConfig {
   /** Vazio: nenhum hub cadastrado. */
   url: string;
-  /** Nome que aparece nos agentes publicados e nos comentários. */
+  /** Nome que aparece nos agentes publicados e nos comentários (num hub com token por pessoa, vale o do cadastro lá). */
   nome: string;
+  /** A pessoa aceitou falar com este servidor sem HTTPS (rede em que ela confia). */
+  semTls?: boolean;
 }
 
 export interface HubStatus {
@@ -258,6 +282,8 @@ export interface HubStatus {
   local: boolean;
   /** Há um token guardado para este servidor (o valor nunca vem para a interface). */
   temToken: boolean;
+  /** O servidor fica em outra máquina e o endereço não é HTTPS. */
+  semTls: boolean;
   /** O endereço veio de CARDUME_HUB_URL (npm run dev): não muda pela tela. */
   fixo: boolean;
   erro?: string;
@@ -298,6 +324,8 @@ export interface HubInstallItem {
   local: string;
   arquivos: number;
   scripts: number;
+  /** Do agente: o que ele pede ao Cardume, lido do arquivo que vai ser gravado. */
+  recursos?: HubRecurso[];
 }
 
 export interface HubInstallResult {
@@ -393,6 +421,11 @@ export function packageBytes(arquivos: HubFile[]): number {
   return arquivos.reduce((s, f) => s + bytes(f.conteudo), 0);
 }
 
+/** Texto canônico do pacote, de onde sai o SHA-256 dos dois lados: caminho e conteúdo, na ordem dos caminhos. */
+export function packageText(arquivos: HubFile[]): string {
+  return JSON.stringify([...arquivos].sort((a, b) => (a.caminho < b.caminho ? -1 : a.caminho > b.caminho ? 1 : 0)).map((f) => [f.caminho, f.conteudo]));
+}
+
 /** Valor que é claramente um exemplo, não um segredo de verdade. */
 const PLACEHOLDER = /^(<|\{|\$|%|\*|\.\.\.|xxx+|seu[_-]|sua[_-]|your[_-]|example|exemplo|changeme|null|none|undefined|true|false)/i;
 /** Parece um segredo de verdade: letras e números juntos, ou uma sequência longa sem espaço (palavra comum não bloqueia). */
@@ -444,7 +477,7 @@ export function scanSecrets(arquivos: HubFile[]): SecretHit[] {
 }
 
 /** Recursos pedidos no frontmatter do agente (para a página do agente). */
-export function recursosOf(a: { navegador?: unknown; casos?: boolean; limite?: unknown }): HubRecurso[] {
+export function recursosOf(a: { navegador?: unknown; chrome?: boolean; casos?: boolean; limite?: unknown }): HubRecurso[] {
   return HUB_RECURSOS.filter((r) => !!a[r]);
 }
 
@@ -508,16 +541,26 @@ export function itemId(tipo: HubTipo, produto: string, nome: string): string {
 
 export const tipoOfId = (id: string): HubTipo => (id.startsWith('skill:') ? 'skill' : 'agente');
 
+/** O endereço é desta própria máquina? */
+export function isLocalUrl(url: string): boolean {
+  try {
+    return /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Endereço do hub como o app guarda e compara: http ou https, sem barra no fim, sem usuário, consulta ou âncora.
- * Sem o protocolo, vale http (o servidor do hub não faz TLS sozinho). Devolve undefined se não for um endereço.
+ * Sem o protocolo, vale https; nesta própria máquina, http. Devolve undefined se não for um endereço.
  */
 export function normalizeHubUrl(texto: string): string | undefined {
   const t = String(texto ?? '').trim();
   if (!t) return undefined;
   let u: URL;
   try {
-    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `http://${t}`);
+    const semProtocolo = !/^[a-z][a-z0-9+.-]*:\/\//i.test(t);
+    u = new URL(semProtocolo ? `${isLocalUrl(`http://${t}`) ? 'http' : 'https'}://${t}` : t);
   } catch {
     return undefined;
   }

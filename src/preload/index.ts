@@ -12,7 +12,7 @@ const METODOS = [
   'pause', 'discardPause', 'confirmProposal',
   'pendingApproval', 'answerApproval', 'answerQuestion', 'nativeSkills', 'approvalCommands', 'setApprovalCommands', 'readFolders', 'setReadFolders',
   'accounts', 'accountStatus', 'addAccount', 'removeAccount', 'renameAccount', 'setDefaultAccount', 'loginAccount', 'loginSubmit', 'loginCancel', 'logoutAccount',
-  'cliVersions', 'installCli', 'cancelInstall', 'updateCli', 'engines', 'models', 'usage', 'autoSwitch', 'setAutoSwitch', 'permissionCeiling', 'setPermissionCeiling',
+  'cliVersions', 'installCli', 'installPlan', 'cancelInstall', 'updateCli', 'engines', 'models', 'usage', 'autoSwitch', 'setAutoSwitch', 'permissionCeiling', 'setPermissionCeiling',
   'pickAttachments', 'stageAttachments', 'stageAttachmentData', 'openTarget', 'resolveTarget',
   'pickFolder', 'openPath', 'appUpdate', 'installUpdate',
   'githubStatus', 'githubUseMachine', 'githubSaveToken', 'githubDisconnect', 'githubRepos',

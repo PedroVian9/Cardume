@@ -2,23 +2,24 @@
 
 ## Próxima versão
 
+- **Antes de atualizar:** não dá para voltar à 0.14.2 sem perder coisas de vista. Ela não encontra as conversas com agentes depois que passam para as pastas, nem os agentes guardados em `.cardume/`. Nada é apagado: tudo volta ao atualizar de novo. Para poder voltar, copie antes a pasta de dados do Cardume (no Windows, `%APPDATA%\Cardume`).
 - **Primeiro acesso mais simples.** O Cardume pergunta só o seu nome ou apelido e abre, sem pedir repositório. O nome fica neste computador e muda em **Contas → Você**.
-- **Instalar o Claude Code e o Codex pelo app.** Quem não tem os programas clica em **Instalar** na janela do primeiro uso (ou em **Contas**), acompanha o andamento e entra na conta ali mesmo, sem terminal. O Cardume roda o instalador oficial de cada um.
+- **Instalar o Claude Code e o Codex pelo app.** Quem não tem os programas clica em **Instalar** na janela do primeiro uso (ou em **Contas**), acompanha o andamento e entra na conta ali mesmo, sem terminal. O Cardume roda o instalador oficial de cada um, mostrando antes o endereço e o comando.
 - **Pastas de agentes.** Cada agente, skill e workflow mora numa pasta que você escolhe ao criar: a de um projeto (em `.cardume/`), a do repositório da equipe ou qualquer outra. A lista da esquerda agrupa por pasta, cada uma com Carregar e Enviar. O repositório da equipe que você já usa vira a primeira pasta, sem mudar nada nele.
 - Num projeto, **Enviar** leva só o que está em `.cardume/`, nunca o seu código.
-- **Conta do GitHub** em Contas: use o login do `gh` da máquina ou um token (cifrado neste computador) para escolher e clonar repositórios.
+- **Conta do GitHub** em Contas: use o login do `gh` da máquina ou um token (cifrado neste computador) para escolher e clonar repositórios. Um token com mais poder do que o necessário é recusado.
 - Aba **Agenda**: um agente ou workflow roda sozinho num projeto, em horários fixos ou de tempos em tempos, com o app aberto.
-- Aba **Navegador**: navegador embutido, com os logins guardados neste computador. No agente, a seção **Navegador** libera o uso e limita os sites. Em qualquer conversa, Ctrl+Shift+B abre o navegador ao lado do chat, com **Parar** para recusar as próximas ações do agente.
-- Navegador: **Regras dos agentes** define consultas liberadas, downloads com a sua aprovação e a troca de CPF, CNPJ, e-mails e tokens no texto que chega ao agente.
+- Aba **Navegador**: navegador embutido, com os logins guardados neste computador. No agente, a seção **Navegador** libera o uso e lista os sites (sem lista, nenhum abre). Clicar, digitar e escolher pedem a sua aprovação a cada ação, e o agente só mexe nas abas dele. Em qualquer conversa, Ctrl+Shift+B abre o navegador ao lado do chat, com **Parar** para recusar as próximas ações do agente.
+- Navegador: **Regras dos agentes** define consultas e endereços internos liberados, downloads com a sua aprovação e a troca de CPF, CNPJ, e-mails e tokens no texto que chega ao agente.
 - Agentes: opção **Claude in Chrome**, para o agente usar a extensão no seu Chrome (só no motor Claude).
 - Aba **Escritório virtual**: cada agente ganha uma mesa e aparece trabalhando, esperando você, livre ou cochilando, em tempo real. Clique nele para conversar ali mesmo, ver os arquivos e mudar o visual.
 - Escritório virtual: monte salas ligadas por corredores, uma por projeto se quiser, com plantas prontas, móveis, tamanho livre e câmera que gira em qualquer ângulo.
 - Escritório virtual: **Quadro** de tarefas que os agentes executam e revisam, **Equipes**, **Conversas** em grupo com ata e o **Jornal** do dia.
 - **Um histórico só por agente**: as conversas com ele são as mesmas na aba Agentes, no escritório e em Projetos.
 - **Time de suporte**: um assistente monta, na pasta escolhida, os agentes, as skills e os workflows que analisam chamados e levam a correção até o PR. O que é da sua equipe fica num perfil.
-- **Hub do time** (opcional), nas abas Agentes e Skills: publique, avalie, comente e instale agentes e skills num servidor do próprio time (`npm run hub`).
+- **Hub do time** (opcional), nas abas Agentes e Skills: publique, avalie, comente e instale agentes e skills num servidor do próprio time (`npm run hub`). Cada pessoa tem o seu token, e o pacote é conferido antes de instalar.
 - Skills como `/nome` rodam pelo próprio Claude Code, como no terminal, e as que você já tem na máquina (`~/.claude`) valem também nas contas do Cardume.
-- Permissões: gravar ou ler fora das pastas da conversa e usar outras ferramentas agora pede a sua aprovação num cartão, em vez de ser recusado em silêncio. Arquivos de login e de credenciais continuam bloqueados. O que a permissão recusou aparece na conversa, com o jeito de liberar.
+- Permissões: gravar ou ler fora das pastas da conversa e usar outras ferramentas agora pede a sua aprovação num cartão, em vez de ser recusado em silêncio. Cada aprovação vale só para aquele pedido. Arquivos de login, chaves, cookies e o `.env` de outros projetos continuam bloqueados, também por atalhos e links. O que a permissão recusou aparece na conversa, com o jeito de liberar.
 - Permissões: no **Só leitura** e no **Editar**, uma skill não consegue mais liberar gravação ou comandos por conta própria.
 - **Leitura liberada** em Contas: pastas que os agentes leem sem perguntar.
 - A pergunta que uma skill faz no meio do trabalho aparece no cartão **O agente perguntou**, e a resposta volta direto para ela.

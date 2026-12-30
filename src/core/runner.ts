@@ -87,9 +87,10 @@ export interface PendingApproval {
   /**
    * Sem valor: comando. `arquivo`: gravação que o Claude Code protege ou fora das pastas do turno (`comando` é o arquivo).
    * `leitura`: leitura fora das pastas do turno. `ferramenta`: outra ferramenta que o Claude Code quer usar.
+   * `navegador`: ação num site com a sessão do usuário (`pasta` é o endereço da página).
    * `pergunta`: o agente perguntou no meio do turno (`perguntas`); responde-se com answerQuestion.
    */
-  tipo?: 'comando' | 'download' | 'arquivo' | 'leitura' | 'ferramenta' | 'pergunta';
+  tipo?: 'comando' | 'download' | 'arquivo' | 'leitura' | 'ferramenta' | 'pergunta' | 'navegador';
   /** O que a aprovação libera (a pasta inteira, numa leitura) ou o motivo que o Claude Code deu. */
   detalhe?: string;
   perguntas?: AskQuestion[];
@@ -116,7 +117,7 @@ export interface BrowserAccess {
   release: () => void;
 }
 
-/** Pedido de acesso ao navegador num turno. `aprovar` pergunta na conversa (download); a regra da máquina decide se ele vale. */
+/** Pedido de acesso ao navegador num turno. `aprovar` pergunta na conversa: um download (com a pasta) ou uma ação num site (com o endereço). */
 export interface BrowserAccessRequest {
   chatId: string;
   agente: string;
@@ -124,7 +125,7 @@ export interface BrowserAccessRequest {
   permissao: PermissionLevel;
   /** Pasta onde o turno roda (destino dos downloads). */
   cwd?: string;
-  aprovar?: (texto: string, pasta: string) => Promise<boolean>;
+  aprovar?: (tipo: 'download' | 'navegador', texto: string, onde: string) => Promise<boolean>;
 }
 
 export interface RunnerDeps {
@@ -538,13 +539,13 @@ export class Runner {
   }
 
   /**
-   * Download pedido por um agente no navegador: no nível Total passa direto; em Só leitura nunca; nos outros
+   * Download ou ação num site pedida por um agente no navegador: no nível Total passa direto; em Só leitura nunca; nos outros
    * níveis pergunta na conversa (mesma espera de 2 minutos dos comandos; sem resposta, nega).
    */
-  private approveDownload(chatId: string, permissao: PermissionLevel, texto: string, pasta: string, signal: AbortSignal): Promise<boolean> {
+  private approveBrowser(chatId: string, permissao: PermissionLevel, tipo: 'download' | 'navegador', texto: string, pasta: string, signal: AbortSignal): Promise<boolean> {
     if (permissao === 'total') return Promise.resolve(true);
     if (permissao === 'leitura') return Promise.resolve(false);
-    return this.askApproval(chatId, { comando: texto, pasta, tipo: 'download' }, signal, 'editar');
+    return this.askApproval(chatId, { comando: texto, pasta, tipo }, signal, 'editar');
   }
 
   /** Pergunta na conversa e espera a resposta (ou o tempo acabar). `minimo`: nível da máquina para a aprovação valer. */
@@ -992,7 +993,7 @@ export class Runner {
       try {
         navegador = await this.deps.browserAccess({
           chatId: t.chatId, agente: t.autor, navegador: t.navegador, permissao: t.permissao, cwd: t.cwd,
-          aprovar: (texto, pasta) => this.approveDownload(t.chatId, t.permissao, texto, pasta, t.signal),
+          aprovar: (tipo, texto, onde) => this.approveBrowser(t.chatId, t.permissao, tipo, texto, onde, t.signal),
         });
       } catch (err) {
         emit({ tipo: 'mensagem', chatId: t.chatId, mensagem: store.addMessage({ chatId: t.chatId, papel: 'info', autor: t.autor, texto: `O navegador não está disponível neste turno: ${(err as Error).message}`, ...meta }) });

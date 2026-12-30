@@ -1,21 +1,25 @@
 // Banco do servidor do hub (SQLite do Node): pastas de produto, agentes e skills publicados (uma tabela, com o tipo)
-// e as versões de cada um, notas, comentários e instalações. Roda fora do Electron: só node:sqlite e as regras de src/shared/hub.ts.
+// e as versões de cada um, notas, comentários, instalações e as pessoas com o token delas (só o hash). Roda fora do Electron.
 
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { packageHash, packageMeta } from '../core/hub.ts';
 import {
-  HUB_PRODUTOS_INICIAIS, isScript, itemId, packageBytes, skillKey, slugify, sortItems, tipoOfId,
+  HUB_LIMITES, HUB_PRODUTOS_INICIAIS, isScript, itemId, packageBytes, skillKey, slugify, sortItems, tipoOfId,
   type HubAgentMeta, type HubComment, type HubFile, type HubHighlights, type HubItemDetail, type HubItemQuery, type HubItemSummary,
-  type HubLook, type HubProduct, type HubProductCount, type HubPublishInput, type HubPublishResult, type HubRelated, type HubSkillMeta,
+  type HubLook, type HubPackage, type HubProduct, type HubProductCount, type HubPublishInput, type HubPublishResult, type HubRelated, type HubSkillMeta,
   type HubTipo, type HubVersion,
 } from '../shared/hub.ts';
 
 type Row = Record<string, unknown>;
 
-/** Versão do esquema (PRAGMA user_version). Ao mudar as tabelas, suba e escreva a migração em `abrir`. */
-const ESQUEMA_VERSAO = 2;
+/**
+ * Versão do esquema (PRAGMA user_version). Ao mudar as tabelas, suba e escreva a migração em `abrir`.
+ * 1 e 2 só existiram em desenvolvimento, antes de o hub ser publicado (a 2 ainda é migrada); 3 é a primeira publicada.
+ */
+const ESQUEMA_VERSAO = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS produtos (
@@ -52,6 +56,7 @@ CREATE TABLE IF NOT EXISTS versoes (
   qtd INTEGER NOT NULL,
   scripts INTEGER NOT NULL DEFAULT 0,
   criado_em INTEGER NOT NULL,
+  sha256 TEXT,
   PRIMARY KEY (item, numero)
 );
 CREATE TABLE IF NOT EXISTS avaliacoes (
@@ -79,6 +84,17 @@ CREATE TABLE IF NOT EXISTS instalacoes (
   em INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS instalacoes_item ON instalacoes(item, em);
+CREATE TABLE IF NOT EXISTS pessoas (
+  login TEXT PRIMARY KEY COLLATE NOCASE,
+  nome TEXT NOT NULL,
+  token_hash TEXT UNIQUE,
+  criado_em INTEGER NOT NULL,
+  revogado_em INTEGER
+);
+CREATE TABLE IF NOT EXISTS ajustes (
+  chave TEXT PRIMARY KEY,
+  valor TEXT NOT NULL
+);
 `;
 
 const SEMANA = 7 * 86400e3;
@@ -96,6 +112,16 @@ export class HubError extends Error {
   }
 }
 
+/** Pessoa com acesso ao hub (o token só existe na resposta de quem a cadastrou). */
+export interface HubPerson {
+  login: string;
+  nome: string;
+  criadoEm: number;
+  revogadoEm?: number;
+}
+
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
+
 export interface Usuario {
   login: string;
   nome: string;
@@ -112,6 +138,8 @@ const json = <T>(v: unknown, padrao: T): T => {
 export class HubStore {
   db: DatabaseSync;
   agora: () => number;
+  /** Segredo deste banco para o identificador público das pessoas. */
+  private sal: string;
 
   constructor(arquivo: string, agora: () => number = Date.now) {
     if (arquivo !== ':memory:') mkdirSync(dirname(arquivo), { recursive: true });
@@ -119,6 +147,8 @@ export class HubStore {
     this.agora = agora;
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.abrir(arquivo);
+    this.db.prepare("INSERT OR IGNORE INTO ajustes (chave, valor) VALUES ('sal', ?)").run(randomBytes(32).toString('hex'));
+    this.sal = String((this.db.prepare("SELECT valor FROM ajustes WHERE chave = 'sal'").get() as Row).valor);
     const n = (this.db.prepare('SELECT COUNT(*) AS n FROM produtos').get() as Row).n;
     if (!Number(n)) {
       const ins = this.db.prepare('INSERT INTO produtos (id, nome, descricao, ordem, criado_em) VALUES (?, ?, ?, ?, ?)');
@@ -138,7 +168,63 @@ export class HubStore {
       throw new Error(`O banco do hub em ${arquivo} é de uma versão de testes, anterior às skills. Apague a pasta dos dados (HUB_DADOS) ou aponte outra, e suba de novo.`);
     }
     this.db.exec(SCHEMA);
+    if (versao === 2) this.migrarDa2();
     this.db.exec(`PRAGMA user_version = ${ESQUEMA_VERSAO}`);
+  }
+
+  /** Do esquema 2: hash de cada versão, e o que o hub mostra passa a sair do pacote (antes era o que o app declarava). */
+  private migrarDa2(): void {
+    if (!(this.db.prepare('PRAGMA table_info(versoes)').all() as Row[]).some((c) => c.name === 'sha256')) this.db.exec('ALTER TABLE versoes ADD COLUMN sha256 TEXT');
+    const rows = this.db.prepare('SELECT v.item, v.numero, v.meta, v.arquivos, i.tipo FROM versoes v JOIN itens i ON i.id = v.item').all() as Row[];
+    const grava = this.db.prepare('UPDATE versoes SET sha256 = ?, meta = ? WHERE item = ? AND numero = ?');
+    for (const r of rows) {
+      const arquivos = json<HubFile[]>(r.arquivos, []);
+      let meta = String(r.meta);
+      try {
+        const antes = json<Partial<HubAgentMeta & HubSkillMeta>>(r.meta, {});
+        meta = JSON.stringify({ ...packageMeta(arquivos, String(antes.nome), r.tipo === 'skill' ? 'skill' : 'agente'), ...(antes.grupo ? { grupo: antes.grupo } : {}) });
+      } catch { /* pacote que hoje seria recusado: fica como estava, e o app recusa ao instalar */ }
+      grava.run(packageHash(arquivos), meta, String(r.item), Number(r.numero));
+    }
+  }
+
+  // ---------- pessoas ----------
+
+  /** Há alguém cadastrado, mesmo revogado? A partir daí a identidade só sai do token. */
+  hasPeople(): boolean {
+    return !!this.db.prepare('SELECT 1 FROM pessoas LIMIT 1').get();
+  }
+
+  people(): HubPerson[] {
+    return (this.db.prepare('SELECT * FROM pessoas ORDER BY login').all() as Row[]).map((r) => ({
+      login: String(r.login), nome: String(r.nome), criadoEm: Number(r.criado_em), ...(r.revogado_em ? { revogadoEm: Number(r.revogado_em) } : {}),
+    }));
+  }
+
+  /** Cadastra a pessoa, ou troca o token de quem já está (o anterior para de valer). Devolve o token, que não fica guardado. */
+  addPerson(login: string, nome: string): string {
+    const l = login.trim();
+    const n = nome.trim();
+    if (!l || l.length > 120 || !n || n.length > 80) throw new HubError(400, 'Informe o login e o nome da pessoa.');
+    const token = `hub_${randomBytes(32).toString('base64url')}`;
+    this.db.prepare(`INSERT INTO pessoas (login, nome, token_hash, criado_em) VALUES (?, ?, ?, ?)
+      ON CONFLICT(login) DO UPDATE SET nome = excluded.nome, token_hash = excluded.token_hash, revogado_em = NULL`).run(l, n, tokenHash(token), this.agora());
+    return token;
+  }
+
+  revokePerson(login: string): boolean {
+    return Number(this.db.prepare('UPDATE pessoas SET token_hash = NULL, revogado_em = ? WHERE login = ? AND revogado_em IS NULL').run(this.agora(), login.trim()).changes) > 0;
+  }
+
+  /** Dono do token. A busca é pelo hash: o tempo dela não diz nada sobre o token. */
+  personOf(token: string): Usuario | undefined {
+    const r = token ? this.db.prepare('SELECT login, nome FROM pessoas WHERE token_hash = ? AND revogado_em IS NULL').get(tokenHash(token)) as Row | undefined : undefined;
+    return r && { login: String(r.login), nome: String(r.nome) };
+  }
+
+  /** Identificador público de uma pessoa: estável neste hub e sem revelar o login (que costuma ser o usuário do computador dela). */
+  publicId(login: string): string {
+    return createHmac('sha256', this.sal).update(login.toLowerCase()).digest('hex').slice(0, 16);
   }
 
   close(): void {
@@ -203,6 +289,9 @@ export class HubStore {
     const id = slugify(n);
     if (!id) throw new HubError(400, 'Dê um nome à pasta do produto.');
     if (this.db.prepare('SELECT 1 FROM produtos WHERE id = ? OR nome = ? COLLATE NOCASE').get(id, n)) throw new HubError(409, `Já existe a pasta "${n}".`);
+    if (Number((this.db.prepare('SELECT COUNT(*) AS n FROM produtos WHERE criado_por = ?').get(u.login) as Row).n) >= HUB_LIMITES.produtosPorPessoa) {
+      throw new HubError(429, `Você já criou ${HUB_LIMITES.produtosPorPessoa} pastas de produto, o limite por pessoa.`);
+    }
     const ordem = Number((this.db.prepare('SELECT COALESCE(MAX(ordem), 0) + 1 AS o FROM produtos').get() as Row).o);
     this.db.prepare('INSERT INTO produtos (id, nome, descricao, ordem, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, n, descricao?.trim() || null, ordem, this.agora(), u.login);
@@ -221,15 +310,15 @@ export class HubStore {
         (SELECT AVG(nota) FROM avaliacoes r WHERE r.item = a.id) AS media,
         (SELECT COUNT(*) FROM avaliacoes r WHERE r.item = a.id) AS votos
       FROM itens a JOIN versoes v ON v.item = a.id AND v.numero = a.versao ${where}`).all(...params) as Row[];
-    return rows.map(toSummary);
+    return rows.map((r) => toSummary(r, this.publicId(String(r.autor))));
   }
 
   items(tipo: HubTipo, q: HubItemQuery = {}): HubItemSummary[] {
     const conds = ['a.tipo = ?'];
     const params: string[] = [tipo];
     if (q.produto) { conds.push('a.produto = ?'); params.push(q.produto); }
-    if (q.autor) { conds.push('a.autor = ?'); params.push(q.autor); }
     let lista = this.summaries(`WHERE ${conds.join(' AND ')}`, ...params);
+    if (q.autor) lista = lista.filter((a) => a.autor === q.autor);
     if (q.motor && tipo === 'agente') lista = lista.filter((a) => a.tipo === 'agente' && a.motor === q.motor);
     const termo = norm(q.q?.trim());
     if (termo) {
@@ -266,7 +355,7 @@ export class HubStore {
     const row = this.requireItem(id, tipo);
     const base = this.summaries('WHERE a.id = ?', id)[0]!;
     const versoes = (this.db.prepare(`
-      SELECT v.numero, v.notas, v.criado_em, v.bytes, v.qtd,
+      SELECT v.numero, v.notas, v.criado_em, v.bytes, v.qtd, v.sha256,
         (SELECT COUNT(*) FROM instalacoes i WHERE i.item = v.item AND i.versao = v.numero) AS inst
       FROM versoes v WHERE v.item = ? ORDER BY v.numero DESC`).all(id) as Row[]).map((v): HubVersion => ({
       numero: Number(v.numero),
@@ -275,6 +364,7 @@ export class HubStore {
       bytes: Number(v.bytes),
       arquivos: Number(v.qtd),
       instalacoes: Number(v.inst),
+      sha256: String(v.sha256 ?? ''),
     }));
     const dist: [number, number, number, number, number] = [0, 0, 0, 0, 0];
     for (const r of this.db.prepare('SELECT nota, COUNT(*) AS n FROM avaliacoes WHERE item = ? GROUP BY nota').all(id) as Row[]) {
@@ -288,7 +378,7 @@ export class HubStore {
       versoes,
       distribuicao: dist,
       minhaNota: minha ? Number(minha.nota) : 0,
-      meu: !!u && u.login === base.autor,
+      meu: !!u && u.login === String(row.autor),
       relacionados: this.related(base),
     } as HubItemDetail;
   }
@@ -314,12 +404,12 @@ export class HubStore {
   }
 
   /** Arquivos de uma versão (a atual sem `versao`). */
-  files(id: string, versao?: number, tipo?: HubTipo): { versao: number; arquivos: HubFile[] } {
+  files(id: string, versao?: number, tipo?: HubTipo): HubPackage {
     const row = this.requireItem(id, tipo);
     const n = versao ?? Number(row.versao);
-    const v = this.db.prepare('SELECT arquivos FROM versoes WHERE item = ? AND numero = ?').get(id, n) as Row | undefined;
+    const v = this.db.prepare('SELECT arquivos, sha256 FROM versoes WHERE item = ? AND numero = ?').get(id, n) as Row | undefined;
     if (!v) throw new HubError(404, `A versão ${n} não existe.`);
-    return { versao: n, arquivos: json<HubFile[]>(v.arquivos, []) };
+    return { versao: n, arquivos: json<HubFile[]>(v.arquivos, []), sha256: String(v.sha256 ?? '') };
   }
 
   /**
@@ -339,6 +429,10 @@ export class HubStore {
       if (atual && String(atual.autor) !== u.login) {
         throw new HubError(409, `Já existe ${tipo === 'skill' ? 'a skill' : 'o agente'} "${p.meta.nome}" nesta pasta, publicado por outra pessoa. Publique com outro nome ou peça a ela para atualizar.`);
       }
+      const uso = this.db.prepare(`SELECT COUNT(DISTINCT i.id) AS itens, COALESCE(SUM(v.bytes), 0) AS bytes
+        FROM itens i JOIN versoes v ON v.item = i.id WHERE i.autor = ?`).get(u.login) as Row;
+      if (!atual && Number(uso.itens) >= HUB_LIMITES.itensPorPessoa) throw new HubError(429, `Você já tem ${HUB_LIMITES.itensPorPessoa} itens no hub, o limite por pessoa. Tire algum antes.`);
+      if (Number(uso.bytes) + bytes > HUB_LIMITES.bytesPorPessoa) throw new HubError(429, `Os seus itens passariam de ${Math.round(HUB_LIMITES.bytesPorPessoa / 1024 / 1024)} MB no hub, o limite por pessoa. Tire algum antes.`);
       const versao = atual ? Number(atual.versao) + 1 : 1;
       if (atual) {
         this.db.prepare('UPDATE itens SET autor_nome = ?, resumo = ?, sobre = ?, tags = ?, versao = ?, atualizado_em = ? WHERE id = ?')
@@ -347,8 +441,8 @@ export class HubStore {
         this.db.prepare(`INSERT INTO itens (id, tipo, produto, nome, autor, autor_nome, resumo, sobre, tags, versao, criado_em, atualizado_em)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, tipo, p.produto, chave, u.login, u.nome, p.resumo, p.sobre ?? null, JSON.stringify(p.tags), versao, agora, agora);
       }
-      this.db.prepare('INSERT INTO versoes (item, numero, meta, notas, arquivos, bytes, qtd, scripts, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, versao, JSON.stringify(p.meta), p.notas ?? null, JSON.stringify(p.arquivos), bytes, p.arquivos.length, scripts, agora);
+      this.db.prepare('INSERT INTO versoes (item, numero, meta, notas, arquivos, bytes, qtd, scripts, criado_em, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, versao, JSON.stringify(p.meta), p.notas ?? null, JSON.stringify(p.arquivos), bytes, p.arquivos.length, scripts, agora, packageHash(p.arquivos));
       return { id, versao, novo: !atual };
     });
   }
@@ -386,7 +480,7 @@ export class HubStore {
     return (this.db.prepare('SELECT * FROM comentarios WHERE item = ? ORDER BY criado_em').all(id) as Row[]).map((c) => ({
       id: String(c.id),
       item: id,
-      autor: String(c.usuario),
+      autor: this.publicId(String(c.usuario)),
       autorNome: String(c.nome),
       texto: String(c.texto),
       ...(c.versao != null ? { versao: Number(c.versao) } : {}),
@@ -399,6 +493,8 @@ export class HubStore {
 
   comment(u: Usuario, id: string, texto: string, respostaA?: string, versao?: number, tipo?: HubTipo): HubComment {
     this.requireItem(id, tipo);
+    const hoje = this.db.prepare('SELECT COUNT(*) AS n FROM comentarios WHERE usuario = ? AND criado_em >= ?').get(u.login, this.agora() - 86400e3) as Row;
+    if (Number(hoje.n) >= HUB_LIMITES.comentariosPorDia) throw new HubError(429, 'Comentários demais num dia. Tente amanhã.');
     let pai: string | undefined;
     if (respostaA) {
       const p = this.db.prepare('SELECT id, resposta_a FROM comentarios WHERE id = ? AND item = ?').get(respostaA, id) as Row | undefined;
@@ -429,13 +525,13 @@ function lookOf(nome: string, m: Partial<HubAgentMeta>): HubLook {
   return { nome, ...(m.rosto ? { rosto: m.rosto } : {}), ...(m.cor ? { cor: m.cor } : {}), ...(m.humor ? { humor: m.humor } : {}) };
 }
 
-function toSummary(r: Row): HubItemSummary {
+function toSummary(r: Row, autor: string): HubItemSummary {
   const base = {
     id: String(r.id),
     produto: String(r.produto),
     resumo: String(r.resumo),
     tags: json<string[]>(r.tags, []),
-    autor: String(r.autor),
+    autor,
     autorNome: String(r.autor_nome),
     versao: Number(r.versao),
     criadoEm: Number(r.criado_em),

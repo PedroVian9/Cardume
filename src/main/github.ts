@@ -3,7 +3,7 @@
 import type { Store } from '../core/db.ts';
 import { setGitAuth } from '../core/git.ts';
 import {
-  checkToken, gitAuthEnv, listReposWithGh, listReposWithToken, machineStatus, redact, validToken,
+  checkToken, excessScopes, gitAuthEnv, listReposWithGh, listReposWithToken, machineStatus, redact, validToken,
   type Capture, type GithubMode, type GithubRepo, type GithubStatus,
 } from '../core/github.ts';
 import type { Secrets } from './secrets.ts';
@@ -15,7 +15,8 @@ export function githubHandlers(deps: { store: Store; secrets: Secrets; capture: 
   const { store, secrets, capture } = deps;
   const saved = (): GithubStatus => store.getSetting<GithubStatus>(STATUS_KEY) ?? { modo: 'nenhum', conferidoEm: 0 };
   const save = (s: GithubStatus) => { store.setSetting(STATUS_KEY, s); return s; };
-  const token = () => (saved().modo === 'token' ? secrets.get(TOKEN) : undefined);
+  // Token de antes do limite de escopos, com mais poder do que o aceito: não é usado até a pessoa trocar.
+  const token = () => (saved().modo === 'token' && !excessScopes(saved().escopos).length ? secrets.get(TOKEN) : undefined);
 
   // O Git do Cardume (clonar, Carregar, Enviar) usa o token só no modo token, só para o github.com.
   setGitAuth(() => { const t = token(); return t ? gitAuthEnv(t) : undefined; }, token);
@@ -51,8 +52,8 @@ export function githubHandlers(deps: { store: Store; secrets: Secrets; capture: 
     githubRepos: async (): Promise<GithubRepo[]> => {
       const s = saved();
       if (s.modo === 'token') {
-        const t = secrets.get(TOKEN);
-        if (!t) throw new Error('Token do GitHub indisponível. Conecte de novo em Contas.');
+        const t = token();
+        if (!t) throw new Error('Token do GitHub indisponível ou com escopos demais. Conecte de novo em Contas.');
         return listReposWithToken(t).catch((e: Error) => { throw new Error(redact(e.message, t)); });
       }
       if (s.modo === 'maquina') return listReposWithGh(capture);

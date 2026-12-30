@@ -2,8 +2,9 @@
 // persistente (o login nos sites fica guardado), a posição da página na janela, o servidor MCP local que
 // os agentes usam e o PageDriver que lê e mexe nas páginas. Regras puras em src/core/browser.
 
-import { app, clipboard, Menu, nativeImage, session, shell, WebContentsView, type BrowserWindow, type MenuItemConstructorOptions, type Session, type WebContents } from 'electron';
+import { app, clipboard, Menu, nativeImage, net, session, shell, WebContentsView, type BrowserWindow, type MenuItemConstructorOptions, type Session, type WebContents } from 'electron';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { Store } from '../core/db.ts';
 import type { BrowserAccess, BrowserAccessRequest } from '../core/runner.ts';
 import { startMcpServer, type McpHost, type McpServerHandle } from '../core/browser/mcp.ts';
@@ -11,7 +12,7 @@ import {
   browserInstructions, browserTools, callBrowserTool, dispositionName, ToolError, type BrowserGrant, type FileResponse, type PageDriver, type TabSummary,
 } from '../core/browser/tools.ts';
 import {
-  addressToUrl, cleanBrowserRules, type BrowserActivity, type BrowserAgentRules, type BrowserBounds, type BrowserFavorite, type BrowserState, type BrowserTab,
+  addressToUrl, cleanBrowserRules, internalAllowed, isInternalUrl, isPrivateIp, type BrowserActivity, type BrowserAgentRules, type BrowserBounds, type BrowserFavorite, type BrowserState, type BrowserTab,
 } from '../shared/browser.ts';
 import * as scripts from './browser-scripts.ts';
 
@@ -32,7 +33,7 @@ interface Tab {
   erro?: string;
   /** Endereço que falhou (Tentar de novo carrega ele outra vez). */
   falhou?: string;
-  /** Conversa que abriu a aba (agente). */
+  /** Agente que abriu a aba, e em qual conversa: só ele enxerga e mexe nela. Some quando a pessoa navega nela pela barra de endereço. */
   dono?: { chatId: string; agente: string };
   /** Último agente que mexeu na aba. */
   uso?: { chatId: string; agente: string };
@@ -49,6 +50,9 @@ interface Settings {
 
 /** Imagem que o agente recebe: no máximo 1600 px no lado maior. */
 const IMAGEM_LADO = 1600;
+
+/** Redirecionamentos seguidos num arquivo. */
+const MAX_SALTOS = 8;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -158,7 +162,7 @@ export function browserModule(deps: {
       agentes: [...grants.values()].map((g) => ({
         id: g.id, chatId: g.chatId, agente: g.agente, leitura: g.leitura, em: g.em,
         ...(g.aba !== undefined ? { abaId: g.aba } : {}), ...(g.acao ? { acao: g.acao } : {}), ...(g.detalhe ? { detalhe: g.detalhe } : {}),
-        ...(g.sites?.length ? { sites: g.sites } : {}),
+        ...(g.sites ? { sites: g.sites } : {}),
       })),
       favoritos: s.favoritos ?? [],
       seguir: s.seguir ?? true,
@@ -175,7 +179,43 @@ export function browserModule(deps: {
     ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|cardume)\/\S+/gi, ''));
     ses.setPermissionRequestHandler((_wc, permissao, responder) => responder(PERMISSOES.has(permissao)));
     ses.setPermissionCheckHandler((_wc, permissao) => PERMISSOES.has(permissao));
+    // Página aberta por um agente não alcança esta máquina nem a rede interna, nem por redirecionamento, quadro ou script.
+    // As abas da pessoa não passam por aqui.
+    ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame', 'subFrame', 'xhr'] }, (d, responder) => {
+      const grant = d.webContentsId === undefined ? undefined : agentOf(d.webContentsId);
+      if (!grant) return responder({});
+      void internalBlocked(d.url, grant).then((cancel) => responder({ cancel }), () => responder({ cancel: true }));
+    });
     return ses;
+  }
+
+  /** Janelinhas (login por janela) abertas a partir de uma aba: valem as regras da aba. */
+  const janelas = new Map<number, Tab>();
+
+  /** O acesso em andamento do agente dono da aba (undefined: aba da pessoa ou turno já encerrado). */
+  function agentOf(webContentsId: number): Grant | undefined {
+    const tab = tabs.find((t) => !t.view.webContents.isDestroyed() && t.view.webContents.id === webContentsId) ?? janelas.get(webContentsId);
+    const dono = tab?.dono;
+    return dono && [...grants.values()].find((g) => g.chatId === dono.chatId && g.agente === dono.agente);
+  }
+
+  /** IPs de um nome pelo DNS do navegador. Falhou (proxy, sem rede): sem resposta, e a navegação dá o erro dela. */
+  async function addresses(host: string): Promise<string[]> {
+    const nome = host.replace(/^\[|\]$/g, '');
+    if (isIP(nome)) return [nome];
+    try {
+      const r = await withTimeout(browserSession().resolveHost(nome), 5_000, 'tempo');
+      // 198.18.0.0/15: VPNs e proxies usam essa faixa como IP de mentira para qualquer site.
+      return r.endpoints.map((e) => e.address).filter((ip) => !/^198\.1[89]\./.test(ip));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Endereço da máquina ou da rede interna que ninguém liberou nas Regras dos agentes? */
+  async function internalBlocked(url: string, g: Grant): Promise<boolean> {
+    if (internalAllowed(url, { internos: g.internos ?? [], consultas: g.consultas ?? [] })) return false;
+    return isInternalUrl(url) || (await addresses(new URL(url).hostname)).some(isPrivateIp);
   }
 
   function find(id: number): Tab {
@@ -294,6 +334,11 @@ export function browserModule(deps: {
       layout();
       changed();
     });
+    wc.on('did-create-window', (w) => {
+      const id = w.webContents.id;
+      janelas.set(id, tab);
+      w.once('closed', () => janelas.delete(id));
+    });
     // beforeunload não segura a aba (nem o agente) num "Deseja sair do site?".
     wc.on('will-prevent-unload', (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url, disposition }) => {
@@ -381,6 +426,55 @@ export function browserModule(deps: {
     wc.sendInputEvent({ type: 'keyUp', keyCode: k.keyCode, modifiers: k.modifiers });
   }
 
+  /** Um GET com os cookies do navegador, sem seguir redirecionamento: `para` traz o destino pedido pelo site. */
+  function getOnce(url: string, maxBytes: number, ms: number): Promise<FileResponse & { para?: string }> {
+    return new Promise((resolve, reject) => {
+      const req = net.request({ method: 'GET', url, session: browserSession(), credentials: 'include', redirect: 'manual' });
+      let pronto = false;
+      const fim = (f: () => void) => {
+        if (pronto) return;
+        pronto = true;
+        clearTimeout(tempo);
+        f();
+      };
+      const falha = (msg: string) => fim(() => {
+        req.abort();
+        reject(new ToolError(msg));
+      });
+      const tempo = setTimeout(() => falha(`O arquivo demorou demais: ${url}`), Math.max(1, ms));
+      const vazio = { tipo: '', url, dados: new Uint8Array(0), cortado: false };
+      req.on('redirect', (status, _metodo, para) => fim(() => {
+        // Sem followRedirect() o pedido é cancelado; o próximo salto é outro pedido, depois de conferido.
+        resolve({ ...vazio, status, para });
+      }));
+      req.on('error', (err) => falha(`Não deu para ler ${url}: ${err.message}`));
+      req.on('response', (res) => {
+        const cab = (nome: string) => {
+          const v = res.headers[nome];
+          return Array.isArray(v) ? v[0] : v;
+        };
+        const partes: Buffer[] = [];
+        let total = 0;
+        const entrega = (cortado: boolean) => fim(() => {
+          const nome = dispositionName(cab('content-disposition'));
+          resolve({ status: res.statusCode, tipo: cab('content-type') ?? '', url, ...(nome ? { nome } : {}), dados: new Uint8Array(Buffer.concat(partes)), cortado });
+          if (cortado) req.abort();
+        });
+        res.on('data', (parte) => {
+          if (pronto) return;
+          const cabe = parte.subarray(0, maxBytes - total);
+          partes.push(cabe);
+          total += cabe.length;
+          if (cabe.length < parte.length) entrega(true);
+        });
+        res.on('end', () => entrega(false));
+        res.on('error', () => falha(`A leitura de ${url} foi interrompida.`));
+        res.on('aborted', () => falha(`A leitura de ${url} foi interrompida.`));
+      });
+      req.end();
+    });
+  }
+
   const driver: PageDriver = {
     tabs: (): TabSummary[] => tabs.filter((t) => !t.view.webContents.isDestroyed()).map((t) => {
       const i = info(t);
@@ -427,6 +521,14 @@ export function browserModule(deps: {
     read: (id) => run(id, scripts.readText()),
 
     elements: (id) => run(id, scripts.listElements()),
+
+    describe: async (id, alvo) => {
+      const r = await run<{ erro?: string; url: string; desc: string }>(id, scripts.describeTarget(alvo && 'ref' in alvo ? { ref: refOf(alvo.ref) } : alvo && { x: Math.round(alvo.x), y: Math.round(alvo.y) }));
+      if (r.erro) throw new ToolError(r.erro);
+      return r;
+    },
+
+    addresses,
 
     click: async (id, alvo) => {
       let x: number;
@@ -496,55 +598,30 @@ export function browserModule(deps: {
     },
 
     fetch: async (id, url) => {
-      const r = await run<{ erro?: string; status: number; tipo: string; corpo: string }>(id, scripts.fetchGet(url), 35_000);
+      const r = await run<{ erro?: string; status: number; tipo: string; corpo: string; url?: string }>(id, scripts.fetchGet(url), 35_000);
       if (r.erro) throw new ToolError(`A requisição falhou: ${r.erro}. A URL precisa ser do mesmo site da aba.`);
       return r;
     },
 
     post: async (id, url, corpo, tipo) => {
       const r = await run<{ erro?: string; status: number; tipo: string; corpo: string }>(id, scripts.fetchPost(url, corpo, tipo), 65_000);
-      if (r.erro) throw new ToolError(`A consulta falhou: ${r.erro}. A URL precisa ser do mesmo site da aba.`);
+      if (r.erro) throw new ToolError(`A consulta falhou: ${r.erro}. A URL precisa ser do mesmo site da aba e responder sem redirecionar.`);
       return r;
     },
 
-    file: async (url, maxBytes): Promise<FileResponse> => {
-      const controle = new AbortController();
-      const tempo = setTimeout(() => controle.abort(), maxBytes > 20 * 1024 * 1024 ? 180_000 : 60_000);
-      try {
-        // Pela sessão do navegador (cookies do login), seguindo redirecionamentos: anexos costumam morar em outro domínio.
-        const r = await browserSession().fetch(url, { credentials: 'include', redirect: 'follow', signal: controle.signal });
-        if (!/^https?:/i.test(r.url || url)) throw new ToolError('O endereço final não é http(s).');
-        const partes: Uint8Array[] = [];
-        let total = 0;
-        let cortado = false;
-        const leitor = r.body?.getReader();
-        while (leitor) {
-          const { done, value } = await leitor.read();
-          if (done) break;
-          if (total + value.length > maxBytes) {
-            partes.push(value.subarray(0, maxBytes - total));
-            total = maxBytes;
-            cortado = true;
-            await leitor.cancel().catch(() => {});
-            break;
-          }
-          partes.push(value);
-          total += value.length;
-        }
-        const dados = new Uint8Array(total);
-        let pos = 0;
-        for (const p of partes) {
-          dados.set(p, pos);
-          pos += p.length;
-        }
-        const nome = dispositionName(r.headers.get('content-disposition'));
-        return { status: r.status, tipo: r.headers.get('content-type') ?? '', url: r.url || url, ...(nome ? { nome } : {}), dados, cortado };
-      } catch (err) {
-        if (err instanceof ToolError) throw err;
-        throw new ToolError(controle.signal.aborted ? `O arquivo demorou demais: ${url}` : `Não deu para ler ${url}: ${(err as Error).message}`);
-      } finally {
-        clearTimeout(tempo);
+    file: async (url, maxBytes, confere): Promise<FileResponse> => {
+      const fim = Date.now() + (maxBytes > 20 * 1024 * 1024 ? 180_000 : 60_000);
+      let atual = url;
+      // Pela sessão do navegador (cookies do login). Anexos costumam morar em outro domínio: cada redirecionamento é
+      // conferido antes de o pedido sair.
+      for (let salto = 0; salto <= MAX_SALTOS; salto++) {
+        const r = await getOnce(atual, maxBytes, fim - Date.now());
+        if (!r.para) return r;
+        const proximo = new URL(r.para, atual).toString();
+        await confere(proximo);
+        atual = proximo;
       }
+      throw new ToolError(`Redirecionamentos demais em ${url}.`);
     },
 
     image: (dados) => {
@@ -625,12 +702,18 @@ export function browserModule(deps: {
     const regras = cleanBrowserRules(settings().regras);
     // O agente só restringe (navegador: leitura); quem amplia (consultas, downloads) são as regras desta máquina.
     const leitura = req.permissao === 'leitura' || req.navegador.modo === 'leitura';
+    // Quem apertou Parar (ou o turno acabou) enquanto o cartão esperava: a resposta não vale mais.
+    const aprovar = async (tipo: 'download' | 'navegador', texto: string, onde: string) =>
+      (await req.aprovar?.(tipo, texto, onde)) === true && !grant.parado && grants.has(token);
     const grant: Grant = {
       id: randomUUID(), token, chatId: req.chatId, agente: req.agente, leitura, em: Date.now(), fila: Promise.resolve(),
-      ...(req.navegador.sites?.length ? { sites: req.navegador.sites } : {}),
+      // Lista vazia (ou só com sites inválidos) vai como está: nenhum site.
+      ...(req.navegador.sites ? { sites: req.navegador.sites } : {}),
+      ...(regras.internos.length ? { internos: regras.internos } : {}),
       ...(regras.consultas.length ? { consultas: regras.consultas } : {}),
       ...(regras.mascarar ? { mascarar: true } : {}),
-      ...(regras.baixar && !leitura && req.cwd && req.aprovar ? { cwd: req.cwd, aprovar: req.aprovar } : {}),
+      ...(regras.baixar && !leitura && req.cwd && req.aprovar ? { cwd: req.cwd, aprovar: (texto, pasta) => aprovar('download', texto, pasta) } : {}),
+      ...(!leitura && req.aprovar ? { confirmar: (texto, url) => aprovar('navegador', texto, url) } : {}),
     };
     grants.set(token, grant);
     changed();
@@ -685,6 +768,10 @@ export function browserModule(deps: {
       const url = addressToUrl(texto);
       if (!url) throw new Error('Endereço vazio.');
       const tab = tabFor(id) ?? createTab();
+      // A pessoa levou a aba do agente para um endereço dela: a aba passa a ser dela, e o agente não a vê mais.
+      tab.dono = undefined;
+      tab.uso = undefined;
+      for (const g of grants.values()) if (g.aba === tab.id) g.aba = undefined;
       tab.usada = true;
       tab.erro = undefined;
       ativa = tab.id;
