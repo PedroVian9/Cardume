@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { startMcpServer, type McpCallResult, type McpHost, type McpServerHandle } from './browser/mcp.ts';
 import { callCaseTool, caseInstructions, caseTools, CASE_TOOL_NAMES, type CasesScope } from './cases.ts';
 import type { McpServerSpec, PermissionLevel } from '../engine/types.ts';
+import type { Maestro, MaestroScope } from './office/maestro.ts';
 
 export const TOOLS_SERVER = 'cardume_ferramentas';
 
@@ -15,6 +16,8 @@ export interface ToolsRequest {
   permissao: PermissionLevel;
   /** Raiz da pasta de agentes com a base de casos (agente com `casos:`). */
   casos?: string;
+  /** Conversa do Maestro: as ferramentas do escritório. `aprovar` pergunta na conversa. */
+  escritorio?: { aprovar: (texto: string, signal?: AbortSignal) => Promise<boolean> };
 }
 
 /** Acesso de um turno (mesmo formato do acesso ao navegador). */
@@ -28,9 +31,10 @@ interface Grant {
   chatId: string;
   agente: string;
   casos?: CasesScope;
+  escritorio?: MaestroScope;
 }
 
-export function agentToolsModule(deps: { version: string }) {
+export function agentToolsModule(deps: { version: string; maestro?: () => Maestro | undefined }) {
   const grants = new Map<string, Grant>();
   let server: Promise<McpServerHandle> | undefined;
 
@@ -39,10 +43,12 @@ export function agentToolsModule(deps: { version: string }) {
     version: deps.version,
     auth: (token) => grants.get(token),
     instructions: (g) => instructionsFor(g),
-    tools: (g) => (g.casos ? caseTools(g.casos) : []),
-    call: async (g, nome, args): Promise<McpCallResult> => {
+    tools: (g) => [...(g.casos ? caseTools(g.casos) : []), ...(g.escritorio ? deps.maestro?.()?.tools(g.escritorio) ?? [] : [])],
+    call: async (g, nome, args, signal): Promise<McpCallResult> => {
       try {
         if (CASE_TOOL_NAMES.includes(nome) && g.casos) return callCaseTool(g.casos, nome, args);
+        const maestro = g.escritorio && deps.maestro?.();
+        if (maestro) return await maestro.call({ ...g.escritorio!, signal }, nome, args);
         throw new Error(`Ferramenta não liberada: ${nome}`);
       } catch (err) {
         return { content: [{ type: 'text', text: (err as Error).message || 'Erro na ferramenta.' }], isError: true };
@@ -64,13 +70,14 @@ export function agentToolsModule(deps: { version: string }) {
 
   /** Acesso do turno; undefined quando o agente não tem nenhuma dessas ferramentas. */
   async function access(req: ToolsRequest): Promise<ToolsAccess | undefined> {
-    if (!req.casos) return undefined;
+    if (!req.casos && !(req.escritorio && deps.maestro?.())) return undefined;
     const srv = await ensureServer();
     const token = randomBytes(24).toString('hex');
     const grant: Grant = {
       chatId: req.chatId,
       agente: req.agente,
-      casos: { raiz: req.casos, leitura: req.permissao === 'leitura', autor: req.agente },
+      ...(req.casos ? { casos: { raiz: req.casos, leitura: req.permissao === 'leitura', autor: req.agente } } : {}),
+      ...(req.escritorio ? { escritorio: { chatId: req.chatId, permissao: req.permissao, aprovar: req.escritorio.aprovar } } : {}),
     };
     grants.set(token, grant);
     const nomes = host.tools(grant).map((t) => t.name).join(', ');

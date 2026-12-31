@@ -98,6 +98,9 @@ export function claudePermissionArgs(level: PermissionLevel, allowed: string[] =
   }
 }
 
+/** Quanto uma ferramenta do Cardume pode levar: mais que a espera de uma aprovação. */
+export const MCP_TIMEOUT_MS = 150_000;
+
 /**
  * `--mcp-config` dos servidores do Cardume: o token entra pelo `${VAR}` do cabeçalho, lido do ambiente do CLI.
  * `ask`: com o servidor local das ferramentas `perguntar` e `plano` (ask.ts), na mesma configuração.
@@ -106,7 +109,8 @@ export function claudeMcpConfig(servers: McpServerSpec[], ask = false): string {
   return JSON.stringify({
     mcpServers: {
       ...Object.fromEntries(servers.map((s) => [mcpName(s.name), {
-        type: 'http', url: s.url, headers: { Authorization: `Bearer \${${mcpTokenEnv(s.name)}}` },
+        // Sem isto o Claude Code desiste em 60 s, com o cartão de aprovação (2 minutos) ainda aberto.
+        type: 'http', url: s.url, timeout: MCP_TIMEOUT_MS, headers: { Authorization: `Bearer \${${mcpTokenEnv(s.name)}}` },
       }])),
       ...(ask ? { [ASK_SERVER]: askMcpServer() } : {}),
     },

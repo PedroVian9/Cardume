@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ANG_STEP, depthOf, normAngle, project, stageBounds, TH, TW, unproject, viewAt, ZH } from '../src/renderer/src/lib/office-iso.ts';
+import { ANG_STEP, buildSprite, depthOf, normAngle, project, stageBounds, TH, TW, unproject, viewAt, ZH } from '../src/renderer/src/lib/office-iso.ts';
+import { model } from '../src/renderer/src/components/office/furniture.ts';
+import { FURNITURE, type FurnitureId } from '../src/shared/office-layout.ts';
 
 const W = 21, H = 18;
 const perto = (a: number, b: number, msg?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${msg ?? ''} ${a} != ${b}`);
@@ -45,4 +47,24 @@ test('quem está mais embaixo na tela fica na frente, em qualquer ângulo', () =
     for (const p of ps) for (const q of ps) if (p.s > q.s + 0.01) assert.ok(p.d > q.d, `${a}°`);
   }
   assert.deepEqual([normAngle(-15), normAngle(360), normAngle(52)], [345, 0, 45]);
+});
+
+test('nenhum móvel tem caixas que se atravessam: sem ordem de pintura, uma sai por cima da outra', () => {
+  for (const [tipo, spec] of Object.entries(FURNITURE)) {
+    const caixas = model(tipo as FurnitureId, { cor: spec.cores[0]!, tela: '#ffffff' }).filter((p) => p.t === 'b');
+    caixas.forEach((a, i) => caixas.slice(i + 1).forEach((b) => {
+      const junto = Math.min(Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y), Math.min(a.z + a.h, b.z + b.h) - Math.max(a.z, b.z));
+      assert.ok(junto < 0.07, `${tipo}: duas caixas entram ${junto.toFixed(2)} uma na outra`);
+    }));
+  }
+});
+
+test('um monitor em cima da divisa de dois quadrados não é coberto pelo tampo do vizinho', () => {
+  const tampo = { t: 'b', x: 0.06, y: 1.06, z: 0.35, w: 1.88, d: 0.82, h: 0.07, c: '#00ff00' } as const, monitor = { t: 'b', x: 0.4, y: 1.4, z: 0.52, w: 0.92, d: 0.06, h: 0.46, c: '#ff0000' } as const;
+  const vermelho = (f: string) => parseInt(f.slice(1, 3), 16) > parseInt(f.slice(3, 5), 16);
+  for (const rot of [0, 1, 2, 3] as const) for (const [flat, fi] of [[true, 0], [false, 0], [false, 45], [false, 75]] as const) {
+    const fatias = buildSprite([tampo, monitor], 2, 2, rot, flat, fi);
+    assert.equal(fatias.length, 2);
+    for (const f of fatias) assert.ok(vermelho(f.shapes.at(-1)!.f), `rot ${rot}, ${flat ? 'de cima' : `${fi}°`}: a parte do monitor neste quadrado vem depois do tampo`);
+  }
 });

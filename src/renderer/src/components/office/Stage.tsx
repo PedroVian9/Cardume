@@ -1,10 +1,12 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  AlarmClock, Brain, Building2, DoorOpen, FileText, FolderCheck, Globe, Heart, ListChecks, MessageCircleQuestion, MessageSquare, Moon, Move, PenLine, Plus, Search, ShieldQuestion, Sparkle, Terminal, TriangleAlert, Trophy, Users, Wrench,
+  AlarmClock, Brain, Building2, DoorOpen, FileText, FolderCheck, Globe, Heart, ListChecks, MessageCircleQuestion, MessageSquare, Moon, Move, PenLine, Plus, Search, ShieldQuestion, Sparkle, Terminal, TriangleAlert, Trophy, Users, Workflow, Wrench,
 } from 'lucide-react';
 import { ACTIVITY_LABEL, type AgentKey, type DailyLive, type OfficeActivity, type OfficeDay, type OfficeEvent, type OfficeSettings, type Tournament } from '../../../../shared/office';
-import { footprint, FURNITURE, isDesk, itemPoint, MAX_SPACES, roomsOf, spaceAt, spacesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect, type Space } from '../../../../shared/office-layout';
+import { footprint, FURNITURE, isDesk, isTable, itemPoint, MAX_SPACES, roomsOf, spaceAt, spacesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect, type Space } from '../../../../shared/office-layout';
 import { originShift, passages, SIDES, type Side } from '../../../../shared/office-spaces';
+import type { MaestroAction } from '../../../../shared/office-maestro';
+import { Batuta, BatutaChao } from './Batuta';
 import { depthOf, normAngle, outline, project, stageBounds, unproject, viewAt, WALL, zIndex, type View } from '@/lib/office-iso';
 import { statusText, STATUS_COLOR, useOfficeEvent, type OfficeAgent } from '@/lib/office';
 import { play } from '@/lib/office-sound';
@@ -17,6 +19,7 @@ import { CAIXA, Crew, DOING_LABEL, type Scene } from './crew';
 import type { Editor, Grip, NewSpace } from './editor';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../ui/menu';
 import { Overlay, Vivos } from './Scene';
+import { CAIXA_CARRO, doTrilho, FLOW_COR, type Trilho } from './trilho';
 
 export const ACT_COLOR: Record<OfficeActivity, string> = {
   pensando: '#a585ff', comando: '#31cf76', arquivo: '#5aa9ff', lendo: '#8fd3ff', busca: '#ffd23f', web: '#17b3a3', plano: '#ff9ac1', delegando: '#ff9a3d', ferramenta: '#c0a6ff', escrevendo: '#f0f0f0',
@@ -37,6 +40,8 @@ export interface StageHandle {
   /** Vai para um ângulo: 0 é de frente. */
   face: (ang: number) => void;
   zoom: (f: number) => void;
+  /** A sala no meio da tela, se a pessoa chegou perto. */
+  look: () => string | undefined;
 }
 interface Link { de: AgentKey; para: AgentKey; cor: string }
 interface Fx { id: number; tipo: 'confete' | 'grande' | 'voa' | 'solta'; k: AgentKey; para?: AgentKey; icone?: ReactNode; texto?: string; cor?: string }
@@ -45,10 +50,17 @@ interface Props {
   layout: OfficeLayout;
   agentes: OfficeAgent[];
   ajustes: OfficeSettings;
+  /** Quanto falta para o agendamento de cada um, só quando está perto. */
+  horas: Record<AgentKey, string>;
   daily?: DailyLive;
   torneio?: Tournament;
   reunidos: AgentKey[];
   links: Link[];
+  /** Workflows em andamento: o trilho no chão e o carrinho com o trabalho. */
+  trilhos: Trilho[];
+  /** Quem recebe o trabalho em seguida e a cor do workflow. */
+  proximos: Record<AgentKey, string>;
+  onFlow: (chatId: string) => void;
   /** O que cada um diz agora (daily, reunião, fim da resposta). */
   falas: Record<AgentKey, string>;
   dia: OfficeDay;
@@ -62,6 +74,8 @@ interface Props {
   onFurniture: (i: OfficeItem) => void;
   onPaper: () => void;
   editor: Editor;
+  /** O que o Maestro acabou de fazer. */
+  maestro?: MaestroAction;
   /** Replay: sem festa nem sons dos acontecimentos de verdade. */
   replay?: boolean;
   /** Espaço ocupado por painéis à direita. */
@@ -277,6 +291,11 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
     turn: (n) => { const p = viewRef.current.flat ? 90 : 45; gira((n > 0 ? Math.floor(angRef.current / p) + 1 : Math.ceil(angRef.current / p) - 1) * p); },
     face: gira,
     zoom: (f) => { livreRef.current = true; zoomAt(f); },
+    look: () => {
+      if (!livreRef.current) return undefined;
+      const c = cam.current, q = unproject(viewRef.current, ((tam.current.w - margem.current) / 2 - c.tx) / c.tz, (tam.current.h / 2 - c.ty) / c.tz);
+      return spaceAt(layoutRef.current, q.x, q.y)?.id;
+    },
   }), [fit, goto, zoomAt, gira, foca]);
 
   // Outro ângulo ou outra planta: o que estava no meio da tela continua no meio. Depois, se a pessoa não moveu a câmera, tudo cabe.
@@ -312,11 +331,11 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
   }, [fit, zoomAt, paint, cenografia]);
 
   // ------------------------------------------------------------------ equipe
-  const cena: Scene = { agentes, ajustes, daily: p.daily, torneio: p.torneio, reunidos: p.reunidos, pausado: editor.ativo };
+  const cena: Scene = { agentes, ajustes, daily: p.daily, torneio: p.torneio, reunidos: p.reunidos, proximos: Object.keys(p.proximos), pausado: editor.ativo };
   const cenaRef = useRef(cena);
   cenaRef.current = cena;
   useEffect(() => { crew.current.setQuiet(calmo || editor.ativo); }, [calmo, editor.ativo]);
-  useEffect(() => { crew.current.direct(cenaRef.current); }, [agentes, ajustes, p.daily, p.torneio, p.reunidos, layout, editor.ativo]);
+  useEffect(() => { crew.current.direct(cenaRef.current); }, [agentes, ajustes, p.daily, p.torneio, p.reunidos, p.proximos, layout, editor.ativo]);
   useEffect(() => {
     let quadro = 0;
     crew.current.onChange = () => { quadro ||= requestAnimationFrame(() => { quadro = 0; bate((n) => n + 1); }); };
@@ -475,7 +494,15 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
     const k = e.agente;
     const festeja = ajustes.comemoracoes && !calmo;
     if (e.tipo === 'ok' && k) { play('pronto'); if (festeja) { comemora(k); solta({ tipo: 'confete', k }); } } else if (e.tipo === 'erro' && k) { play('erro'); if (ajustes.reacoes) solta({ tipo: 'solta', k, icone: <TriangleAlert />, cor: '#ff6069' }); } else if (e.tipo === 'espera') play('chamado');
-    else if (e.tipo === 'agenda' && k && ajustes.despertador) { play('sino'); solta({ tipo: 'solta', k, icone: <AlarmClock />, cor: '#ffd23f', texto: e.titulo }, 3200); } else if ((e.tipo === 'entrega' || e.tipo === 'pedido' || e.tipo === 'revisao') && k && e.para && ajustes.entregas) { play('papel'); if (!calmo) solta({ tipo: 'voa', k, para: e.para }, 1700); } else if (e.tipo === 'tarefa' && k) { if (ajustes.reacoes) solta({ tipo: 'solta', k, icone: <Sparkle />, cor: '#a585ff', texto: `+${e.n ?? 0} XP` }, 2600); } else if (e.tipo === 'projeto') { play('festa'); if (festeja) agentes.filter((a) => a.live.estado === 'livre').forEach((a) => comemora(a.chave)); if (festeja && k) solta({ tipo: 'grande', k }, 3000); } else if (e.tipo === 'torcida' && k) { play('palmas'); if (festeja) comemora(k); solta({ tipo: 'solta', k, icone: <Heart fill="currentColor" />, cor: '#ff6f91' }); } else if (e.tipo === 'daily' || e.tipo === 'reuniao') play('sino');
+    else if (e.tipo === 'agenda' && k && ajustes.despertador) { play('sino'); solta({ tipo: 'solta', k, icone: <AlarmClock />, cor: '#ffd23f', texto: e.titulo }, 3200); } else if ((e.tipo === 'entrega' || e.tipo === 'pedido' || e.tipo === 'revisao') && k && e.para && ajustes.entregas) { play('papel'); // Num workflow quem leva é o carrinho.
+      if (!calmo && !(e.tipo === 'entrega' && trilhos.some((t) => t.estado === 'rodando' && doTrilho(t).includes(k) && doTrilho(t).includes(e.para!)))) solta({ tipo: 'voa', k, para: e.para }, 1700); } else if (e.tipo === 'tarefa' && k) { if (ajustes.reacoes) solta({ tipo: 'solta', k, icone: <Sparkle />, cor: '#a585ff', texto: `+${e.n ?? 0} XP` }, 2600); } else if (e.tipo === 'projeto') { play('festa'); if (festeja) agentes.filter((a) => a.live.estado === 'livre').forEach((a) => comemora(a.chave)); if (festeja && k) solta({ tipo: 'grande', k }, 3000); } else if (e.tipo === 'torcida' && k) { play('palmas'); if (festeja) comemora(k); solta({ tipo: 'solta', k, icone: <Heart fill="currentColor" />, cor: '#ff6f91' }); } else if (e.tipo === 'daily' || e.tipo === 'reuniao') play('sino');
+    else if (e.tipo === 'workflow' && k) {
+      // Todo mundo que participou comemora junto.
+      const t = p.trilhos.find((x) => x.nome === e.titulo && x.estado === 'pronto');
+      play('festa');
+      solta({ tipo: 'solta', k, icone: <Workflow />, cor: t?.cor ?? '#a585ff', texto: 'Workflow pronto' }, 3200);
+      if (festeja) { solta({ tipo: 'grande', k }, 3000); for (const q of new Set(t ? doTrilho(t) : [k])) comemora(q); }
+    }
     else if (e.tipo === 'torneio' && k) { play('festa'); solta({ tipo: 'solta', k, icone: <Trophy />, cor: '#ffd23f' }, 3200); if (festeja) { comemora(k); solta({ tipo: 'grande', k }, 3000); } }
   });
 
@@ -502,7 +529,7 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
     const livre = !(passa.current.alvo as Element | null)?.closest?.('[data-ui],[data-bot]') && (!editor.ativo || editor.tool.tipo === 'mover');
     const i = livre ? movelSob({ clientX: passa.current.x, clientY: passa.current.y }) : undefined;
     const a = i?.agente ? porChave.get(i.agente) : undefined;
-    const dica = !i || editor.ativo ? '' : a ? `${a.titulo} · ${statusText(a)}` : FURNITURE[i.tipo].nome;
+    const dica = !i || editor.ativo ? '' : a ? `${a.titulo} · ${statusText(a)}` : isTable(i.tipo) ? (i.central ? 'Mesa central: daily de todas as equipes' : `${FURNITURE[i.tipo].nome}: daily`) : FURNITURE[i.tipo].nome;
     if (el.title !== dica) el.title = dica;
     el.style.cursor = i ? (editor.ativo ? 'move' : 'pointer') : '';
   };
@@ -549,6 +576,9 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
   onSelectRef.current = p.onSelect; onOpenChatRef.current = p.onOpenChat;
   const escolhe = useCallback((k: AgentKey) => { if (!suprime.current) { play('clique'); onSelectRef.current(k); } }, []);
   const abreChat = useCallback((id: string) => onOpenChatRef.current(id), []);
+  const onFlowRef = useRef(p.onFlow);
+  onFlowRef.current = p.onFlow;
+  const abreFluxo = useCallback((id: string) => { play('papel'); onFlowRef.current(id); }, []);
 
   // ------------------------------------------------------------------ o que cada móvel mostra
   const porChave = useMemo(() => new Map(agentes.map((a) => [a.chave, a])), [agentes]);
@@ -577,7 +607,8 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
   // O cenário só é montado e pintado de novo quando algo nele muda.
   const moveisKey = moveis.map((m) => `${m.tela ?? ''},${m.equipe ?? ''},${m.ligado ? 1 : ''}${m.escolhido ? 'e' : ''}${m.ruim ? 'r' : ''}${m.fantasma ? `f${m.item.x},${m.item.y},${m.item.rot},${m.item.tipo},${m.item.cor},${m.item.modelo}` : ''}`).join('|');
   const moveisFixos = useMemo(() => moveis, [itens, moveisKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cenaAgora = useMemo(() => montaCena({ layout, view, times: timesFixos, moveis: moveisFixos, dia: p.dia, luz: p.luz, tempo: ajustes.tempo, grade: editor.ativo }), [layout, view, timesFixos, moveisFixos, p.dia, p.luz, ajustes.tempo, editor.ativo]);
+  const trilhos = editor.ativo ? SEM_TRILHOS : p.trilhos;
+  const cenaAgora = useMemo(() => montaCena({ trilhos, layout, view, times: timesFixos, moveis: moveisFixos, dia: p.dia, luz: p.luz, tempo: ajustes.tempo, grade: editor.ativo }), [trilhos, layout, view, timesFixos, moveisFixos, p.dia, p.luz, ajustes.tempo, editor.ativo]);
   const pintada = useRef<Cena>(undefined);
   if (cenario.current !== cenaAgora) { cenario.current = cenaAgora; pintado.current.sujo = true; }
   useLayoutEffect(() => {
@@ -593,6 +624,9 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
     pintaLinhas();
     acorda.current();
   }, [cenaAgora, layout, view, cenografia, retoca, pintaPet, pintaLinhas]);
+  // Depois do cenário: o carrinho usa a vista e a planta novas.
+  const trilhosEm = useRef(layout);
+  useLayoutEffect(() => { crew.current.carros.manda(trilhos, calmo || trilhosEm.current !== layout); trilhosEm.current = layout; }, [trilhos, layout, calmo]);
   const brilhos = useMemo(() => itens.flatMap((i) => {
     if (i.tipo === 'luminaria') return [{ id: i.id, cor: i.cor ?? '#f3d9a4', r: 150, f: 0.16 + noite * 0.28, ...ponto(view, i, 0.5, 0.5, 1.2) }];
     if (i.tipo === 'fliperama' || i.tipo === 'maquina') return [{ id: i.id, cor: i.cor ?? '#7c4dff', r: 90, f: 0.1 + noite * 0.22, ...ponto(view, i, 0.5, 0.9, 0.8) }];
@@ -641,6 +675,7 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
           </div>
         )}
 
+        <BatutaChao view={view} layout={layout} acao={p.maestro} />
         {ajustes.linhas && !editor.ativo && (
           <Overlay view={view} z={70_000}>
             {p.links.map((l) => (
@@ -650,6 +685,7 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
           </Overlay>
         )}
 
+        {trilhos.map((t) => !t.previa && <Carrinho key={t.id} t={t} crew={crew.current} calmo={calmo} onAbre={abreFluxo} />)}
         {agentes.map((a) => {
           const mostra = Math.min(a.live.ajudantes.length, 4, ajudaResta);
           ajudaResta -= mostra;
@@ -666,9 +702,10 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
           {(espacos.length > 1 || editor.gizmos) && (editor.ativo ? espacos : roomsOf(layout)).map((e) => <SpaceSign key={e.id} e={e} view={view} on={editor.tool.tipo === 'ligar' ? editor.tool.de === e.id : editor.gizmos && editor.espaco?.id === e.id}
             onGrip={editor.gizmos ? () => { alcaDown.current = { id: e.id }; } : undefined} onClick={() => { if (editor.tool.tipo === 'ligar') editor.ligaEm(e.id); else if (!suprime.current) foca(e.id); }} liga={editor.tool.tipo === 'ligar'} />)}
           {!editor.ativo && agentes.map((a) => (
-            <Tag key={a.chave} a={a} crew={crew.current} ajustes={ajustes} selecionado={p.selecionado === a.chave} fala={p.falas[a.chave]} fazendo={DOING_LABEL[crew.current.doing(a.chave) ?? 'mesa']} junto={['daily', 'reuniao'].includes(crew.current.doing(a.chave) ?? '')}
+            <Tag key={a.chave} a={a} crew={crew.current} ajustes={ajustes} selecionado={p.selecionado === a.chave} fala={p.falas[a.chave]} hora={p.horas[a.chave]} proximo={p.proximos[a.chave]} fazendo={DOING_LABEL[crew.current.doing(a.chave) ?? 'mesa']} junto={['daily', 'reuniao'].includes(crew.current.doing(a.chave) ?? '')}
               onPick={escolhe} onOpenChat={abreChat} />
           ))}
+          <Batuta view={view} layout={layout} acao={p.maestro} calmo={calmo} />
           {fx.map((f) => <Effect key={f.id} f={f} crew={crew.current} />)}
         </div>
       </div>
@@ -692,6 +729,7 @@ export const Stage = memo(forwardRef<StageHandle, Props>(function Stage(p, ref) 
 const SOM: Partial<Record<FurnitureId, Parameters<typeof play>[0]>> = {
   cafeteira: 'cafe', fliperama: 'jogo', 'pingue-pongue': 'jogo', dardos: 'dardo', aquario: 'agua', bebedouro: 'agua', geladeira: 'porta', microondas: 'sino', maquina: 'porta', cabine: 'porta', impressora: 'papel', estante: 'papel', mural: 'papel', quadro: 'papel', relogio: 'sino', 'cama-pet': 'bicho', tigela: 'bicho',
 };
+const SEM_TRILHOS: Trilho[] = [];
 const TV = ['#3a2f7a', '#17567a', '#7a2f5a', '#2f6a4a'];
 const telaDe = (a: OfficeAgent): string | undefined => (a.live.estado === 'livre' ? undefined : a.live.estado === 'trabalhando' ? ACT_COLOR[a.live.atividade ?? 'pensando'] : STATUS_COLOR[a.live.estado]);
 function ponto(v: View, i: OfficeItem, x: number, y: number, z: number) { const q = itemPoint(i, x, y); const [sx, sy] = project(v, q.x, q.y, z); return { x: sx, y: sy }; }
@@ -723,8 +761,8 @@ const Body = memo(function Body({ a, crew, apagado, selecionado, ajudantes, fest
   );
 });
 
-const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, junto, onPick, onOpenChat }: {
-  a: OfficeAgent; crew: Crew; ajustes: OfficeSettings; selecionado: boolean; fala?: string; fazendo?: string; /** Numa roda (daily, reunião): só quem fala mostra o nome, para as placas não se cobrirem. */ junto?: boolean; onPick: (k: AgentKey) => void; onOpenChat: (id: string) => void;
+const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, hora, proximo, fazendo, junto, onPick, onOpenChat }: {
+  a: OfficeAgent; crew: Crew; ajustes: OfficeSettings; selecionado: boolean; fala?: string; /** Agendamento perto de começar. */ hora?: string; /** Recebe o trabalho de um workflow em seguida: a cor dele. */ proximo?: string; fazendo?: string; /** Numa roda (daily, reunião): só quem fala mostra o nome, para as placas não se cobrirem. */ junto?: boolean; onPick: (k: AgentKey) => void; onOpenChat: (id: string) => void;
 }) {
   const anexa = useCallback((el: HTMLDivElement | null) => crew.attach(a.chave, 'tag', el), [crew, a.chave]);
   const l = a.live;
@@ -732,7 +770,7 @@ const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, ju
   return (
     <div ref={anexa} className="of-placa group/tag absolute left-0 top-0" style={{ zIndex: l.espera || a.respondeu ? 82_000 : selecionado || fala ? 81_000 : 80_000 }}>
       {/* O que pede a sua atenção continua legível com a planta inteira na tela. */}
-      <div data-ui className="absolute bottom-0 left-0 flex w-max flex-col items-center gap-1" style={{ transform: `translateX(-50%) scale(var(${l.espera || a.respondeu ? '--placa' : '--inv'}))`, transformOrigin: '50% 100%' }}>
+      <div data-ui className="pointer-events-none absolute bottom-0 left-0 flex w-max flex-col items-center gap-1 *:pointer-events-auto" style={{ transform: `translateX(-50%) scale(var(${l.espera || a.respondeu ? '--placa' : '--inv'}))`, transformOrigin: '50% 100%' }}>
         {l.espera && ajustes.placas ? (
           <button onClick={() => onOpenChat(l.espera!.chatId)} title="Abrir a conversa" className="of-chama flex items-center gap-1.5 rounded-lg bg-warning py-1 pl-1.5 pr-2 text-xs font-semibold text-[#231300] shadow-lg shadow-black/40 [&_svg]:size-3.5">
             {l.espera.tipo === 'aprovacao' ? <ShieldQuestion /> : <MessageCircleQuestion />}{l.espera.tipo === 'aprovacao' ? 'Aprovar?' : 'Responder'}{l.espera.n > 1 && <span className="rounded-full bg-black/20 px-1.5">{l.espera.n}</span>}
@@ -744,10 +782,14 @@ const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, ju
             {ACT_ICON[at]}
             <span className={cn('text-text', !selecionado && 'max-w-0 overflow-hidden whitespace-nowrap transition-[max-width] duration-300 group-hover/tag:max-w-[160px]')}>{ACTIVITY_LABEL[at]}</span>
             {l.total ? <span className="tabular-nums text-text-muted">{l.feitas ?? 0}/{l.total}</span> : <span className="of-pontos flex gap-[2px]"><i /><i /><i /></span>}
+            {l.rodando > 1 && <span className="whitespace-nowrap text-text">{l.rodando} trabalhos</span>}
+            {!!l.fila && <span className="whitespace-nowrap" style={{ color: FLOW_COR.fila }}>+{l.fila} na fila</span>}
           </span>
         ) : a.respondeu ? (
           <button onClick={() => onOpenChat(a.respondeu!)} title={`Ler a resposta de ${a.titulo}`} className="pop flex items-center gap-1.5 rounded-lg bg-success py-1 pl-1.5 pr-2 text-xs font-semibold text-[#04220f] shadow-lg shadow-black/40 hover:brightness-110 [&_svg]:size-3.5"><MessageSquare />Respondeu</button>
-        ) : l.estado === 'falhou' ? <span className="rounded-full bg-danger/90 p-1 text-white [&_svg]:size-3"><TriangleAlert /></span>
+        ) : proximo && l.estado === 'livre' ? <span className="pointer-events-none! flex items-center gap-1 rounded-full bg-[rgb(20_18_30/0.86)] px-1.5 py-1 text-[11px] font-medium leading-3 shadow-md shadow-black/40 [&_svg]:size-3" style={{ color: proximo }}><Workflow />É o próximo</span>
+        : hora && l.estado !== 'falhou' ? <span className="pointer-events-none! flex items-center gap-1 rounded-full bg-[rgb(20_18_30/0.86)] px-1.5 py-1 text-[11px] font-medium leading-3 tabular-nums text-[#ffd23f] shadow-md shadow-black/40 [&_svg]:size-3"><AlarmClock />{hora}</span>
+        : l.estado === 'falhou' ? <span className="rounded-full bg-danger/90 p-1 text-white [&_svg]:size-3"><TriangleAlert /></span>
           : ajustes.humores && l.humor === 'dormindo' ? <span className="of-boia flex items-center gap-0.5 text-[11px] font-bold text-[#b9c6ff] [&_svg]:size-3"><Moon fill="currentColor" />z z</span>
             : ajustes.humores && l.humor === 'aliviado' ? <span className="of-boia text-[#ffd23f] [&_svg]:size-3.5"><Sparkle fill="currentColor" /></span>
               : selecionado && fazendo ? <span className="rounded-full bg-[rgb(20_18_30/0.86)] px-2 py-1 text-[11px] font-medium leading-3 text-text-secondary">{fazendo}</span> : null}
@@ -759,6 +801,31 @@ const Tag = memo(function Tag({ a, crew, ajustes, selecionado, fala, fazendo, ju
           </button>
         )}
       </div>
+    </div>
+  );
+});
+
+/** O carrinho de uma execução: leva a pasta do trabalho de mesa em mesa. Clicar abre os passos. */
+const Carrinho = memo(function Carrinho({ t, crew, calmo, onAbre }: { t: Trilho; crew: Crew; calmo: boolean; onAbre: (id: string) => void }) {
+  const anexa = useCallback((el: HTMLDivElement | null) => crew.carros.attach(t.id, 'el', el), [crew, t.id]);
+  const anexaTapa = useCallback((el: HTMLCanvasElement | null) => crew.carros.attach(t.id, 'tapa', el), [crew, t.id]);
+  const aviso = t.estado === 'esperando' ? { cor: FLOW_COR.espera, d: 'M-2.2-1.6C-2.2-4.6 2.2-4.6 2.2-1.7C2.2 0 0 0 0 1.6M0 4V4.1' } : t.estado === 'erro' ? { cor: FLOW_COR.erro, d: 'M0-4V.8M0 3.8V3.9' } : t.estado === 'pronto' ? { cor: FLOW_COR.feito, d: 'M-3.2.2L-.8 2.6L3.4-2.4' } : undefined;
+  return (
+    <div ref={anexa} className="absolute left-0 top-0" style={{ display: 'none' }}>
+      <span aria-hidden className="absolute -left-[17px] -top-[6px] h-3 w-[34px] rounded-full bg-black/40 blur-[2px]" />
+      <button data-ui onClick={() => onAbre(t.id)} aria-label={`Workflow ${t.nome}, passo ${t.atual + 1} de ${t.total}`} title={t.porque ? `${t.titulo}: ${t.porque}` : `${t.titulo} · passo ${t.atual + 1} de ${t.total}`} className="absolute -left-[22px] -top-[42px]">
+        <svg width="44" height="46" viewBox="-22 -42 44 46" className="block">
+          <g style={{ transform: 'scaleX(var(--vira, 1))' }}>
+            <path d="M-14-9L-18-25H-21" fill="none" stroke="#c9ced8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M-15-14H16L13-6H-13Z" fill={t.cor} /><path d="M-15-14H16L15.2-11.8H-14.4Z" fill="#fff" opacity=".45" />
+            <circle cx="-8" cy="-3" r="3.4" fill="#17141f" stroke="#c9ced8" strokeWidth="1.5" /><circle cx="9" cy="-3" r="3.4" fill="#17141f" stroke="#c9ced8" strokeWidth="1.5" />
+          </g>
+          <g className={calmo || t.fila || t.estado !== 'rodando' ? undefined : 'of-boia'}><path d="M-10-31H-3L-1-28.5H11V-15H-10Z" fill="#c98d17" /><path d="M-7-33H8V-18H-7Z" fill="#f5f1e6" /><path d="M-4-29.5H5M-4-26.5H3" stroke="#a8a294" strokeWidth="1.4" /><path d="M-12-24.5H12L10.5-14H-10.5Z" fill="#efb428" /></g>
+          {t.fila && <g transform="translate(10 -33)"><rect x="-10.5" y="-7.5" width="21" height="15" rx="7.5" fill={FLOW_COR.fila} stroke="#17141f" strokeWidth="1.8" /><text y="3.8" textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#10131f">{t.fila}º</text></g>}
+          {aviso && <g transform="translate(12 -32)"><circle r="8.2" fill={aviso.cor} stroke="#17141f" strokeWidth="1.8" /><path d={aviso.d} fill="none" stroke="#17141f" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></g>}
+        </svg>
+      </button>
+      <canvas ref={anexaTapa} aria-hidden className="pointer-events-none absolute" style={{ left: CAIXA_CARRO.x, top: CAIXA_CARRO.y, width: CAIXA_CARRO.w, height: CAIXA_CARRO.h, display: 'none' }} />
     </div>
   );
 });
@@ -916,7 +983,8 @@ function Minimap({ layout, view, crew, agentes, cam, box, margem, onGo }: {
   return (
     <svg data-ui role="img" aria-label="Mapa do escritório" width={layout.largura * k} height={layout.altura * k} viewBox={`0 0 ${layout.largura} ${layout.altura}`}
       onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onGo((e.clientX - r.left) / k, (e.clientY - r.top) / k); }}
-      className="of-vidro absolute bottom-3 left-3 cursor-pointer overflow-hidden rounded-lg">
+      // Sem largura para os dois, o mapa fica acima da barra de baixo.
+      className={cn('of-vidro absolute left-3 cursor-pointer overflow-hidden rounded-lg', el && el.clientWidth - margem.current < 1140 ? 'bottom-[68px]' : 'bottom-3')}>
       {parado}
       {canto && <polygon points={canto} fill="#ffffff0d" stroke="#ffffff66" strokeWidth={1.2 / k} />}
       {agentes.map((a) => { const x = crew.actors.get(a.chave); return x && !Number.isNaN(x.x) ? <circle key={a.chave} cx={x.x} cy={x.y} r={3.2 / k} fill={a.live.estado === 'livre' ? '#31cf76' : STATUS_COLOR[a.live.estado]} stroke="#141220" strokeWidth={1 / k} /> : null; })}

@@ -102,13 +102,14 @@ test('motor: servidor MCP do Cardume vai com o token só no ambiente', () => {
     assert.ok(!cmd.args.join(' ').includes('segredo-do-turno'), 'o token não vai na linha de comando');
     assert.equal(cmd.env[env], 'segredo-do-turno');
     const config = JSON.parse(cmd.args[cmd.args.indexOf('--mcp-config') + 1]!);
-    assert.deepEqual(config.mcpServers.cardume_navegador, { type: 'http', url: server.url, headers: { Authorization: `Bearer \${${env}}` } });
+    assert.deepEqual(config.mcpServers.cardume_navegador, { type: 'http', url: server.url, timeout: 150_000, headers: { Authorization: `Bearer \${${env}}` } });
   }
   const comandos = claudeAdapter.buildCommand({ ...base, permission: 'comandos' });
   const i = comandos.args.indexOf('--allowedTools');
   assert.deepEqual(comandos.args.slice(i + 1, i + 4), ['Bash', 'PowerShell', 'mcp__cardume_navegador']);
   assert.ok(!claudeAdapter.buildCommand({ ...base, permission: 'total' }).args.includes('--allowedTools'));
   assert.equal(claudeMcpConfig([server]).includes('segredo'), false);
+  assert.ok(JSON.parse(claudeMcpConfig([server])).mcpServers[server.name.replace(/-/g, '_')]?.timeout > 120_000, 'espera mais que o cartão de aprovação');
 
   // sem servidores, o comando fica como antes
   const sem = claudeAdapter.buildCommand({ engine: 'claude', prompt: 'oi', cwd: '.', permission: 'editar' });

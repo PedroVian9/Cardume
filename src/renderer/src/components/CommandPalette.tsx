@@ -58,7 +58,7 @@ export function CommandPalette({ open, onOpenChange, projects, chats, agentChats
     const add = (xs: Item[]) => out.push(...xs.slice(0, q ? MAX_POR_GRUPO : 5));
 
     if (!q) add([{ id: 'novo', grupo: 'Ações', icon: <Plus />, titulo: 'Nova sessão', sub: 'Ctrl+N', go: { tab: 'projetos', novo: true } }]);
-    add(([['Escritório virtual', undefined], ['Quadro de tarefas', 'quadro'], ['Equipes de agentes', 'equipes'], ['Reuniões e grupos', 'conversas'], ['Jornal do dia', 'jornal']] as const).filter(([t]) => (q ? has(t) : !t.includes(' de ') && t !== 'Jornal do dia' && t !== 'Reuniões e grupos')).map(([titulo, officeTela]) => ({ id: `o:${titulo}`, grupo: 'Escritório', icon: <Building2 />, titulo, go: { tab: 'escritorio', officeTela } as Selection })));
+    add(([['Escritório virtual', undefined], ['Quadro de tarefas', 'quadro'], ['Daily das equipes', 'daily'], ['Equipes de agentes', 'equipes'], ['Reuniões e grupos', 'conversas'], ['Jornal do dia', 'jornal']] as const).filter(([t]) => (q ? has(t) : !t.includes(' de ') && t !== 'Jornal do dia' && t !== 'Reuniões e grupos')).map(([titulo, officeTela]) => ({ id: `o:${titulo}`, grupo: 'Escritório', icon: <Building2 />, titulo, go: { tab: 'escritorio', officeTela } as Selection })));
     const porTitulo = todos.filter((c) => has(c.titulo, chatLabel(c)));
     const vistos = new Set(porTitulo.map((c) => c.id));
     add([

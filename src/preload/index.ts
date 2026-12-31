@@ -22,10 +22,11 @@ const METODOS = [
   'browserSetRules', 'createSupportTeam', 'supportTeamPlan', 'supportProfile', 'listCases', 'pythonStatus',
   'hubStatus', 'hubSaveServer', 'hubForgetServer', 'hubProducts', 'hubCreateProduct', 'hubHighlights', 'hubItems', 'hubItem', 'hubFiles',
   'hubComments', 'hubComment', 'hubDeleteComment', 'hubRate', 'hubUnpublish', 'hubPublishPreview', 'hubPublish', 'hubInstallPlan', 'hubInstall', 'hubInstalled',
-  'office', 'officeSaveSettings', 'officeSaveLayout', 'officeLayouts', 'officeStoreLayout', 'officeDropLayout', 'officeSaveLook', 'officeSaveTeam', 'officeDeleteTeam',
+  'maestroChats', 'createMaestroChat', 'maestroActions', 'maestroUndo', 'maestroLook',
+  'office', 'officeSaveSettings', 'officeSaveLayout', 'officeFitLayout', 'officeLayouts', 'officeStoreLayout', 'officeDropLayout', 'officeSaveLook', 'officeSaveTeam', 'officeDeleteTeam',
   'officeAddTask', 'officeUpdateTask', 'officeDeleteTask', 'officeStartTask', 'officeStopTask', 'officeAnswerTask', 'officeAutoBoard',
   'officeCreateRoom', 'officeLines', 'officeSpeak', 'officeStopRoom', 'officeEndRoom', 'officeDeleteRoom', 'officeActionsToTasks',
-  'officeDailyNow', 'officeTournament', 'officeDays', 'officePaper', 'officePrintPaper', 'officeJournal', 'officeCheer', 'officeMetrics', 'officeFiles', 'officeFile',
+  'officeDailyNow', 'officeDailyPreview', 'officeTournament', 'officeDays', 'officePaper', 'officePrintPaper', 'officeJournal', 'officeCheer', 'officeMetrics', 'officeFiles', 'officeFile',
 ] as const;
 
 const api = Object.fromEntries(METODOS.map((m) => [m, call(m)])) as unknown as CardumeApi;
@@ -101,6 +102,18 @@ api.onChatsChanged = (fn) => {
   const h = () => fn();
   ipcRenderer.on('chats-changed', h);
   return () => ipcRenderer.removeListener('chats-changed', h);
+};
+
+api.onMaestroAction = (fn) => {
+  const h = (_e: unknown, a: Parameters<typeof fn>[0]) => fn(a);
+  ipcRenderer.on('maestro-action', h);
+  return () => ipcRenderer.removeListener('maestro-action', h);
+};
+
+api.onConfigChanged = (fn) => {
+  const h = () => fn();
+  ipcRenderer.on('config-changed', h);
+  return () => ipcRenderer.removeListener('config-changed', h);
 };
 
 api.onBrowserActivity = (fn) => {

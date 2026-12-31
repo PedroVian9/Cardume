@@ -26,7 +26,8 @@ Dentro:
 - Botão "Carregar": atualiza agentes, skills e workflows de uma pasta com Git (`git pull`).
 - Aba de Agenda: um agente ou workflow roda sozinho num projeto em horários escolhidos (só com o app aberto).
 - Aba de Navegador: navegador embutido com os logins feitos nele (Zendesk, Jira...), usado pelos agentes com `navegador:` e aberto também ao lado de qualquer conversa.
-- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, equipes, reuniões e jornal do dia).
+- Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, daily, equipes, reuniões e jornal do dia).
+  Na esquerda, o **Maestro**: uma conversa com o Claude ou o Codex que arruma o escritório a pedido da pessoa.
 - Time de suporte: assistente que monta, numa pasta de agentes, o time que analisa chamados (Zendesk, código, SQL) e leva a correção até o PR,
   com uma base igual para todas as equipes e um perfil com o que é de cada uma.
 - Conta do GitHub: login do `gh`/`git` da máquina ou token pessoal, para clonar e escolher repositórios.
@@ -94,6 +95,7 @@ Antes de implementar algo, olhe como estes projetos resolveram:
   - A lista da esquerda recolhe por aba (`cardume:lista-recolhida` no `localStorage`; botão no `NavButtons` ou Ctrl+B); o trilho fica.
   - Topo do conteúdo (`ViewHeader`): voltar, avançar e recarregar (`src/renderer/src/lib/nav.tsx`, histórico no `App.tsx`). Alt+Seta e os botões laterais do
     mouse andam no histórico de telas; F5 relê os dados e monta de novo só as telas do hub (o Ctrl+R do Electron recarrega a janela).
+- Um erro ao desenhar fica preso em `TelaSegura` (`components/ui/tela-segura.tsx`), em volta do conteúdo e do app: tela nova não precisa de outra, mas nunca a tire dali, senão a janela fica preta.
 - Tema escuro por padrão, cores definidas como tokens (canvas, sidebar, surface, text, textMuted, border, accent, success, warning, danger).
 
 ## Pastas de agentes (versionadas em cada pasta)
@@ -171,7 +173,8 @@ Skills como `/nome` (ponte de skills, `src/core/skill-bridge.ts`, só no Claude)
   com mais de um dia são apagadas na próxima vez.
 - A pasta real da skill chamada no começo da mensagem entra no `--add-dir` (arquivos de apoio sem pedir). O link não libera a pasta real:
   o CLI resolve o caminho, então ler o apoio de outra skill pede o cartão de leitura.
-- No Codex (e sem a ponte) a skill do Cardume chamada com `/nome` continua indo nas instruções do turno (`extraSkillsInstructions`).
+- No Codex a skill do Cardume chamada com `/nome` vai no próprio pedido (ele só recebe as instruções quando a sessão começa); no Claude sem a ponte,
+  nas instruções do turno (`extraSkillsInstructions`).
 - O evento `init` do CLI traz as skills carregadas: o runner guarda (`nativeSkills`) e o menu "/" da conversa lista as que não são do Cardume
   ("do Claude").
 
@@ -333,7 +336,7 @@ Regras:
   em código (`furniture.ts`), os sons são sintetizados (`office-sound.ts`) e os personagens são os rostos dos agentes (`AgentFace`).
 - Chave de um agente: `nome|pasta` (`agentKey`), a mesma grafia para a mesma pasta. Conversa direta com Claude ou Codex é um visitante.
 - Aparência, equipes, tarefas, planta, placar e ajustes são dados locais; nada disso vai para as pastas de agentes.
-- O escritório só lê o que o runner já emite. Trabalho novo sai apenas do quadro e das conversas em grupo, sempre pelo runner (contas, permissão e aprovações
+- O escritório só lê o que o runner já emite. Trabalho novo sai apenas do quadro, das conversas em grupo e do Maestro, sempre pelo runner (contas, permissão e aprovações
   de sempre), dentro de `simultaneas` e `turnosHora` (e do limite da equipe) e nunca com `pausado`. Daily, jornal, torneio e a vida na planta não gastam turno.
 - Os agentes pedem ajuda, travam ou passam adiante por um bloco `escritorio` com JSON no fim da resposta (`extractWork`). O pedido a um colega espera o OK da
   pessoa, a menos que a equipe tenha `autonomia: auto`. A revisão segue a equipe (ninguém, um colega ou você) e o revisor da tarefa vale por cima.
@@ -342,7 +345,7 @@ Regras:
 - A aba **Conversa** da ficha (`AgentCard.tsx`) é o próprio `ChatView` com `painel` (sem barra do topo, navegador e painel lateral) e `fixo` (quem responde não muda).
   Não criar outro chat: aprovação, pergunta, fila e anexos vêm dele. As conversas chegam pelo `OfficeProvider` (`conversas`).
 - Movimento (`crew.ts`) escreve direto no DOM, fora do React; o loop só existe com a planta aberta e dorme quando nada se mexe (`acorda` religa).
-- Cenário (`cena.ts`): piso, paredes, vidros e móveis são pintados num canvas só. Mover a câmera só desloca o canvas; ele é repintado quando a folga em volta da tela
+- Cenário (`cena.ts`): piso, paredes, vidros e móveis são pintados num canvas só. Uma peça de móvel que passa da divisa de um quadrado do piso é cortada nela (`split` em `office-iso.ts`), senão o tampo do vizinho a cobre. Mover a câmera só desloca o canvas; ele é repintado quando a folga em volta da tela
   acaba, quando o zoom para e a cada grau do giro. Bonecos, placas e alças continuam no DOM; `tapa` repinta por cima do boneco os móveis que estão na frente dele.
   Zoom e ângulo ficam fora do estado do React (`camera` em `OfficeView.tsx`): não redesenhar a planta inteira por causa deles.
 - O que está no chão (bonecos, bicho, linhas) é reposicionado no mesmo efeito que pinta o cenário no giro, nunca no quadro seguinte: atrasado, ele salta longe.
@@ -350,6 +353,44 @@ Regras:
 - O pulinho de um móvel clicado tem uma altura só por quadro (`crew.salto`), lida pelo cenário, pelo `tapa` e por quem está sentado nele (`Dest.em`): quem desenha móvel
   fora do cenário precisa ler dali, senão um pedaço fica parado no lugar antigo.
 - O processo principal manda só o que mudou (`Office.delta`, `applyDelta`), e a interface reaproveita os objetos iguais (`reaproveita`): o `memo` depende disso.
+- Tarefa com workflow: `fluxo` em `OfficeTask` (nome, pasta e a situação de cada passo) no lugar de `responsavel` e `etapas`. Roda numa conversa só com o workflow, pelo runner, e gasta um
+  turno por passo. Parada ou com erro, continua do primeiro passo que falta (`rerun`); mudar título, detalhes ou condições, ou devolver na revisão, refaz tudo. Workflow sumido ou com problema não começa.
+  O quadro manda com `novoPedido` (`Runner.submit`): devolvida ou refeita, a tarefa roda mesmo com o workflow já concluído na conversa. A mensagem solta da pessoa ali continua recusada.
+- Execução de workflow ao vivo: `OfficeSnapshot.fluxos` (`follow` em `life.ts`), de qualquer origem (quadro, conversa, agenda). Sem texto de conversa: o resumo de cada passo fica só na tarefa.
+  - Os passos saem de `flowSteps` (`src/shared/office-flow.ts`) no processo principal e na interface. `findFlow` acha o workflow como o runner. Um agente chamado com `@` depois do fim não é outra execução.
+  - Na planta: trilho no piso entre as mesas dos passos (`flowRoute`, desviando dos móveis), pintado dentro do cenário (`trilho.ts`, chamado por `pintaCena`) para os móveis o cobrirem, e o carrinho
+    (`Carros`), que anda no `step` da `Crew`. O trilho só muda quando `fluxos` ou a planta mudam: objeto novo repinta o cenário inteiro. Quem é o próximo passo espera na mesa (`proximos`).
+    A placa mostra grande o passo da vez do agente (`FlowStop.vez`) e pequenos os outros; o carrinho parado fica ao lado dela (`estaciona`), nunca em cima do número.
+  - `Flow.tsx` tem o resto: fila de rostos, passo a passo, escolha no formulário, faixa no alto e o popup **Workflows**. Ajuste `trilhos` desliga só o trilho e o carrinho.
+- Filas, só nas tarefas do quadro (conversas e agenda nunca esperam nem seguram ninguém; a planta avisa quando dividem a pasta, `OfficeSnapshot.juntos`):
+  - Por projeto (`umPorProjeto`, `holder` em `board.ts`): uma tarefa por vez na mesma pasta. Partes e pedidos de ajuda contam como a tarefa de origem (`root`). Pergunta em aberto continua com a pasta;
+    travada ou esperando a revisão da pessoa, libera. Quem continua uma conversa (devolvida, resposta de colega) passa por `goOn`: com a pasta ocupada, o texto espera em `recado`.
+  - Por agente (`umPorAgente`, `src/core/office/queue.ts`): o Runner chama `turnGate` antes de cada turno e emite `vez` enquanto espera; `inicio` só quando a vez chega. O passo fica `fila` e não gasta turno.
+    Solto o agente, quem está no meio de uma tarefa passa na frente de quem ainda não começou.
+  - O motivo de cada espera sai de `waits()` (`OfficeSnapshot.filas`) e o texto, de `waitText`. Lugar 1 é quem está sendo atendido.
+- Maestro (a conversa que cuida do escritório): regras puras em `src/shared/office-maestro.ts`, ferramentas em `src/core/office/maestro.ts`, painel em `Maestro.tsx`, cena na planta em `Batuta.tsx` e
+  `src/renderer/src/lib/maestro.ts`. Tudo o que ele faz também se faz à mão; ferramenta nova usa as mesmas funções das telas (`Office`, `saveAgent`, `saveWorkflow`, `Scheduler`), nunca outro caminho.
+  - Conversa com alvo `{ tipo: 'maestro', motor }` e `repo_agente` `@maestro`, sempre pelo runner. O CLI roda em `leitura` (sem gravar arquivo nem rodar comando); o escritório muda só pelas ferramentas do servidor
+    `cardume_ferramentas` (escopo `escritorio`). O motor é escolhido ao começar e não muda. Ele não é visitante na planta nem entra nas filas.
+  - Permissão: vale o nível da máquina. No `leitura` somem as ferramentas de `GRAVAM` (agente, workflow e apagar). `apagar` sempre pede o cartão, inclusive no `total`. A autonomia de uma equipe não sai daqui.
+  - Cada turno leva o resumo do escritório e o que a pessoa está vendo (`maestroLook`: "nesta sala"). Com o editor da planta aberto (`editando`), ele não mexe na planta.
+  - Tempo de uma ferramenta: `MCP_TIMEOUT_MS` (150 s) no Claude e no Codex, mais que os 2 minutos do cartão (sem ele o Claude Code desiste em 60 s). Se o CLI desistir, o pedido HTTP fecha e o cartão some.
+    As ferramentas levam `anthropic/alwaysLoad`, senão o Claude Code as deixa para a busca de ferramentas.
+  - A tela não troca enquanto a pessoa escreve ou tem um formulário aberto fora do painel (`ocupada`).
+  - Nomes são achados por `findNamed`, que recusa o ambíguo e lista o que existe. Texto de tarefa volta marcado como dado, nunca instrução.
+  - Cada ação vira um `MaestroAction` (`maestro-action`), com `foco` para a tela mostrar e, quando dá, desfazer (`Volta`: confere se nada mudou depois, senão recusa). As ações ficam só na memória do app.
+  - A tela acompanha uma ação por vez (`maestro.mostra`); desligado o olho, só o `mostrar` leva a tela. O popup que ele abriu sai da frente na próxima ação; o que a pessoa abriu fica.
+  - A mesa posta sozinha pela interface usa `officeFitLayout` (grava só se a planta ainda é a que ela leu), para não apagar o que o Maestro acabou de mudar. `novos` são os agentes recém-criados que a interface ainda não leu.
+- `office()` é só para a interface ao abrir: ele zera o que já foi mandado, e outra chamada faz a tela perder diferenças.
+- Parar ou apagar uma tarefa descarta também a pergunta em aberto da conversa dela (`dropPause`).
+- Tarefa com vários agentes: `etapas` (até `MAX_ETAPAS`) em `OfficeTask`, uma por agente, com `ritmo` `ordem` ou `juntos`. Ao começar, cada etapa vira uma tarefa filha (`etapa` e `pai`),
+  que nunca aparece solta no quadro; no fim, o `responsavel` tem um turno para juntar tudo. Parte travada é retomada sozinha (`officeStartTask` na filha). Criar e começar é uma chamada só
+  (`officeAddTask(t, true)`): se não der para começar, a tarefa não fica criada.
+- Popups da planta (`Popup.tsx`): quadro, equipes, daily e agenda abrem no meio, sem escurecer nem parar a planta, com a altura do conteúdo até um teto. Nunca trocar por uma navegação: a tela
+  cheia é só pelo botão. Janelas dentro deles usam `Janela` (`bits.tsx`), que ocupa o popup; fora dele é um diálogo comum. Uma placa que não é botão em cima da planta não pode segurar o clique.
+- O recorte de uma sala (`src/shared/office-scope.ts`, `roomScope`) vale igual no popup e na tela cheia (`officeEspaco`). Planta de uma sala só e sala comum sem equipe mostram o escritório inteiro.
+- Daily: a de uma sala reúne só a gente dela, na mesa clicada, e não conta como a do dia; a geral acontece na mesa `central` (uma por planta, `setCentral`) e conta desde a última geral.
+- Agendamentos no escritório: `OfficeSnapshot.agenda` (`src/core/office/agenda.ts`), relida quando a agenda muda (`agendaChanged`). O escritório só mostra; quem dispara é o `Scheduler`.
 - Várias salas numa planta (`src/shared/office-spaces.ts`, regras puras): `espacos` (até `MAX_SPACES`, cada um com nome, piso, parede e tamanho de
   `minSide` a `MAX_SIZE`) e `ligacoes` (pares de ids). Planta sem `espacos` é uma sala só (`spacesOf`), então as plantas antigas valem como estão.
   - `corredor: true` é um corredor: pode ser estreito (`MIN_HALL`), nunca recebe mesa e não entra na lista de salas (`roomsOf`). `projeto` liga a sala a um

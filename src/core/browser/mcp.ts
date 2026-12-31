@@ -9,6 +9,8 @@ export interface McpTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Dados do cliente. `anthropic/alwaysLoad`: o Claude Code carrega a ferramenta já, sem o modelo ter de procurá-la. */
+  _meta?: Record<string, unknown>;
   annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
 }
 
@@ -27,7 +29,8 @@ export interface McpHost<C> {
   auth(token: string): C | undefined;
   instructions?(ctx: C): string | undefined;
   tools(ctx: C): McpTool[];
-  call(ctx: C, name: string, args: Record<string, unknown>): Promise<McpCallResult>;
+  /** `signal`: o cliente desistiu do pedido. */
+  call(ctx: C, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpCallResult>;
 }
 
 interface RpcRequest {
@@ -40,7 +43,7 @@ interface RpcRequest {
 const rpcError = (id: RpcRequest['id'], code: number, message: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
 /** Responde a uma mensagem JSON-RPC. Notificação (sem id) não tem resposta. */
-export async function handleRpc<C>(host: McpHost<C>, ctx: C, msg: RpcRequest): Promise<object | undefined> {
+export async function handleRpc<C>(host: McpHost<C>, ctx: C, msg: RpcRequest, signal?: AbortSignal): Promise<object | undefined> {
   if (!msg || typeof msg !== 'object' || typeof msg.method !== 'string') return rpcError(msg?.id, -32600, 'Pedido inválido.');
   if (msg.id === undefined || msg.id === null) return undefined;
   const params = (msg.params && typeof msg.params === 'object' ? msg.params : {}) as Record<string, unknown>;
@@ -62,7 +65,7 @@ export async function handleRpc<C>(host: McpHost<C>, ctx: C, msg: RpcRequest): P
       const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments as Record<string, unknown> : {};
       if (!host.tools(ctx).some((t) => t.name === name)) return ok({ content: [{ type: 'text', text: `Ferramenta desconhecida ou não liberada: ${name}` }], isError: true });
       try {
-        return ok(await host.call(ctx, name, args));
+        return ok(await host.call(ctx, name, args, signal));
       } catch (err) {
         return ok({ content: [{ type: 'text', text: (err as Error).message || 'Erro na ferramenta.' }], isError: true });
       }
@@ -118,6 +121,8 @@ export function startMcpServer<C>(host: McpHost<C>): Promise<McpServerHandle> {
       const token = /^Bearer\s+(\S+)$/i.exec(auth)?.[1];
       const ctx = token ? host.auth(token) : undefined;
       if (ctx === undefined) return send(res, 401, rpcError(null, -32001, 'Acesso ao navegador encerrado ou inválido.'));
+      const desistiu = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) desistiu.abort(); });
       let parsed: unknown;
       try {
         parsed = JSON.parse(await readBody(req));
@@ -125,10 +130,10 @@ export function startMcpServer<C>(host: McpHost<C>): Promise<McpServerHandle> {
         return send(res, 400, rpcError(null, -32700, 'JSON inválido.'));
       }
       if (Array.isArray(parsed)) {
-        const out = (await Promise.all(parsed.map((m) => handleRpc(host, ctx, m as RpcRequest)))).filter(Boolean);
+        const out = (await Promise.all(parsed.map((m) => handleRpc(host, ctx, m as RpcRequest, desistiu.signal)))).filter(Boolean);
         return out.length ? send(res, 200, out) : send(res, 202);
       }
-      const out = await handleRpc(host, ctx, parsed as RpcRequest);
+      const out = await handleRpc(host, ctx, parsed as RpcRequest, desistiu.signal);
       return out ? send(res, 200, out) : send(res, 202);
     })().catch(() => {
       if (!res.headersSent) send(res, 500);

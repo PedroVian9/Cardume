@@ -896,3 +896,85 @@ test('workflow parado no limite de ações do último passo não conta como conc
   assert.equal(calls.length, 2, 'concluído: mensagem solta não recomeça');
   store.close();
 });
+
+test('fila: com o agente esperando uma resposta, a mensagem da fila não vira a resposta', async () => {
+  const store = new Store(':memory:');
+  const prompts: string[] = [];
+  let liberar!: () => void;
+  const gate = new Promise<void>((r) => { liberar = r; });
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) {
+      prompts.push(opts.prompt);
+      if (prompts.length === 1) await gate;
+      yield { type: 'done', sessionId: 's', text: prompts.length === 1 ? question : 'Feito.' } as EngineEvent;
+    },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'agente', nome: 'backend' });
+  const turno = runner.submit(chat.id, 'um');
+  await runner.submit(chat.id, 'depois atualize o README');
+  liberar();
+  await turno;
+  assert.equal(prompts.length, 1);
+  assert.ok(store.getPause(chat.id), 'a pergunta continua em aberto');
+  assert.deepEqual(runner.queue(chat.id).fila.map((q) => q.texto), ['depois atualize o README']);
+  // Nem pelo botão Enviar da fila.
+  assert.equal(runner.steerNow(chat.id, runner.queue(chat.id).fila[0]!.id), false);
+  assert.equal(prompts.length, 1);
+  assert.equal(runner.queue(chat.id).fila.length, 1);
+
+  // Respondida a pergunta, a fila segue sozinha.
+  await runner.submit(chat.id, 'Teste');
+  for (let i = 0; i < 50 && (prompts.length < 3 || runner.isRunning(chat.id)); i++) await new Promise((r) => setTimeout(r, 2));
+  assert.deepEqual(prompts.slice(1), ['Teste', 'depois atualize o README']);
+  store.close();
+});
+
+test('workflow: refazer depois de um "enviar agora" usa o pedido original e a saída do passo anterior', async () => {
+  const store = new Store(':memory:');
+  const prompts: string[] = [];
+  let liberar!: () => void;
+  const gate = new Promise<void>((r) => { liberar = r; });
+  const runner = new Runner({
+    store, config: () => config, accountDir: async () => undefined, emit: () => {},
+    runTurn: async function* (opts) {
+      prompts.push(opts.prompt);
+      const n = prompts.length;
+      if (n === 2) {
+        opts.steer?.(() => true);
+        await gate;
+        opts.steer?.(undefined);
+      }
+      yield { type: 'done', text: `saida ${n}` } as EngineEvent;
+    },
+  });
+  const proj = store.addProject('api', pasta);
+  const chat = store.createChat(proj.id, { tipo: 'workflow', nome: 'corrigir' });
+  const turno = runner.send(chat.id, 'corrija o bug 42');
+  for (let i = 0; i < 50 && !runner.queue(chat.id).agora; i++) await new Promise((r) => setTimeout(r, 2));
+  await runner.submit(chat.id, 'use tabs');
+  assert.equal(runner.steerNow(chat.id, runner.queue(chat.id).fila[0]!.id), true);
+  liberar();
+  await turno;
+  await runner.rerun(chat.id, 2);
+  assert.match(prompts[2]!, /corrija o bug 42[\s\S]*saida 1/);
+  assert.doesNotMatch(prompts[2]!, /use tabs/);
+  store.close();
+});
+
+for (const tipo of ['agente', 'direto'] as const) {
+  test(`Codex (${tipo}): a skill chamada com /nome vai no pedido, mesmo com a sessão já começada`, async () => {
+    const cfg = structuredClone(config);
+    cfg.skills.push({ nome: 'testes', descricao: 'Escreve testes', conteudo: 'Cubra os casos de borda.', pasta: '/skills/testes', arquivo: 'skills/testes/SKILL.md' });
+    const { store, runner, calls, proj } = setup(() => [{ type: 'done', sessionId: 's', text: 'ok' }], { config: () => cfg, accountDir: async () => undefined });
+    const chat = store.createChat(proj.id, tipo === 'agente' ? { tipo, nome: 'qa' } : { tipo, motor: 'codex' });
+    await runner.send(chat.id, 'oi');
+    await runner.send(chat.id, '/testes faça X');
+    await runner.send(chat.id, 'sem skill agora');
+    assert.equal(calls[1]!.sessionId, 's');
+    assert.match(calls[1]!.prompt, /Cubra os casos de borda[\s\S]*\/testes faça X$/);
+    assert.equal(calls[2]!.prompt, 'sem skill agora');
+    store.close();
+  });
+}

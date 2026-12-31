@@ -31,6 +31,7 @@ export function OfficeSettingsPage() {
         {liga('comemoracoes', 'Comemorações', 'Movimento próprio e confete quando terminam')}
         {liga('entregas', 'Entregas entre mesas', 'Uma pasta voa quando um agente passa trabalho a outro')}
         {liga('linhas', 'Linhas entre quem conversa')}
+        {liga('trilhos', 'Trilho dos workflows', 'O caminho entre as mesas dos passos, com um carrinho que leva o trabalho')}
         {liga('reacoes', 'Reações', 'XP, corações e alertas em cima de cada um')}
         {liga('despertador', 'Despertador da agenda', 'Toca quando um agendamento acorda o agente')}
         {liga('ajudantes', 'Mostrar ajudantes', 'Os subagentes aparecem ao lado de quem os chamou')}
@@ -50,6 +51,8 @@ export function OfficeSettingsPage() {
 
       <Section title="Trabalho do quadro e das conversas"><Group>
         {liga('pausado', 'Pausar trabalho novo', 'O que já está rodando termina')}
+        {liga('umPorProjeto', 'Uma tarefa por vez em cada projeto', 'Duas tarefas na mesma pasta podem sobrescrever uma à outra. Projetos diferentes andam juntos')}
+        {liga('umPorAgente', 'Um trabalho por vez para cada agente', 'Quem precisa de um agente ocupado espera na mesa dele')}
         <Row label="Tarefas ao mesmo tempo"><Num v={s.simultaneas} min={1} max={8} onChange={(simultaneas) => muda({ simultaneas })} /></Row>
         <Row label="Turnos por hora" sub={`${st.turnosUltimaHora} na última hora`}><Num v={s.turnosHora} min={1} max={200} onChange={(turnosHora) => muda({ turnosHora })} /></Row>
       </Group></Section>

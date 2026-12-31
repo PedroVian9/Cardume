@@ -1,7 +1,10 @@
 // Escritório virtual: tipos do contrato entre a interface e o processo principal, ajustes e regras puras.
 // Nada do Node aqui. A planta (mobília, salas, caminhos) fica em office-layout.ts.
 
+import type { Chat } from '../core/db.ts';
+import type { EngineName } from '../engine/types.ts';
 import type { OfficeLayout } from './office-layout.ts';
+import type { MaestroAction, MaestroLook } from './office-maestro.ts';
 
 // ---------------------------------------------------------------------------------- agentes
 
@@ -66,6 +69,8 @@ export interface OfficeAgentLive {
   desde?: number;
   /** Conversas rodando agora. */
   rodando: number;
+  /** Tarefas esperando a vez dele. */
+  fila?: number;
   espera?: OfficeWait;
   ajudantes: OfficeHelper[];
   humor?: OfficeMood;
@@ -83,7 +88,7 @@ export interface OfficeAgentLive {
 
 export type OfficeEventKind =
   | 'inicio' | 'ok' | 'erro' | 'parou' | 'espera' | 'resposta' | 'ajudante' | 'agenda' | 'pedido' | 'entrega' | 'revisao'
-  | 'tarefa' | 'projeto' | 'recuperou' | 'reuniao' | 'daily' | 'torneio' | 'jornal' | 'torcida';
+  | 'tarefa' | 'projeto' | 'workflow' | 'recuperou' | 'reuniao' | 'daily' | 'torneio' | 'jornal' | 'torcida';
 
 /** Linha do diário: tipo, quem, contagens e títulos do quadro. Nunca o texto de uma mensagem. */
 export interface OfficeEvent {
@@ -93,9 +98,9 @@ export interface OfficeEvent {
   tipo: OfficeEventKind;
   agente?: AgentKey;
   para?: AgentKey;
-  /** Título de tarefa, reunião, agendamento ou projeto. */
+  /** Título de tarefa, reunião, agendamento, workflow ou projeto. */
   titulo?: string;
-  /** Duração em ms (ok, erro), pontos (tarefa, projeto) ou contagem. */
+  /** Duração em ms (ok, erro), pontos (tarefa, projeto) ou contagem. Numa entrega, 0: era a parte de uma tarefa conjunta, não um pedido. */
   n?: number;
   /** Atividade que mais apareceu no turno. */
   atividade?: OfficeActivity;
@@ -124,6 +129,51 @@ export type OfficeTeamInput = Omit<OfficeTeam, 'id' | 'criadoEm'>;
 
 export const TEAM_COLORS = ['#7c4dff', '#2f7fe6', '#17b3a3', '#22c377', '#efb428', '#e45206', '#e94741', '#df2986'];
 
+// ---------------------------------------------------------------------------------- workflows
+
+/** `fila`: é a vez dele, mas o agente está em outro trabalho. */
+export type FlowStepState = 'falta' | 'fila' | 'fazendo' | 'espera' | 'feito' | 'pulado' | 'erro';
+export const FLOW_STEP_LABEL: Record<FlowStepState, string> = { falta: 'A seguir', fila: 'Na fila', fazendo: 'Fazendo', espera: 'Espera você', feito: 'Pronto', pulado: 'Pulado', erro: 'Deu erro' };
+/** Um passo de workflow e em que pé está. `oque` e `se` vêm do arquivo do workflow. */
+export interface FlowStep {
+  agente: AgentKey;
+  estado: FlowStepState;
+  /** Primeira linha da instrução do passo. */
+  oque?: string;
+  /** Condição para o passo rodar, escrita por extenso. */
+  se?: string;
+  /** O começo da resposta do passo. Só nas tarefas do quadro, nunca no estado vivo. */
+  resumo?: string;
+}
+/** Uma execução de workflow: de uma tarefa do quadro, de uma conversa ou de um agendamento. */
+export interface OfficeFlow {
+  chatId: string;
+  nome: string;
+  projetoId?: string;
+  passos: FlowStep[];
+  /** Posição do passo da vez. */
+  atual: number;
+  estado: 'rodando' | 'esperando' | 'pronto' | 'erro' | 'parou';
+  inicio: number;
+  fim?: number;
+  /** Tarefa do quadro ou agendamento que abriu esta execução. */
+  tarefa?: { id: string; titulo: string };
+  agenda?: string;
+}
+/** Passo resolvido: não precisa rodar de novo ao continuar. */
+export const stepDone = (p: FlowStep): boolean => p.estado === 'feito' || p.estado === 'pulado';
+/** Quem vem depois do passo da vez: já senta na mesa para receber o trabalho. */
+export const nextUp = (f: OfficeFlow): AgentKey | undefined => (f.estado === 'rodando' || f.estado === 'esperando' ? f.passos.slice(f.atual + 1).find((p) => p.estado === 'falta')?.agente : undefined);
+/** A cor de um workflow, sempre a mesma para o mesmo nome. */
+export const flowColor = (nome: string): string => {
+  let h = 7;
+  for (const c of nome) h = (h * 31 + c.codePointAt(0)!) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x45d9f3b) >>> 0;
+  // O ^ devolve número com sinal: sem o >>> 0, o resto sai negativo e a cor não existe.
+  return FLOW_COLORS[((h ^ (h >>> 13)) >>> 0) % FLOW_COLORS.length]!;
+};
+const FLOW_COLORS = ['#3ddcff', '#ffb13d', '#ff7ac6', '#7dff9a', '#c9a2ff', '#ffe45c', '#ff8f6b', '#5eead4', '#8fb4ff'];
+
 // ---------------------------------------------------------------------------------- quadro
 
 export type TaskColumn = 'fazer' | 'fazendo' | 'revisao' | 'feito';
@@ -141,11 +191,33 @@ export interface TaskLog {
   texto?: string;
 }
 
+/** Parte de uma tarefa feita por vários agentes. */
+export interface TaskStep {
+  id: string;
+  agente: AgentKey;
+  /** O que este agente faz. Vazio: o que cabe ao papel dele. */
+  oque?: string;
+  /** Tarefa filha que executa a parte. */
+  tarefaId?: string;
+}
+export type TaskStepInput = Pick<TaskStep, 'agente' | 'oque'> & { id?: string };
+export const MAX_ETAPAS = 8;
+
 export interface OfficeTask {
   id: string;
   projetoId: string;
   titulo: string;
   detalhe?: string;
+  /** Pronto quando: o que precisa ser verdade no fim. */
+  criterios?: string[];
+  /** Tarefa de dois ou mais agentes: a parte de cada um. O responsável recebe os resultados e fecha. */
+  etapas?: TaskStep[];
+  /** Uma parte de cada vez, passando o resultado adiante (padrão), ou todas ao mesmo tempo. */
+  ritmo?: 'ordem' | 'juntos';
+  /** Tarefa feita por um workflow, numa conversa só. Sem responsável: quem trabalha é o agente de cada passo. */
+  fluxo?: { nome: string; pasta?: string; passos: FlowStep[] };
+  /** Esta tarefa é uma parte de `pai` (id da parte): aparece dentro dela, não numa coluna. */
+  etapa?: string;
   coluna: TaskColumn;
   ordem: number;
   prioridade: TaskPriority;
@@ -159,8 +231,10 @@ export interface OfficeTask {
   pedidoPor?: AgentKey;
   /** Pedido entre agentes esperando o seu OK para começar. */
   aguardaOk?: boolean;
-  /** Na fila para começar (limite de tarefas ao mesmo tempo). */
+  /** Na fila para começar ou continuar: o projeto ou o agente está ocupado, ou o limite de tarefas ao mesmo tempo. */
   naFila?: boolean;
+  /** O que dizer na conversa quando sair da fila (o que faltou na revisão, a resposta de um colega). */
+  recado?: string;
   /** Tarefas pedidas a colegas que ainda não terminaram. */
   espera?: string[];
   chatId?: string;
@@ -175,8 +249,32 @@ export interface OfficeTask {
   criadoEm: number;
   atualizadoEm: number;
 }
-export type OfficeTaskInput = Pick<OfficeTask, 'projetoId' | 'titulo'> & Partial<Pick<OfficeTask, 'detalhe' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor'>>;
-export type OfficeTaskPatch = Partial<Pick<OfficeTask, 'titulo' | 'detalhe' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor' | 'coluna' | 'ordem'>>;
+export type OfficeTaskInput = Pick<OfficeTask, 'projetoId' | 'titulo'> & Partial<Pick<OfficeTask, 'detalhe' | 'criterios' | 'ritmo' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor'>> & { etapas?: TaskStepInput[]; fluxo?: FlowRef };
+export type OfficeTaskPatch = Partial<Pick<OfficeTask, 'titulo' | 'detalhe' | 'criterios' | 'ritmo' | 'prioridade' | 'responsavel' | 'equipe' | 'revisor' | 'coluna' | 'ordem'>> & { etapas?: TaskStepInput[]; /** null: a tarefa deixa de ser de um workflow. */ fluxo?: FlowRef | null };
+/** Por que uma tarefa está na fila. `tarefa`: a que está na frente. `lugar`: 1 é quem está sendo atendido, 2 é o primeiro a esperar. */
+export interface TaskWait { motivo: 'projeto' | 'agente' | 'vagas' | 'turnos'; tarefa?: string; agente?: AgentKey; lugar?: number }
+/** Trabalhos que mexem na mesma pasta ao mesmo tempo. As conversas e a agenda não entram na fila: o escritório só avisa. */
+export interface SharedFolder { projetoId: string; n: number }
+/** Qual workflow: o nome e a pasta de agentes dele. */
+export interface FlowRef { nome: string; pasta?: string }
+
+/** As partes de uma tarefa com a tarefa filha de cada uma. */
+export function stepsOf(t: OfficeTask, todas: readonly OfficeTask[]): { etapa: TaskStep; tarefa?: OfficeTask; feita: boolean }[] {
+  return (t.etapas ?? []).map((etapa) => {
+    const tarefa = etapa.tarefaId ? todas.find((x) => x.id === etapa.tarefaId) : undefined;
+    return { etapa, ...(tarefa ? { tarefa } : {}), feita: tarefa?.coluna === 'feito' };
+  });
+}
+/** Quem trabalhou nela: o responsável ou, num workflow, os agentes dos passos que rodaram. */
+export const taskWorkers = (t: Pick<OfficeTask, 'responsavel' | 'fluxo'>): AgentKey[] =>
+  (t.fluxo ? [...new Set(t.fluxo.passos.filter((p) => p.estado === 'feito').map((p) => p.agente))] : t.responsavel ? [t.responsavel] : []);
+/** Quem entregou: o responsável ou o agente do último passo que rodou. */
+export const taskAuthor = (t: Pick<OfficeTask, 'responsavel' | 'fluxo'>): AgentKey | undefined => (t.fluxo ? t.fluxo.passos.findLast((p) => p.estado === 'feito')?.agente : t.responsavel);
+/** Esta tarefa é (ou vai ser) trabalho deste agente. Num workflow, enquanto o passo dele não passou. */
+export const isWorkOf = (t: Pick<OfficeTask, 'responsavel' | 'fluxo'>, k: AgentKey): boolean => (t.fluxo ? t.fluxo.passos.some((p) => p.agente === k && !stepDone(p)) : t.responsavel === k);
+
+/** Turnos que a tarefa gasta se tudo correr bem: um por passo do workflow, ou um por parte e um para fechar. */
+export const taskTurns = (t: { etapas?: unknown[]; fluxo?: { passos: unknown[] } }): number => (t.fluxo ? t.fluxo.passos.length : (t.etapas?.length ?? 0) > 1 ? t.etapas!.length + 1 : 1);
 
 export const TASK_XP: Record<TaskPriority, number> = { baixa: 10, media: 15, alta: 25 };
 export const PROJECT_XP = 50;
@@ -252,7 +350,27 @@ export interface DailyLive {
   id: string;
   inicio: number;
   fim: number;
+  /** Mesa da planta em volta da qual acontece. */
+  mesa?: string;
+  titulo?: string;
   falas: { agente: AgentKey; texto: string; remoto?: boolean }[];
+}
+/** Quem participa da daily (sem valor, todo mundo), o título e a mesa. */
+export interface DailyInput { agentes?: AgentKey[]; titulo?: string; mesa?: string }
+
+/** Um agendamento, como o escritório mostra. */
+export interface OfficeAgenda {
+  id: string;
+  nome: string;
+  /** Quem trabalha nele: o agente, ou os dos passos do workflow. */
+  agentes: AgentKey[];
+  workflow?: string;
+  projetoId: string;
+  regra: string;
+  ativo: boolean;
+  proximaEm?: number;
+  /** Última execução. */
+  ultima?: { estado: string; em: number; chatId?: string };
 }
 
 export interface TournamentMatch {
@@ -341,6 +459,8 @@ export interface OfficeSettings {
   humores: boolean;
   comemoracoes: boolean;
   linhas: boolean;
+  /** O caminho de cada workflow no chão, com o carrinho que leva o trabalho. */
+  trilhos: boolean;
   reacoes: boolean;
   visitantes: boolean;
   nomes: boolean;
@@ -364,6 +484,10 @@ export interface OfficeSettings {
   cochilo: number;
   /** Tarefas do quadro rodando ao mesmo tempo. */
   simultaneas: number;
+  /** Tarefas do quadro no mesmo projeto andam uma de cada vez: elas mexem na mesma pasta. */
+  umPorProjeto: boolean;
+  /** Nas tarefas do quadro, cada agente faz um trabalho de cada vez. */
+  umPorAgente: boolean;
   /** Turnos por hora que o quadro e as conversas em grupo podem abrir sozinhos. */
   turnosHora: number;
   /** Segura todo trabalho novo do quadro e das conversas em grupo. */
@@ -372,7 +496,7 @@ export interface OfficeSettings {
 
 export const DEFAULT_SETTINGS: OfficeSettings = {
   vida: true, calmo: false, placas: true, ajudantes: true, maxAjudantes: 24, entregas: true, despertador: true, humores: true, comemoracoes: true,
-  linhas: true, reacoes: true, visitantes: true, nomes: true, baloes: 'atividade',
+  linhas: true, trilhos: true, reacoes: true, visitantes: true, nomes: true, baloes: 'atividade',
   daily: { ativo: true, hora: '09:30', dias: [1, 2, 3, 4, 5] },
   jornal: { ativo: true, hora: '18:00' },
   torneios: 1, estacoes: true, hemisferio: 'sul', sexta: true,
@@ -380,7 +504,7 @@ export const DEFAULT_SETTINGS: OfficeSettings = {
   datas: [], tempo: 'limpo', luz: 'auto',
   pet: { tipo: 'gato', nome: 'Pixel' },
   som: { ligado: false, geral: 70, efeitos: 60, ambiente: 30, musica: 25, voz: 80, lerRespostas: false },
-  guardarDias: 14, cochilo: 45, simultaneas: 2, turnosHora: 30, pausado: false,
+  guardarDias: 14, cochilo: 45, simultaneas: 2, umPorProjeto: true, umPorAgente: true, turnosHora: 30, pausado: false,
 };
 
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -408,7 +532,7 @@ export function cleanSettings(value: unknown, base: OfficeSettings = DEFAULT_SET
     vida: flag('vida'), calmo: flag('calmo'), placas: flag('placas'), ajudantes: flag('ajudantes'),
     maxAjudantes: num(v.maxAjudantes, base.maxAjudantes, 1, 48),
     entregas: flag('entregas'), despertador: flag('despertador'), humores: flag('humores'), comemoracoes: flag('comemoracoes'),
-    linhas: flag('linhas'), reacoes: flag('reacoes'), visitantes: flag('visitantes'), nomes: flag('nomes'),
+    linhas: flag('linhas'), trilhos: flag('trilhos'), reacoes: flag('reacoes'), visitantes: flag('visitantes'), nomes: flag('nomes'),
     baloes: one(v.baloes, ['nenhum', 'atividade', 'texto'] as const, base.baloes),
     daily: {
       ativo: bool(daily.ativo, base.daily.ativo), hora: hora(daily.hora, base.daily.hora),
@@ -437,6 +561,7 @@ export function cleanSettings(value: unknown, base: OfficeSettings = DEFAULT_SET
     guardarDias: num(v.guardarDias, base.guardarDias, 1, 60),
     cochilo: num(v.cochilo, base.cochilo, 5, 240),
     simultaneas: num(v.simultaneas, base.simultaneas, 1, 8),
+    umPorProjeto: flag('umPorProjeto'), umPorAgente: flag('umPorAgente'),
     turnosHora: num(v.turnosHora, base.turnosHora, 1, 200),
     pausado: flag('pausado'),
   };
@@ -601,6 +726,14 @@ export interface OfficeSnapshot {
   automatico: string[];
   daily?: DailyLive;
   torneio?: Tournament;
+  agenda: OfficeAgenda[];
+  /** Workflows rodando, esperando você ou que acabaram agora há pouco. */
+  fluxos: OfficeFlow[];
+  /** O que cada tarefa na fila está esperando, pelo id. */
+  filas: Record<string, TaskWait>;
+  juntos: SharedFolder[];
+  /** Agentes criados agora pelo Maestro, que a tela pode ainda não ter lido das pastas. */
+  novos: AgentKey[];
   jornalDeHoje: boolean;
   /** Bolo na cozinha até meia-noite: projeto concluído hoje. */
   bolo: boolean;
@@ -617,13 +750,16 @@ export interface OfficeApi {
   office(): Promise<OfficeSnapshot>;
   officeSaveSettings(patch: Partial<OfficeSettings>): Promise<OfficeSettings>;
   officeSaveLayout(layout: OfficeLayout): Promise<void>;
+  /** Mesas que a tela pôs ou tirou sozinha, em cima da planta `base`. Ignorado se ela já mudou. */
+  officeFitLayout(layout: OfficeLayout, base: OfficeLayout | null | undefined): Promise<void>;
   officeLayouts(): Promise<SavedLayout[]>;
   officeStoreLayout(nome: string, layout: OfficeLayout): Promise<SavedLayout[]>;
   officeDropLayout(nome: string): Promise<SavedLayout[]>;
   officeSaveLook(agente: AgentKey, look: OfficeLook): Promise<OfficeLook>;
   officeSaveTeam(t: OfficeTeamInput, id?: string): Promise<OfficeTeam>;
   officeDeleteTeam(id: string): Promise<void>;
-  officeAddTask(t: OfficeTaskInput): Promise<OfficeTask>;
+  /** `comecar`: cria e começa de uma vez; se não der para começar, nada é criado. */
+  officeAddTask(t: OfficeTaskInput, comecar?: boolean): Promise<OfficeTask>;
   officeUpdateTask(id: string, patch: OfficeTaskPatch): Promise<OfficeTask>;
   officeDeleteTask(id: string): Promise<void>;
   officeStartTask(id: string): Promise<OfficeTask>;
@@ -640,7 +776,9 @@ export interface OfficeApi {
   officeDeleteRoom(salaId: string): Promise<void>;
   /** Cria tarefas no quadro com as ações da reunião (índices). */
   officeActionsToTasks(salaId: string, indices: number[]): Promise<OfficeRoom>;
-  officeDailyNow(): Promise<void>;
+  officeDailyNow(d?: DailyInput): Promise<void>;
+  /** O que cada agente diria agora: o que fez desde a última daily e, no mínimo, hoje. Não gasta turno. */
+  officeDailyPreview(): Promise<Record<AgentKey, string>>;
   /** Começa um torneio agora com quem está livre. */
   officeTournament(): Promise<void>;
   officeDays(): Promise<{ dia: string; jornal: boolean }[]>;
@@ -652,6 +790,17 @@ export interface OfficeApi {
   /** Arquivos da pasta onde o agente trabalha (só leitura). */
   officeFiles(chatId: string, caminho: string): Promise<OfficeFileEntry[]>;
   officeFile(chatId: string, caminho: string): Promise<OfficeFile>;
+  /** Conversas do Maestro, a mais nova primeiro. */
+  maestroChats(): Promise<Chat[]>;
+  createMaestroChat(motor: EngineName, modelo?: string, esforco?: string): Promise<Chat>;
+  /** O que o Maestro fez numa conversa, desde que o app abriu. */
+  maestroActions(chatId: string): Promise<MaestroAction[]>;
+  maestroUndo(id: string): Promise<MaestroAction>;
+  /** O que está à vista no escritório, para o Maestro entender "nesta sala". */
+  maestroLook(v: MaestroLook): Promise<void>;
+  onMaestroAction(fn: (a: MaestroAction) => void): () => void;
+  /** Agentes, skills ou workflows mudaram no disco pelo próprio app. */
+  onConfigChanged(fn: () => void): () => void;
   onOfficeState(fn: (d: OfficeDelta) => void): () => void;
   onOfficeEvent(fn: (e: OfficeEvent) => void): () => void;
   /** Uma conversa foi criada pelo escritório (tarefa, reunião). */

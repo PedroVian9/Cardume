@@ -89,7 +89,7 @@ export function NewSession({ nome, projects, chats, config, projectId, fixedAgen
     // As skills do Claude da máquina só rodam no Claude: no Codex o menu mostra só as do Cardume.
     nativas: motor === 'codex' ? undefined : nativas,
   });
-  const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
+  const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : 'motor' in alvo ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
 
   const pickFolder = async () => {
     const dir = await window.cardume.pickFolder('Pasta da sessão');

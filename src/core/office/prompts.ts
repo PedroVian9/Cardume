@@ -1,10 +1,11 @@
 // O que o escritório escreve para os agentes: tarefa do quadro, pedido de colega, revisão e reunião.
 
-import type { OfficeLine, OfficeRoom, OfficeTask } from '../../shared/office.ts';
+import type { OfficeLine, OfficeRoom, OfficeTask, TaskStep } from '../../shared/office.ts';
 import { MAX_PEDIDOS } from '../../shared/office.ts';
 
 const bloco = (exemplo: unknown) => ['```escritorio', JSON.stringify(exemplo), '```'].join('\n');
 const parte = (titulo: string, texto?: string) => (texto?.trim() ? `## ${titulo}\n${texto.trim()}` : '');
+const criterios = (t: OfficeTask) => parte('Pronto quando', t.criterios?.map((c) => `- ${c}`).join('\n'));
 const junta = (...xs: string[]) => xs.filter(Boolean).join('\n\n');
 
 export interface Colleague { nome: string; titulo?: string; equipe?: string }
@@ -22,14 +23,58 @@ function protocolo(podePedir: boolean): string {
   );
 }
 
-export function taskPrompt(t: OfficeTask, ctx: { projeto: string; colegas: Colleague[]; proposito?: string; equipe?: string; pedidoPor?: string; podePedir: boolean }): string {
+export interface StepResult { quem: string; oque?: string; texto: string }
+const listaColegas = (xs: Colleague[]) => parte('Colegas', xs.map((c) => `- ${c.nome}${c.titulo && c.titulo !== c.nome ? ` (${c.titulo})` : ''}${c.equipe ? ` · ${c.equipe}` : ''}`).join('\n'));
+const entregas = (xs: StepResult[]) => xs.map((r) => `### ${r.quem}${r.oque ? `: ${r.oque.split('\n')[0]!.slice(0, 160)}` : ''}\n${r.texto}`).join('\n\n');
+
+/** A parte de um agente numa tarefa de vários: a tarefa inteira, o que é dele, o que já está pronto e quem fecha. */
+export function stepPrompt(t: OfficeTask, ctx: {
+  mae: OfficeTask; projeto: string; antes: StepResult[]; outros: { quem: string; oque?: string; junto: boolean }[]; fecha: string; souEu: boolean; colegas: Colleague[]; proposito?: string; equipe?: string; podePedir: boolean;
+}): string {
+  const { mae } = ctx;
+  return junta(
+    `# Sua parte na tarefa: ${mae.titulo}`,
+    'Esta tarefa é feita por mais de um agente. Faça só a sua parte e deixe o resto para os outros.',
+    parte('A sua parte', t.detalhe || 'Faça o que cabe ao seu papel nesta tarefa.'),
+    parte('A tarefa inteira', mae.detalhe || mae.titulo),
+    criterios(mae),
+    parte('Projeto', ctx.projeto),
+    ctx.equipe && ctx.proposito ? parte(`Sua equipe: ${ctx.equipe}`, ctx.proposito) : '',
+    ctx.antes.length ? parte('O que já está pronto', `São resultados de outros agentes: confira antes de usar.\n\n${entregas(ctx.antes)}`) : '',
+    parte('Os outros', ctx.outros.map((o) => `- ${o.quem}: ${o.oque?.split('\n')[0]!.slice(0, 200) ?? 'o que cabe ao papel dele'}${o.junto ? ' (trabalhando agora, na mesma pasta: não mexa nos arquivos da parte dele)' : ''}`).join('\n')),
+    ctx.souEu ? 'Depois das partes, você também fecha a tarefa. Por enquanto, faça só a sua parte.' : `Quem fecha a tarefa é ${ctx.fecha}: no resumo, diga o que você mudou, onde e o que falta.`,
+    ctx.podePedir && ctx.colegas.length ? listaColegas(ctx.colegas) : '',
+    protocolo(ctx.podePedir && !!ctx.colegas.length),
+  );
+}
+
+export function taskPrompt(t: OfficeTask, ctx: { projeto: string; colegas: Colleague[]; proposito?: string; equipe?: string; pedidoPor?: string; podePedir: boolean; partes?: StepResult[] }): string {
   return junta(
     ctx.pedidoPor ? `# Pedido de ${ctx.pedidoPor}: ${t.titulo}\n\n${COLEGA}` : `# Tarefa do quadro: ${t.titulo}`,
     parte('Projeto', ctx.projeto),
     parte('Detalhes', t.detalhe),
+    criterios(t),
+    ctx.partes?.length ? parte('O que cada um fez', `São resultados de outros agentes: confira antes de usar.\n\n${entregas(ctx.partes)}`) : '',
+    ctx.partes?.length ? 'Você fecha esta tarefa: junte as partes, confira na pasta do projeto se elas funcionam em conjunto, corrija o que faltar e escreva o resumo da tarefa inteira.' : '',
     ctx.equipe ? parte(`Sua equipe: ${ctx.equipe}`, ctx.proposito || 'Sem propósito escrito.') : '',
-    ctx.podePedir && ctx.colegas.length ? parte('Colegas', ctx.colegas.map((c) => `- ${c.nome}${c.titulo && c.titulo !== c.nome ? ` (${c.titulo})` : ''}${c.equipe ? ` · ${c.equipe}` : ''}`).join('\n')) : '',
+    ctx.podePedir && ctx.colegas.length ? listaColegas(ctx.colegas) : '',
     protocolo(ctx.podePedir && !!ctx.colegas.length),
+  );
+}
+
+/**
+ * Pedido de uma tarefa feita por um workflow. Sem o bloco `escritorio`: cada passo já tem a sua instrução e as respostas que
+ * devolve, e um protocolo a mais atrapalharia os dois.
+ */
+export function flowPrompt(t: OfficeTask, ctx: { projeto: string; proposito?: string; equipe?: string; /** Volta da revisão. */ devolvida?: { nota: string; quem: string } }): string {
+  return junta(
+    `# ${t.titulo}`,
+    parte('Projeto', ctx.projeto),
+    parte('Detalhes', t.detalhe),
+    criterios(t),
+    ctx.equipe && ctx.proposito ? parte(`Equipe: ${ctx.equipe}`, ctx.proposito) : '',
+    ctx.devolvida ? parte('O que foi entregue antes', t.resumo) : '',
+    ctx.devolvida ? parte(`Devolvida por ${ctx.devolvida.quem}`, `${ctx.devolvida.nota.trim() || 'Sem comentário. Revise o que foi pedido.'}\n\nO trabalho anterior já está na pasta do projeto: ajuste a partir dele.`) : '',
   );
 }
 
@@ -49,6 +94,7 @@ export function reviewPrompt(t: OfficeTask, ctx: { projeto: string; autor: strin
     `${ctx.autor} diz que terminou esta tarefa. Confira o resultado na pasta do projeto. Não corrija nada: só avalie.`,
     parte('Projeto', ctx.projeto),
     parte('O que foi pedido', t.detalhe || t.titulo),
+    criterios(t),
     parte('O que foi entregue, segundo quem fez', t.resumo),
     'No fim da resposta, inclua um destes blocos, com JSON válido:',
     bloco({ veredito: 'aprovado', resumo: 'O que você conferiu.' }),

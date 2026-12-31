@@ -115,11 +115,13 @@ function cuts(a: number, b: number): [number, number][] {
   return out;
 }
 
-/** Caixas maiores que um quadrado são cortadas nos limites do piso, para quem anda em volta ficar na frente ou atrás certo. */
+/** Toda caixa que passa de um quadrado do piso para outro é cortada na divisa, por menor que seja: inteira num lado só, o tampo do quadrado vizinho a cobriria. */
 function split(p: Prim): Prim[] {
-  if (p.t !== 'b' || p.solo || (p.w <= 1.001 && p.d <= 1.001)) return [p];
+  if (p.t !== 'b' || p.solo) return [p];
+  const xs = cuts(p.x, p.x + p.w), ys = cuts(p.y, p.y + p.d);
+  if (xs.length < 2 && ys.length < 2) return [p];
   const out: Prim[] = [];
-  for (const [x0, x1] of cuts(p.x, p.x + p.w)) for (const [y0, y1] of cuts(p.y, p.y + p.d)) {
+  for (const [x0, x1] of xs) for (const [y0, y1] of ys) {
     const deco = p.deco?.flatMap((q): Quad[] => {
       const lim = q.n === 'z+' ? [[x0, x1], [y0, y1]] as const : q.n[0] === 'y' ? [[x0, x1], undefined] as const : [[y0, y1], undefined] as const;
       if (q.n === 'y+' && y1 < p.y + p.d - 1e-6) return [];

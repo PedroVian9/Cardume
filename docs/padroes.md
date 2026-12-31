@@ -95,7 +95,7 @@ Cada dev tem conversas, contas e configurações guardadas na máquina. Uma vers
   verificando se já existe. Nunca apague coluna nem dado sem migração testada.
 - **Arquivos da equipe:** o formato antigo de agente e workflow continua sendo lido. Ao mudar o formato,
   o leitor aceita os dois e o editor grava no novo. Teste com um arquivo no formato antigo.
-- **Pastas de agentes:** o Cardume só escreve nelas quando a pessoa pede (salvar, criar, instalar do hub, Criar e usar) ou quando um agente com
+- **Pastas de agentes:** o Cardume só escreve nelas quando a pessoa pede (salvar, criar, instalar do hub, Criar e usar, um pedido ao Maestro) ou quando um agente com
   `casos: sim` grava um caso, e não commita por conta própria.
 
 ## 7. Segurança

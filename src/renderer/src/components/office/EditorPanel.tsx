@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Building2, Check, Copy, CopyPlus, DoorOpen, Download, FolderKanban, Milestone, Eraser, LayoutTemplate, Minus, Plus, Redo2, RotateCw, Save, Trash2, Undo2, Upload, X } from 'lucide-react';
-import { CATEGORIES, buildLayout, FLOORS, FURNITURE, FURNITURE_IDS, isDesk, LAYOUT_STYLES, MAX_SIZE, minSide, ROOM_TEMPLATES, roomsOf, spacesOf, WALLS, type OfficeLayout, type Space, type FurnitureCategory, type FurnitureId } from '../../../../shared/office-layout';
+import { CATEGORIES, buildLayout, FLOORS, FURNITURE, FURNITURE_IDS, isDesk, isTable, LAYOUT_STYLES, MAX_SIZE, minSide, ROOM_TEMPLATES, roomsOf, spacesOf, WALLS, type OfficeLayout, type Space, type FurnitureCategory, type FurnitureId } from '../../../../shared/office-layout';
 import { linked, passages } from '../../../../shared/office-spaces';
 import { buildProjects, MAX_PLAN_ROOMS, PLAN_STYLES, projectRooms, seatedIn, type PlanStyle, type ProjectRoom } from '../../../../shared/office-plans';
 import type { SavedLayout } from '../../../../shared/office';
@@ -59,6 +59,12 @@ export function EditorPanel({ ed, onDone, onCancel }: { ed: Editor; onDone: () =
             )}
             {um && isDesk(um.tipo) && <Section title="Dono da mesa"><PickAgent value={um.agente} vazio="Mesa livre" onChange={(agente) => ed.patch({ agente })} /></Section>}
             {um?.tipo === 'painel-equipe' && <Section title="Equipe"><Equipe value={um.equipe} onChange={(equipe) => ed.patch({ equipe })} /></Section>}
+            {um && isTable(um.tipo) && (
+              <Section title="Daily">
+                <label className="flex items-center gap-3 rounded-lg bg-black/20 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block text-sm font-medium">Mesa central</span><span className="block text-xs text-text-muted">{um.central ? 'A daily de todas as equipes acontece aqui' : 'Hoje a daily desta mesa é só da sala'}</span></span>
+                  <Switch label="Mesa central" checked={!!um.central} onChange={(v) => ed.patch({ central: v || undefined })} /></label>
+              </Section>
+            )}
           </div>
         </div>
       ) : (

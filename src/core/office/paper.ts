@@ -26,7 +26,7 @@ function resumoDe(eventos: OfficeEvent[], agente: AgentKey): Resumo {
     else if (e.tipo === 'tarefa') r.tarefas.push(e.titulo ?? 'uma tarefa');
     else if (e.tipo === 'projeto') r.projetos.push(e.titulo ?? 'um projeto');
     else if (e.tipo === 'pedido') r.pediu++;
-    else if (e.tipo === 'entrega') r.entregou++;
+    else if (e.tipo === 'entrega') { if (e.n !== 0) r.entregou++; } // parte de uma tarefa conjunta: já conta como tarefa
     else if (e.tipo === 'agenda') r.agendas++;
     else if (e.tipo === 'reuniao') r.reunioes++;
     else if (e.tipo === 'recuperou') r.recuperou = true;
@@ -86,6 +86,7 @@ export function buildPaper(dia: string, eventos: OfficeEvent[], agora: number, n
     { rotulo: 'Pedidos respondidos', valor: String(ok.length) },
     { rotulo: 'Erros', valor: String(erros.length) },
     { rotulo: 'Tarefas concluídas', valor: String(tarefas.length) },
+    ...(de('workflow').length ? [{ rotulo: 'Workflows concluídos', valor: String(de('workflow').length) }] : []),
     ...(pico ? [{ rotulo: 'Hora mais cheia', valor: `${String(pico[0]).padStart(2, '0')}h` }] : []),
     ...(maior?.n ? [{ rotulo: 'Trabalho mais longo', valor: `${duration(maior.n)}${maior.agente ? ` · ${nome(maior.agente)}` : ''}` }] : []),
     ...(esperas.length ? [{ rotulo: 'Sua resposta, em média', valor: duration(esperas[Math.floor(esperas.length / 2)]!) }] : []),

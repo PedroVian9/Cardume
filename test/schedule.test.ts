@@ -110,3 +110,15 @@ test('relógio: pula a vez se a execução anterior ainda roda; desligado não r
   sched.tick();
   assert.equal(chats.length, 1);
 });
+
+test('relógio: enquanto a execução roda, todas as vezes são puladas, mesmo passando das 50 guardadas', () => {
+  const now = { t: SEG(8) };
+  const { store, sched, chats, input } = setup(now);
+  const s = store.save({ ...input, regra: { tipo: 'intervalo', minutos: 5, dias: [] } }, undefined, now.t);
+  for (let i = 1; i <= 60; i++) {
+    now.t = SEG(8) + i * 5 * 60_000 + 1000;
+    sched.tick();
+  }
+  assert.equal(chats.length, 1);
+  assert.equal(store.openRuns(s.id).length, 1, 'a que ainda roda não sai na limpeza');
+});

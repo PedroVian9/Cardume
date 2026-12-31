@@ -1,12 +1,14 @@
 // Quem está onde: decide para onde cada agente vai (mesa, fila da frente, reunião, torneio, café) e anda pelo caminho,
 // escrevendo a posição direto no DOM a cada quadro. O React só cria e tira os elementos.
 
-import { findPath, frontSpots, isDesk, nearestFree, seatsOf, spin, usesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect } from '../../../../shared/office-layout';
+import { findPath, frontSpots, isDesk, isTable, nearestFree, seatsOf, spin, usesOf, type FurnitureId, type OfficeItem, type OfficeLayout, type Rect } from '../../../../shared/office-layout';
+import { centralTable } from '../../../../shared/office-scope';
 import { originShift, walkGrid, type WalkGrid } from '../../../../shared/office-spaces';
 import type { AgentKey, DailyLive, OfficeSettings, Tournament } from '../../../../shared/office';
 import type { OfficeAgent } from '@/lib/office';
 import { depthOf, project, rawDepth, zIndex, type View } from '@/lib/office-iso';
 import { tapa, type Cena, type Salto } from './cena';
+import { Carros } from './trilho';
 
 export type Doing = 'mesa' | 'fila' | 'daily' | 'reuniao' | 'jogo' | 'torcida' | 'visita' | FurnitureId | 'papo' | 'bicho';
 export const DOING_LABEL: Partial<Record<Doing, string>> = {
@@ -40,6 +42,8 @@ export interface Scene {
   torneio?: Tournament;
   /** Quem está numa sala em andamento, na ordem. */
   reunidos: AgentKey[];
+  /** Os próximos passos dos workflows: ficam na mesa para receber o trabalho. */
+  proximos: AgentKey[];
   pausado?: boolean;
 }
 
@@ -71,6 +75,8 @@ export class Crew {
   private frente: { x: number; y: number }[] = [];
   private quieto = false;
   pet?: { x: number; y: number };
+  /** Os carrinhos dos workflows andam no mesmo passo. */
+  carros = new Carros(this);
   /** O cenário na tela e quantos pixels por unidade: é de onde sai o que cobre cada um. */
   cena?: Cena;
   k = 1;
@@ -96,10 +102,11 @@ export class Crew {
       for (const a of this.actors.values()) { a.dest = undefined; a.lazer = undefined; }
     }
     for (const a of this.actors.values()) this.paint(a, true);
+    this.carros.pinta();
   }
   setQuiet(q: boolean): void { this.quieto = q; }
 
-  repinta(): void { for (const a of this.actors.values()) this.paint(a, true); }
+  repinta(): void { for (const a of this.actors.values()) this.paint(a, true); this.carros.pinta(true); }
   /** Repinta quem está nestas partes da tela do mundo. */
   repintaEm(partes: Rect[]): void {
     for (const a of this.actors.values()) {
@@ -107,6 +114,7 @@ export class Crew {
       const [x, y] = project(this.view, a.x, a.y, a.z), m = 10;
       if (partes.some((p) => x + CAIXA.x - m < p.x + p.w && x + CAIXA.x + CAIXA.w + m > p.x && y + CAIXA.y - m < p.y + p.h && y + CAIXA.y + CAIXA.h + m > p.y)) this.paint(a, true);
     }
+    this.carros.pinta(true);
   }
 
   attach(id: string, parte: 'body' | 'tag' | 'tapa', el: HTMLElement | null): void {
@@ -140,8 +148,8 @@ export class Crew {
     const destino = new Map<string, Dest>();
     const poe = (id: string, d: Dest) => { destino.set(id, d); ocupados.add(d.key); };
     const itens = this.layout.itens;
-    const mesaR = itens.find((i) => i.tipo === 'mesa-reuniao') ?? itens.find((i) => i.tipo === 'mesa-redonda');
-    const assentosR = mesaR ? spread(seatsOf(mesaR)) : [];
+    const central = centralTable(this.layout);
+    const mesaDaily = itens.find((i) => i.id === c.daily?.mesa && isTable(i.tipo)) ?? central;
     const vivo = ajustes.vida;
 
     // 1. Quem precisa de você: fila na frente, na ordem de chegada.
@@ -150,18 +158,21 @@ export class Crew {
       fila.forEach((a, i) => poe(a.chave, { key: `f:${i}`, ...this.frente[i]!, z: 0, doing: 'fila' }));
     }
     // 2. Reunião ou daily: as cadeiras da mesa, e em volta dela quando faltam.
-    const roda = (ids: AgentKey[], doing: 'reuniao' | 'daily') => {
+    const roda = (ids: AgentKey[], doing: 'reuniao' | 'daily', mesaR = central) => {
+      const assentosR = mesaR ? spread(seatsOf(mesaR)) : [];
       const centro = mesaR ? { x: assentosR.reduce((s, a) => s + a.x, 0) / assentosR.length, y: assentosR.reduce((s, a) => s + a.y, 0) / assentosR.length } : { x: this.layout.largura / 2, y: this.layout.altura / 2 };
       ids.filter((k) => !destino.has(k)).forEach((k, i) => {
         const s = assentosR[i];
-        const p = s ?? this.around(centro, i - assentosR.length, Math.max(6, ids.length - assentosR.length), mesaR ? 3 : 1.8);
-        poe(k, { key: `r:${doing}:${i}`, x: p.x, y: p.y, z: s?.z ?? 0, doing, ...(s ? { em: mesaR!.id } : {}) });
+        // Quem não senta fica em volta, em rodas de dez.
+        const pe = i - assentosR.length;
+        const p = s ?? this.around(centro, pe % 10, Math.min(10, Math.max(6, ids.length - assentosR.length)), (mesaR ? 3 : 1.8) + Math.floor(pe / 10) * 1.2);
+        poe(k, { key: `r:${doing}:${mesaR?.id}:${i}`, x: p.x, y: p.y, z: s?.z ?? 0, doing, ...(s ? { em: mesaR!.id } : {}) });
       });
     };
     const existe = new Set(c.agentes.map((a) => a.chave));
     if (vivo && !ajustes.calmo) {
       if (c.reunidos.length) roda(c.reunidos.filter((k) => existe.has(k)), 'reuniao');
-      else if (c.daily) roda(c.daily.falas.filter((f) => !f.remoto && existe.has(f.agente)).map((f) => f.agente), 'daily');
+      if (c.daily && !(c.reunidos.length && mesaDaily === central)) roda(c.daily.falas.filter((f) => !f.remoto && existe.has(f.agente)).map((f) => f.agente), 'daily', mesaDaily);
     }
     // 3. Torneio: os dois da partida no jogo, os outros torcem por perto.
     const t = c.torneio;
@@ -185,7 +196,7 @@ export class Crew {
         if (v) ocupados.add(`s:${v.i.id}:${v.n}`);
         continue;
       }
-      if (a.live.estado !== 'livre' || a.live.humor === 'dormindo' || !vivo || ajustes.calmo || c.pausado) {
+      if (a.live.estado !== 'livre' || a.live.humor === 'dormindo' || c.proximos.includes(a.chave) || !vivo || ajustes.calmo || c.pausado) {
         const d = this.desk(a.chave);
         if (d) poe(a.chave, d);
       }
@@ -253,7 +264,8 @@ export class Crew {
 
   /** Anda um quadro. Devolve se alguém se mexeu. */
   step(dt: number): boolean {
-    let mexeu = false;
+    let mexeu = this.carros.moving();
+    this.carros.step(dt);
     for (const a of this.actors.values()) {
       if (a.chegou || !a.dest) continue;
       mexeu = true;
@@ -270,7 +282,7 @@ export class Crew {
     return mexeu;
   }
 
-  moving(): boolean { for (const a of this.actors.values()) if (!a.chegou && a.dest) return true; return false; }
+  moving(): boolean { for (const a of this.actors.values()) if (!a.chegou && a.dest) return true; return this.carros.moving(); }
 
   paint(a: Actor, tudo: boolean): void {
     if (Number.isNaN(a.x) || !this.view) return;

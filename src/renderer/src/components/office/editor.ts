@@ -86,7 +86,7 @@ export function useEditor() {
     else if (escolhidos.length) troca(escolhidos.length === 1 ? [{ ...escolhidos[0]!, rot: addRot(escolhidos[0]!.rot, 1) }] : turnGroup(escolhidos), 'Sem espaço para girar.');
   };
   const nudge = (dx: number, dy: number) => { if (escolhidos.length) troca(escolhidos.map((i) => ({ ...i, x: i.x + dx, y: i.y + dy }))); };
-  const patch = (p: Partial<OfficeItem>) => { if (draft) commit({ ...draft, itens: draft.itens.map((i) => (sel.has(i.id) ? { ...i, ...p } : p.agente && i.agente === p.agente ? { ...i, agente: undefined } : i)) }); };
+  const patch = (p: Partial<OfficeItem>) => { if (draft) commit({ ...draft, itens: draft.itens.map((i) => (sel.has(i.id) ? { ...i, ...p } : p.agente && i.agente === p.agente ? { ...i, agente: undefined } : p.central && i.central ? { ...i, central: undefined } : i)) }); };
   const remove = () => { if (draft && sel.size) { commit({ ...draft, itens: draft.itens.filter((i) => !sel.has(i.id)) }); setSel(new Set()); } };
   const copy = () => { clip.current = escolhidos; };
   const paste = (itens = clip.current) => {
@@ -94,7 +94,7 @@ export function useEditor() {
     // Procura o canto mais perto onde o grupo todo cabe.
     for (let r = 1; r < 40; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-      const novos = itens.map(({ agente: _a, ...i }) => ({ ...i, id: itemId(), x: i.x + dx, y: i.y + dy }));
+      const novos = itens.map(({ agente: _a, central: _c, ...i }) => ({ ...i, id: itemId(), x: i.x + dx, y: i.y + dy }));
       if (!cabe(draft, novos)) continue;
       commit({ ...draft, itens: [...draft.itens, ...novos] });
       setSel(new Set(novos.map((i) => i.id)));

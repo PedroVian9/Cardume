@@ -12,6 +12,7 @@ import type { Proposal } from './planner.ts';
 import type { Agent, Workflow } from './config.ts';
 import type { Vars } from './workflow.ts';
 import type { AgentBrowser } from '../shared/browser.ts';
+import { MAESTRO_REPO } from '../shared/office-maestro.ts';
 
 export interface Project {
   id: string;
@@ -25,7 +26,9 @@ export type ChatTarget =
   | { tipo: 'agente'; nome: string; pasta?: string }
   | { tipo: 'workflow'; nome: string; pasta?: string }
   | { tipo: 'direto'; motor: EngineName }
-  | { tipo: 'planejar'; motor: EngineName };
+  | { tipo: 'planejar'; motor: EngineName }
+  /** A conversa que cuida do escritório virtual. */
+  | { tipo: 'maestro'; motor: EngineName };
 
 export interface Chat {
   id: string;
@@ -95,6 +98,8 @@ export interface Message {
   respostaPara?: string;
   /** Agente chamado com `@nome` nesta mensagem do usuário (responde só ela). */
   chamado?: string;
+  /** Mandada com o turno rodando ("Enviar agora"): não é um pedido novo. */
+  noMeio?: boolean;
   /** Tipo do aviso (papel 'info'): passo pulado, refazer a partir de um passo, troca de conta. */
   evento?: 'pulado' | 'refazer' | 'conta' | 'encerrado';
   /** Arquivos que o agente mexeu neste turno (pasta do projeto no Git). */
@@ -173,10 +178,12 @@ const CHAT_COLUMNS = `(
   modelo TEXT,
   esforco TEXT,
   fixado INTEGER NOT NULL DEFAULT 0,
+  conta TEXT,
+  motor TEXT,
   criado_em INTEGER NOT NULL,
   atualizado_em INTEGER NOT NULL,
   CHECK ((projeto_id IS NOT NULL AND repo_agente IS NULL) OR
-    (projeto_id IS NULL AND repo_agente IS NOT NULL AND json_extract(alvo, '$.tipo') IS 'agente'))
+    (projeto_id IS NULL AND repo_agente IS NOT NULL AND json_extract(alvo, '$.tipo') IN ('agente', 'maestro')))
 )`;
 
 const SCHEMA = `
@@ -230,10 +237,12 @@ export class Store {
     const cols = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name));
     if (!cols.includes('esforco')) this.db.exec('ALTER TABLE chats ADD COLUMN esforco TEXT');
     if (!cols.includes('fixado')) this.db.exec('ALTER TABLE chats ADD COLUMN fixado INTEGER NOT NULL DEFAULT 0');
-    if (!cols.includes('repo_agente')) this.migrateChats();
-    const atuais = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name));
-    if (!atuais.includes('conta')) this.db.exec('ALTER TABLE chats ADD COLUMN conta TEXT');
-    if (!atuais.includes('motor')) this.db.exec('ALTER TABLE chats ADD COLUMN motor TEXT');
+    // Colunas de versões antigas antes de refazer a tabela: a cópia leva só o que já existe nela.
+    if (!cols.includes('conta')) this.db.exec('ALTER TABLE chats ADD COLUMN conta TEXT');
+    if (!cols.includes('motor')) this.db.exec('ALTER TABLE chats ADD COLUMN motor TEXT');
+    // Bancos de antes das conversas de agente ou do Maestro: a regra da tabela mudou.
+    const regra = String((this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chats'").get() as Row | undefined)?.sql ?? '');
+    if (!cols.includes('repo_agente') || !regra.includes("'maestro'")) this.migrateChats();
     this.db.exec(`CREATE INDEX IF NOT EXISTS chats_projeto ON chats(projeto_id, atualizado_em DESC);
       CREATE INDEX IF NOT EXISTS chats_repo_agente ON chats(repo_agente, atualizado_em DESC) WHERE repo_agente IS NOT NULL;`);
     const r = this.db.prepare('SELECT MAX(seq) AS s FROM messages').get() as Row | undefined;
@@ -248,7 +257,8 @@ export class Store {
     // Filhos continuam referenciando `chats`. Desligar as FKs evita a cascata durante a troca da tabela.
     this.db.exec('PRAGMA foreign_keys = OFF; BEGIN;');
     try {
-      const cols = 'id, projeto_id, titulo, alvo, modelo, esforco, fixado, criado_em, atualizado_em';
+      const tem = new Set((this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((c) => String(c.name)));
+      const cols = ['id', 'projeto_id', 'repo_agente', 'titulo', 'alvo', 'modelo', 'esforco', 'fixado', 'conta', 'motor', 'criado_em', 'atualizado_em'].filter((c) => tem.has(c)).join(', ');
       this.db.exec(`CREATE TABLE chats_new ${CHAT_COLUMNS};
         INSERT INTO chats_new (${cols}) SELECT ${cols} FROM chats;
         DROP TABLE chats;
@@ -337,6 +347,10 @@ export class Store {
 
   createAgentChat(repoAgente: string, nome: string, modelo?: string, esforco?: string): Chat {
     return this.insertChat({ repoAgente, alvo: { tipo: 'agente', nome, pasta: repoAgente }, modelo, esforco });
+  }
+
+  createMaestroChat(motor: EngineName, modelo?: string, esforco?: string): Chat {
+    return this.insertChat({ repoAgente: MAESTRO_REPO, alvo: { tipo: 'maestro', motor }, modelo, esforco });
   }
 
   /** Troca a chave das conversas de agente (o repositório antigo virou uma pasta de agentes). */

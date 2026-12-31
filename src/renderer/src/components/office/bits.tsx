@@ -1,23 +1,64 @@
-import { createContext, useContext, type ReactNode } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, Building2, Check, ChevronDown } from 'lucide-react';
 import type { AgentKey } from '../../../../shared/office';
+import { roomsOf } from '../../../../shared/office-layout';
+import { roomScope, type RoomScope } from '../../../../shared/office-scope';
 import type { Tab } from '../Sidebar';
 import { useOffice, type OfficeAgent } from '@/lib/office';
 import { cn } from '@/lib/utils';
+import { Dialog } from '../ui/dialog';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../ui/menu';
 import { DressedFace } from './Bot';
 import { faceState } from './Stage';
 
-export type OfficeScreen = 'planta' | 'quadro' | 'equipes' | 'conversas' | 'jornal' | 'ajustes';
+export type OfficeScreen = 'planta' | 'quadro' | 'daily' | 'equipes' | 'conversas' | 'jornal' | 'ajustes';
 /** Para onde o escritório leva a pessoa. */
 export interface OfficeNav {
-  go: (tela: OfficeScreen, extra?: { agente?: AgentKey; sala?: string }) => void;
+  go: (tela: OfficeScreen, extra?: { agente?: AgentKey; /** Conversa em grupo. */ sala?: string; /** Sala da planta: a tela mostra só o que é dela. */ espaco?: string }) => void;
   openChat: (chatId: string) => void;
   editAgent: (nome: string, pasta?: string, arquivo?: string) => void;
   openTab: (t: Tab) => void;
+  /** Um agendamento na aba Agenda, ou 'novo'. */
+  openSchedule: (id: string) => void;
 }
-export const OfficeNavCtx = createContext<OfficeNav>({ go: () => {}, openChat: () => {}, editAgent: () => {}, openTab: () => {} });
+export const OfficeNavCtx = createContext<OfficeNav>({ go: () => {}, openChat: () => {}, editAgent: () => {}, openTab: () => {}, openSchedule: () => {} });
 export const useOfficeNav = () => useContext(OfficeNavCtx);
+
+/** Popup em cima da planta. `espaco`: a sala; `mesa`: a mesa clicada (daily). */
+export interface Pop { tipo: 'quadro' | 'equipes' | 'daily' | 'agenda' | 'workflows'; espaco?: string; mesa?: string; /** Conversa do workflow que vem primeiro. */ fluxo?: string }
+/** Abre um popup sem sair da planta. Fora dela não existe. */
+export const OfficePopCtx = createContext<((p: Pop) => void) | null>(null);
+
+/** Onde as janelas de um popup abrem: por cima do conteúdo dele, sem escurecer a planta. */
+export const LayerCtx = createContext<HTMLElement | null>(null);
+/** Janela de uma tarefa ou equipe: dentro de um popup ocupa o lugar do conteúdo, com volta; fora dele é um diálogo comum. */
+export function Janela({ title, description, onClose, className, children }: { title: string; description?: ReactNode; onClose: () => void; className?: string; children: ReactNode }) {
+  const alvo = useContext(LayerCtx);
+  if (!alvo) return <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title={title} description={description} className={className}>{children}</Dialog>;
+  return createPortal(
+    <section data-camada aria-label={title} className="fade-up absolute inset-0 z-10 flex flex-col bg-[#16141e]">
+      <header className="flex shrink-0 items-center gap-2 px-3 py-2.5">
+        <button data-voltar onClick={onClose} title="Voltar (Esc)" className="flex size-8 items-center justify-center rounded-full text-text-muted hover:bg-white/10 hover:text-text"><ArrowLeft className="size-4" /></button>
+        <div className="min-w-0"><h3 className="truncate text-md font-semibold">{title}</h3>{description && <p className="truncate text-xs text-text-muted">{description}</p>}</div>
+      </header>
+      <div className="min-h-0 flex-1 scroll-pb-20 overflow-y-auto px-5 pb-5"><div className="mx-auto w-full max-w-[720px]">{children}</div></div>
+    </section>, alvo);
+}
+
+/** O recorte de uma sala da planta gravada. */
+export function useScope(espaco?: string): RoomScope | undefined {
+  const { st } = useOffice();
+  const layout = st?.layout, equipes = st?.equipes;
+  return useMemo(() => (layout && espaco ? roomScope(layout, espaco, equipes ?? []) : undefined), [layout, espaco, equipes]);
+}
+/** Escolher a sala que a tela mostra. Só aparece com mais de uma sala com gente ou equipe. */
+export function PickSala({ espaco, onChange }: { espaco?: string; onChange: (id?: string) => void }) {
+  const { st } = useOffice();
+  const salas = st?.layout ? roomsOf(st.layout).filter((s) => roomScope(st.layout!, s.id, st.equipes)) : [];
+  if (!salas.length) return null;
+  return <Pick className="h-8 w-[190px]" value={salas.some((s) => s.id === espaco) ? espaco! : ''} onChange={(v) => onChange(v || undefined)} options={[{ id: '', nome: 'Todo o escritório', icone: <Building2 /> }, ...salas.map((s) => ({ id: s.id, nome: s.nome }))]} />;
+}
 
 export function Who({ a, size = 24, vivo }: { a?: OfficeAgent; size?: number; vivo?: boolean }) {
   return a
@@ -79,7 +120,7 @@ export function Segment<T extends string | number>({ value, options, onChange, c
   return (
     <div role="tablist" className={cn('flex h-8 items-center rounded-full bg-black/25 p-0.5', className)}>
       {options.map((o) => (
-        <button key={String(o.id)} role="tab" title={o.title} aria-selected={o.id === value} onClick={() => onChange(o.id)}
+        <button key={String(o.id)} type="button" role="tab" title={o.title} aria-selected={o.id === value} onClick={() => onChange(o.id)}
           className={cn('flex h-7 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors [&_svg]:size-3.5', o.id === value ? 'bg-surface-hover text-text' : 'text-text-muted hover:text-text')}>{o.nome}</button>
       ))}
     </div>

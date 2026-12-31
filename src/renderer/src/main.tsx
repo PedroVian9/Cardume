@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { TelaSegura } from './components/ui/tela-segura';
 import './styles.css';
 
 // Os botões da janela (Windows/Linux) ficam sobre a barra de título: o CSS reserva o espaço deles.
@@ -17,6 +18,6 @@ for (const k of Object.keys(localStorage)) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <TelaSegura><App /></TelaSegura>
   </StrictMode>,
 );

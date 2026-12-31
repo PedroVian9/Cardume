@@ -2,6 +2,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useS
 import type { AgentFolderInfo, Chat, Config, HubTipo, LoadResult, Project, RepoStatus, Schedule, ScheduleRun } from '../../shared/api';
 import type { Profile } from '../../shared/profile';
 import { Sidebar, chatSelection, type Selection } from './components/Sidebar';
+import { TelaSegura } from './components/ui/tela-segura';
 import { ChatView } from './components/ChatView';
 import { AgentChatActions } from './components/AgentChatActions';
 import { Welcome } from './components/Welcome';
@@ -20,6 +21,7 @@ import { BrowserProvider } from './lib/browser';
 import { HubProvider, hubTab } from './lib/hub';
 import { OfficeProvider, type OfficeChats } from './lib/office';
 import { agentHistory } from './lib/agent-chats';
+import { maestro } from './lib/maestro';
 import type { OfficeNav } from './components/office/bits';
 import { tipoOfId } from '../../shared/hub';
 import type { HubNav } from './components/hub/HubView';
@@ -93,6 +95,8 @@ export function App() {
 
   // Lista recolhida, por aba: dá para ter o escritório na tela toda e a lista de sessões aberta em Projetos.
   const [recolhidas, setRecolhidas] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(LISTA_KEY) ?? '[]') as string[]; } catch { return []; } });
+  const recolhidasRef = useRef(recolhidas);
+  recolhidasRef.current = recolhidas;
   const alternaLista = useCallback((tab: string) => setRecolhidas((r) => {
     const n = r.includes(tab) ? r.filter((x) => x !== tab) : [...r, tab];
     localStorage.setItem(LISTA_KEY, JSON.stringify(n));
@@ -303,7 +307,7 @@ export function App() {
   // Várias mensagens seguidas de uma conversa relêem a lista uma vez só.
   const relerRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => window.cardume.onRunEvent((ev) => {
-    if (ev.tipo === 'inicio') {
+    if (ev.tipo === 'inicio' || ev.tipo === 'vez') {
       setRunning((s) => new Set(s).add(ev.chatId));
       setFailed((s) => without(s, ev.chatId));
       setUnread((s) => without(s, ev.chatId));
@@ -335,12 +339,26 @@ export function App() {
     });
     return () => { off(); clearTimeout(t); };
   }, [reloadProjects, reloadChats]);
+  // Uma conversa do Maestro (busca, notificação) abre no painel dele, na esquerda do escritório.
+  useEffect(() => {
+    if (sel.tab !== 'escritorio' || !sel.chatId) return;
+    maestro.lado('maestro');
+    if (recolhidasRef.current.includes('escritorio')) alternaLista('escritorio');
+    maestro.abre(sel.chatId);
+    // Troca a entrada do histórico, em vez de criar outra: voltar não pode cair aqui de novo.
+    const limpa = { ...sel, chatId: undefined }, h = hist.current, topo = h.pilha[h.i];
+    if (topo?.sel === sel) h.pilha[h.i] = { ...topo, sel: limpa };
+    setSel(limpa);
+  }, [sel]);
+  // Agente ou workflow gravado pelo próprio app fora de um formulário (o Maestro): relê as listas.
+  useEffect(() => window.cardume.onConfigChanged(() => void afterConfigRef.current()), []);
   const officeOpenRef = useRef<(chatId: string) => void>(() => {});
   const officeNav = useMemo<OfficeNav>(() => ({
-    go: (tela, x) => setSel({ tab: 'escritorio', ...(tela !== 'planta' ? { officeTela: tela } : {}), ...(x?.agente ? { officeAgente: x.agente } : {}), ...(x?.sala ? { officeSala: x.sala } : {}) }),
+    go: (tela, x) => setSel({ tab: 'escritorio', ...(tela !== 'planta' ? { officeTela: tela } : {}), ...(x?.agente ? { officeAgente: x.agente } : {}), ...(x?.sala ? { officeSala: x.sala } : {}), ...(x?.espaco ? { officeEspaco: x.espaco } : {}) }),
     openChat: (id) => officeOpenRef.current(id),
     editAgent: (nome, pasta, arquivo) => setSel({ tab: 'agentes', agentName: nome, agentPasta: pasta, agentFile: arquivo }),
     openTab: (tab) => setSel({ tab }),
+    openSchedule: (scheduleId) => setSel({ tab: 'agenda', scheduleId }),
   }), []);
 
   const onLoad = async (pasta: string) => {
@@ -510,7 +528,7 @@ export function App() {
   if (sel.tab === 'navegador') {
     content = <BrowserPane modo="aba" onOpenChat={(id) => void openChatById(id)} />;
   } else if (sel.tab === 'escritorio') {
-    content = <OfficeView tela={sel.officeTela ?? 'planta'} agente={sel.officeAgente} sala={sel.officeSala} nav={officeNav} />;
+    content = <OfficeView tela={sel.officeTela ?? 'planta'} agente={sel.officeAgente} sala={sel.officeSala} espaco={sel.officeEspaco} nav={officeNav} />;
   } else if (noHub) {
     content = <HubScreen key={hubTipo} tipo={hubTipo} hubKey={sel.hubKey!} config={config} nav={hubNav} />;
   } else if (sel.tab === 'projetos') {
@@ -731,7 +749,7 @@ Os workflows ${usedBy.join(', ')} usam este agente.` : '';
         }}
       >
         <main className="relative z-[1] flex min-w-0 flex-1 flex-col pb-[5px] pr-[5px]">
-          <div className={helpOpen ? 'hidden' : 'contents'}><Fragment key={noHub ? recarga : 'fixo'}><Suspense fallback={null}>{content}</Suspense></Fragment></div>
+          <div className={helpOpen ? 'hidden' : 'contents'}><Fragment key={noHub ? recarga : 'fixo'}><TelaSegura chave={JSON.stringify(sel)}><Suspense fallback={null}>{content}</Suspense></TelaSegura></Fragment></div>
           {helpOpen && <Suspense fallback={null}><HelpPage onBack={() => setHelpOpen(false)} /></Suspense>}
         </main>
       </Sidebar>

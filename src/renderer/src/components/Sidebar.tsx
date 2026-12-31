@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { ArrowDownToLine, Bot, Building2, CalendarClock, CircleArrowUp, CircleHelp, ExternalLink, FolderOpen, FolderPlus, Folders, GitBranch, Globe, KeyRound, Loader2, MessageSquarePlus, MoreHorizontal, Plus, RefreshCw, Search, Settings2, Sparkles, Star, Store, Trash2, Upload, Users, Workflow as WorkflowIcon, X } from 'lucide-react';
 import type { Agent, AgentFolderInfo, AppUpdateInfo, BrowserTab, Chat, Config, MessageHit, Project, Schedule, ScheduleRun } from '../../../shared/api';
 import { describeRule } from '../../../shared/schedule-rule';
@@ -19,6 +19,10 @@ import { HubList } from './hub/HubList';
 import { OfficeList } from './office/OfficeList';
 import { useOffice } from '@/lib/office';
 import type { OfficeScreen } from './office/bits';
+import { maestro, useMaestro } from '@/lib/maestro';
+import { MaestroMark } from './ui/maestro-mark';
+
+const MaestroPanel = lazy(() => import('./office/Maestro').then((m) => ({ default: m.MaestroPanel })));
 
 export type Tab = 'projetos' | 'agentes' | 'skills' | 'workflows' | 'agenda' | 'escritorio' | 'navegador';
 
@@ -46,9 +50,13 @@ export interface Selection {
   officeTela?: OfficeScreen;
   officeAgente?: string;
   officeSala?: string;
+  /** Sala da planta que o quadro, as equipes e a daily mostram. */
+  officeEspaco?: string;
 }
 
 export function chatSelection({ chatId, projetoId, alvo }: Pick<MessageHit, 'chatId' | 'projetoId' | 'alvo'>): Selection {
+  // O App abre a conversa no painel do Maestro.
+  if (alvo.tipo === 'maestro') return { tab: 'escritorio', chatId };
   return !projetoId && alvo.tipo === 'agente'
     ? { tab: 'agentes', agentName: alvo.nome, agentPasta: alvo.pasta, chatId }
     : { tab: 'projetos', projectId: projetoId, chatId };
@@ -207,8 +215,9 @@ function ListPanel(p: Props) {
     else onSelect({ tab: 'workflows', workflowFile: 'novo' });
   };
 
+  const regendo = useMaestro((s) => s.lado) === 'maestro' && sel.tab === 'escritorio';
   return (
-    <aside className="relative z-[1] flex w-[280px] shrink-0 flex-col pb-[5px]">
+    <aside className={cn('relative z-[1] flex shrink-0 flex-col pb-[5px]', regendo ? 'w-[clamp(300px,27vw,380px)]' : 'w-[280px]')}>
       {/* Divisória entre a lista e o conteúdo, só dentro do cartão */}
       <span aria-hidden className="absolute bottom-[5px] right-0 top-[38px] w-px bg-border" />
       {/* Faixa de cima, fora do cartão: título da seção (também arrasta a janela) */}
@@ -216,6 +225,7 @@ function ListPanel(p: Props) {
         <span className="text-[13px] font-semibold leading-[18px] text-text-secondary">{PANEL_TITLE[sel.tab]}</span>
       </div>
 
+      {regendo ? <Suspense fallback={<div className="flex-1" />}><MaestroPanel onAgentes={() => maestro.lado('agentes')} /></Suspense> : <>
       {/* Busca + novo */}
       <div className="flex h-[53px] shrink-0 items-center gap-1 px-2">
         <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full bg-surface pl-3 pr-1.5 focus-within:ring-1 focus-within:ring-border-strong">
@@ -231,6 +241,7 @@ function ListPanel(p: Props) {
             <button onClick={() => setQuery('')} className="flex size-5 items-center justify-center rounded-full text-text-muted hover:text-text"><X className="size-3.5" /></button>
           )}
         </div>
+        {sel.tab === 'escritorio' && <button title="Conversar com o Maestro" onClick={() => maestro.lado('maestro')} className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-surface-hover"><MaestroMark size={20} /></button>}
         {sel.tab === 'projetos' && <GroupMenu value={groupBy} onChange={setGroupBy} />}
         {sel.tab === 'projetos' ? (
           <MenuRoot>
@@ -369,6 +380,7 @@ function ListPanel(p: Props) {
         {sel.tab === 'navegador' && <BrowserList onOpenChat={p.onOpenChat} match={match} />}
         {q && sel.tab !== 'projetos' && <p className="px-2 pt-3 text-xs text-text-dim">Filtrando por “{query}”</p>}
       </div>
+      </>}
 
       {projetoAberto ? <RepoFooter {...p} pasta={projetoAberto.pasta} nome={projetoAberto.nome} /> : <AppUpdateNotice running={p.running.size} framed />}
     </aside>

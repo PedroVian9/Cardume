@@ -6,34 +6,41 @@ import type { Store } from '../core/db.ts';
 import type { Runner } from '../core/runner.ts';
 import { listFiles, readFile } from '../core/office/files.ts';
 import { Office } from '../core/office/index.ts';
-import type { AgentKey, OfficeMetrics, OfficeRoomInput, OfficeTaskInput, OfficeTaskPatch, OfficeTeamInput } from '../shared/office.ts';
+import { Maestro, type MaestroDeps } from '../core/office/maestro.ts';
+import type { ScheduleStore } from '../core/schedule.ts';
+import type { AgentKey, DailyInput, OfficeMetrics, OfficeRoomInput, OfficeTaskInput, OfficeTaskPatch, OfficeTeamInput } from '../shared/office.ts';
 import { dayKey, minuteOfDay, parseHour } from '../shared/office.ts';
+import { cleanLookAt, MAESTRO_REPO } from '../shared/office-maestro.ts';
 
 export function officeModule(deps: {
   store: Store;
   runner: Runner;
   config: () => Config;
   scheduleName: (chatId: string) => string | undefined;
+  schedules: () => { lista: ReturnType<ScheduleStore['list']>; ultimas: ReturnType<ScheduleStore['lastRuns']> };
   /** Pasta onde a conversa trabalha. */
   folder: (chatId: string) => string | undefined;
   send: (canal: string, payload: unknown) => void;
+  /** O que o Maestro usa fora do escritório: gravar agentes e workflows e mexer na agenda. */
+  maestro: Pick<MaestroDeps, 'config' | 'saveAgent' | 'saveWorkflow' | 'deleteFile' | 'schedules' | 'saveSchedule' | 'deleteSchedule' | 'configChanged'>;
 }) {
   // Várias mudanças seguidas viram um aviso só.
   let aviso: ReturnType<typeof setTimeout> | undefined;
   let office: Office | undefined;
-  const changed = () => {
-    aviso ??= setTimeout(() => {
-      aviso = undefined;
-      if (!office) return;
-      try { const d = office.delta(); if (d) deps.send('office-state', d); } catch { /* banco fechando */ }
-    }, 120);
+  const flush = () => {
+    if (aviso) clearTimeout(aviso);
+    aviso = undefined;
+    if (!office) return;
+    try { const d = office.delta(); if (d) deps.send('office-state', d); } catch { /* banco fechando */ }
   };
+  const changed = () => { aviso ??= setTimeout(flush, 120); };
   office = new Office({
-    store: deps.store, runner: deps.runner, config: deps.config, scheduleName: deps.scheduleName, changed,
+    store: deps.store, runner: deps.runner, config: deps.config, scheduleName: deps.scheduleName, schedules: deps.schedules, changed,
     event: (e) => deps.send('office-event', e), line: (l) => deps.send('office-line', l), chatCreated: () => deps.send('chats-changed', null),
   });
   const o = office;
   o.start();
+  const maestro = new Maestro({ ...deps.maestro, office: o, projects: () => deps.store.listProjects(), action: (a) => deps.send('maestro-action', a) });
 
   // O escritório é um extra: um erro nele nunca derruba o turno de um agente.
   const onEvent = (ev: Parameters<Office['onEvent']>[0]) => {
@@ -56,21 +63,33 @@ export function officeModule(deps: {
   const dia = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? d : dayKey(Date.now()));
 
   return {
+    maestro,
+    /** Manda já o que mudou: a planta com a mesa nova chega antes da lista de agentes nova. */
+    flush,
     onEvent,
+    gate: (g: Parameters<Office['gate']>[0]) => o.gate(g),
+    agendaChanged: () => o.agendaChanged(),
     stop: () => { if (aviso) clearTimeout(aviso); o.stop(); },
     handlers: {
+      maestroChats: () => deps.store.listAgentChats(MAESTRO_REPO),
+      createMaestroChat: (motor: string, modelo?: string, esforco?: string) => deps.store.createMaestroChat(motor === 'codex' ? 'codex' : 'claude', modelo || undefined, esforco || undefined),
+      maestroActions: (chatId: string) => maestro.actions(String(chatId)),
+      maestroUndo: (id: string) => maestro.undo(String(id)),
+      maestroLook: (v: unknown) => maestro.look(cleanLookAt(v)),
       office: () => o.full(),
       officeSaveSettings: (p: unknown) => o.saveSettings(p),
       officeSaveLayout: (l: unknown) => o.saveLayout(l),
+      officeFitLayout: (l: unknown, base: unknown) => o.fitLayout(l, base),
       officeLayouts: () => o.layouts(),
       officeStoreLayout: (nome: string, l: unknown) => o.storeLayout(nome, l),
       officeDropLayout: (nome: string) => o.dropLayout(String(nome)),
       officeSaveLook: (k: AgentKey, l: unknown) => o.saveLook(k, l),
       officeSaveTeam: (t: OfficeTeamInput, id?: string) => o.board.saveTeam(t, id),
       officeDeleteTeam: (id: string) => o.board.deleteTeam(String(id)),
-      officeAddTask: (t: OfficeTaskInput) => o.board.add({
+      officeAddTask: (t: OfficeTaskInput, comecar?: boolean) => o.board.create({
         projetoId: t.projetoId, titulo: t.titulo, detalhe: t.detalhe, prioridade: t.prioridade, responsavel: t.responsavel, equipe: t.equipe, revisor: t.revisor,
-      }),
+        criterios: t.criterios, etapas: t.etapas, ritmo: t.ritmo, fluxo: t.fluxo,
+      }, comecar === true),
       officeUpdateTask: (id: string, p: OfficeTaskPatch) => o.board.update(id, p),
       officeDeleteTask: (id: string) => o.board.remove(id),
       officeStartTask: (id: string) => o.board.start(id),
@@ -84,7 +103,10 @@ export function officeModule(deps: {
       officeEndRoom: (id: string, resumo: boolean) => o.rooms.end(id, resumo === true),
       officeDeleteRoom: (id: string) => o.rooms.remove(id),
       officeActionsToTasks: (id: string, xs: number[]) => o.rooms.actionsToTasks(id, xs),
-      officeDailyNow: () => { o.life.startDaily(); },
+      officeDailyNow: (d?: DailyInput) => {
+        o.life.startDaily({ ...(Array.isArray(d?.agentes) ? { agentes: d.agentes.map(String) } : {}), titulo: d?.titulo, mesa: d?.mesa });
+      },
+      officeDailyPreview: () => o.life.dailyPreview(),
       officeTournament: () => { o.life.startTournament(true); },
       officeDays: () => o.data.days(),
       officePaper: (d: string) => o.data.paper(dia(d)) ?? null,

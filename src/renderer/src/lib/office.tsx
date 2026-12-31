@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import type { Agent, Chat, Config, Project } from '../../../shared/api';
 import {
   ACTIVITY_LABEL, agentKey, applyDelta, isGuest, keyName, MOOD_LABEL,
-  type AgentKey, type OfficeAgentLive, type OfficeEvent, type OfficeLook, type OfficeSnapshot, type OfficeTeam, type ScoreRow,
+  type AgentKey, type DailyLive, type OfficeAgenda, type OfficeAgentLive, type OfficeEvent, type OfficeLook, type OfficeSnapshot, type TaskWait, type OfficeTeam, type ScoreRow,
 } from '../../../shared/office';
 import { agentTitle } from '@/components/ui/face';
 import { agentHistory } from './agent-chats';
@@ -134,7 +134,42 @@ export function statusText(a: OfficeAgent): string {
   if (l.humor) return MOOD_LABEL[l.humor];
   return 'Livre';
 }
+/** Por que uma tarefa está na fila. `curto` cabe no cartão. */
+export function waitText(w: TaskWait | undefined, o: { st: OfficeSnapshot | null; nome: (k: AgentKey) => string }): { curto: string; inteiro: string } {
+  const outra = w?.tarefa && o.st?.tarefas.find((t) => t.id === w.tarefa)?.titulo;
+  const pos = w?.lugar ? `${w.lugar}º na fila` : 'Na fila';
+  if (w?.motivo === 'projeto') return { curto: `${pos} do projeto`, inteiro: `${pos} do projeto: ${outra ? `“${outra}”` : 'outra tarefa'} está mexendo na mesma pasta.` };
+  if (w?.motivo === 'agente') return { curto: `${pos} de ${o.nome(w.agente!)}`, inteiro: `${pos} de ${o.nome(w.agente!)}, que está em ${outra ? `“${outra}”` : 'outra tarefa'}.` };
+  if (w?.motivo === 'turnos') return { curto: 'Limite por hora', inteiro: 'Espera o limite de turnos por hora. Ele muda em Ajustes.' };
+  return { curto: 'Na fila', inteiro: w ? 'Espera uma vaga: o limite de tarefas ao mesmo tempo foi atingido. Ele muda em Ajustes.' : 'Na fila para começar.' };
+}
 export const STATUS_COLOR = { livre: '#6a6a6a', trabalhando: '#a585ff', esperando: '#ff9412', falhou: '#fd2f3b' } as const;
+
+/** A hora de agora, relida de `passo` em `passo` milissegundos. */
+export function useAgora(passo: number): number {
+  const [agora, setAgora] = useState(Date.now());
+  useEffect(() => { setAgora(Date.now()); const t = setInterval(() => { if (!document.hidden) setAgora(Date.now()); }, passo); return () => clearInterval(t); }, [passo]);
+  return agora;
+}
+/** Quem está com a palavra na daily. */
+export function speaking(d: DailyLive | undefined, agora: number): DailyLive['falas'][number] | undefined {
+  if (!d?.falas.length) return undefined;
+  return d.falas[Math.min(d.falas.length - 1, Math.max(0, Math.floor(((agora - d.inicio) / Math.max(1, d.fim - d.inicio)) * d.falas.length)))];
+}
+/** Quando algo vai acontecer: "em 12 min", "14:00", "amanhã 09:00", "seg 09:00" ou "05/01 09:00". */
+export function whenLabel(em: number, agora: number): string {
+  const min = Math.ceil((em - agora) / 60_000);
+  if (min <= 0) return 'agora';
+  if (min < 60) return `em ${min} min`;
+  const d = new Date(em);
+  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const dias = Math.round((new Date(em).setHours(0, 0, 0, 0) - new Date(agora).setHours(0, 0, 0, 0)) / 86_400_000);
+  return dias === 0 ? hora : dias === 1 ? `amanhã ${hora}` : dias < 7 ? `${d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')} ${hora}` : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hora}`;
+}
+/** Agendamentos que rodam agora ou nas próximas `horas`, na ordem. */
+export const upcoming = (xs: readonly OfficeAgenda[], agora: number, horas = 24): OfficeAgenda[] =>
+  xs.filter((x) => x.ultima?.estado === 'rodando' || (x.proximaEm !== undefined && x.proximaEm - agora < horas * 3_600_000))
+    .sort((a, b) => Number(b.ultima?.estado === 'rodando') - Number(a.ultima?.estado === 'rodando') || (a.proximaEm ?? 0) - (b.proximaEm ?? 0));
 
 export function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

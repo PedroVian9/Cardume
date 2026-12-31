@@ -10,6 +10,7 @@ import { passages } from '../../../../shared/office-spaces';
 import type { HolidayId, OfficeDay, Season, Weather } from '../../../../shared/office';
 import { dark, light, mix, placeSprite, project, raw, rawDepth, stageBounds, TW, unproject, WALL, zIndex, type Shape, type View } from '@/lib/office-iso';
 import { sprite } from './furniture';
+import { pintaTrilhos, type Trilho } from './trilho';
 
 export type P2 = [number, number];
 type G = CanvasRenderingContext2D;
@@ -321,6 +322,8 @@ function vidros(paredes: Wall[]): Fatia[] {
 export interface Movel { item: OfficeItem; tela?: string; equipe?: string; ligado?: boolean; escolhido?: boolean; ruim?: boolean; fantasma?: boolean }
 interface Fatia { left: number; top: number; /** Caixa na tela do mundo. */ x: number; y: number; x1: number; y1: number; z: number; shapes: Shape[]; movel?: Movel }
 export interface Cena {
+  /** Workflows em andamento, no piso. */
+  trilhos?: readonly Trilho[];
   layout: OfficeLayout; view: View; times: AreaDeEquipe[]; moveis: Movel[]; dia: OfficeDay; luz: number; tempo: Weather; grade: boolean;
   fatias: Fatia[]; paredes: Wall[];
 }
@@ -427,6 +430,7 @@ export function pintaCena(g: G, c: Cena, r: Rect, k: number, rapido: boolean, sa
     for (const e of spacesOf(layout)) { for (let i = 0; i <= e.w; i++) { g.moveTo(e.x + i, e.y); g.lineTo(e.x + i, e.y + e.h); } for (let i = 0; i <= e.h; i++) { g.moveTo(e.x, e.y + i); g.lineTo(e.x + e.w, e.y + i); } }
     g.restore(); g.strokeStyle = 'rgba(255,255,255,.09)'; g.lineWidth = 1; g.stroke();
   }
+  if (c.trilhos?.length) pintaTrilhos(g, view, c.trilhos, deita);
   for (const w of c.paredes) for (const t of w.trechos) {
     if (t.tipo !== 'parede') continue;
     const cs = [w.at(t.de, 0), w.at(t.ate, 0), w.at(t.de, WALL), w.at(t.ate, WALL)];
@@ -450,7 +454,7 @@ export function pintaCena(g: G, c: Cena, r: Rect, k: number, rapido: boolean, sa
 
 /** A parte da tela em que duas cenas diferem, quando só mudou o que alguns móveis mostram. `undefined`: mudou mais que isso. */
 export function mudou(a: Cena, b: Cena): Rect[] | undefined {
-  if (a.view !== b.view || a.layout !== b.layout || a.times !== b.times || a.dia !== b.dia || a.luz !== b.luz || a.tempo !== b.tempo || a.grade || b.grade || a.moveis.length !== b.moveis.length) return undefined;
+  if (a.view !== b.view || a.layout !== b.layout || a.times !== b.times || a.dia !== b.dia || a.luz !== b.luz || a.tempo !== b.tempo || a.grade || b.grade || a.trilhos !== b.trilhos || a.moveis.length !== b.moveis.length) return undefined;
   const ids = new Set<string>();
   for (let i = 0; i < a.moveis.length; i++) {
     const p = a.moveis[i]!, q = b.moveis[i]!;

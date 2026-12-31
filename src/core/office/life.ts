@@ -6,9 +6,11 @@ import type { Chat } from '../db.ts';
 import { samePath } from '../library.ts';
 import type { RunEvent } from '../runner.ts';
 import {
-  activityOf, agentKey, dayKey, guestKey, isGuest, keyName, minuteOfDay, parseHour,
-  type AgentKey, type DailyLive, type OfficeActivity, type OfficeAgentLive, type OfficeEvent, type OfficeHelper, type OfficeMood, type OfficePaper, type OfficeRoom, type OfficeSettings, type Tournament,
+  activityOf, agentKey, dayKey, guestKey, isGuest, keyName, minuteOfDay, parseHour, stepDone,
+  type AgentKey, type FlowStep, type OfficeFlow, type DailyInput, type DailyLive, type OfficeActivity, type OfficeAgentLive, type OfficeEvent, type OfficeHelper, type OfficeMood, type OfficePaper, type OfficeRoom, type OfficeSettings, type Tournament,
 } from '../../shared/office.ts';
+import { isRequest } from '../../shared/api.ts';
+import { findFlow } from './flow.ts';
 import { advanceTournament, buildPaper, dailyLine, newTournament } from './paper.ts';
 import type { OfficeStore } from './store.ts';
 
@@ -17,9 +19,14 @@ export const FOCO_MS = 15 * MIN;
 export const TRABALHO_LONGO_MS = 5 * MIN;
 const ALIVIO_MS = 3 * MIN;
 const FALHA_MS = 5 * MIN;
-const DAILY_MS = 90_000;
+/** Tempo de cada fala na daily, e o da daily inteira. */
+const FALA_MS = 7_500;
+const DAILY_MS = [30_000, 180_000] as const;
+const MAX_DAILY = 40;
 /** Depois da hora marcada, a daily ainda acontece por este tempo (app aberto um pouco atrasado). */
 const DAILY_JANELA = 20;
+/** Quanto uma execução de workflow continua à vista depois de acabar. */
+const FLUXO_FICA = { pronto: 90_000, erro: 5 * MIN, parou: 8_000 } as const;
 
 export interface LifeDeps {
   office: OfficeStore;
@@ -39,6 +46,10 @@ export interface LifeDeps {
   /** Algo mudou: a interface recebe o estado novo. */
   changed: () => void;
   event: (e: OfficeEvent) => void;
+  /** Um workflow andou. `feito`: o passo que acabou de responder e o texto dele. */
+  flow?: (f: OfficeFlow, feito?: { passo: number; texto: string }) => void;
+  /** Tarefas esperando a vez de um agente. */
+  waiting?: (k: AgentKey) => number;
 }
 
 interface Run {
@@ -75,6 +86,7 @@ export class OfficeLife {
   /** Último agente que falou em cada conversa de workflow (para a pasta que passa de mesa em mesa). */
   private anterior = new Map<string, AgentKey>();
   private hist = new Map<AgentKey, Hist>();
+  private fluxos = new Map<string, OfficeFlow>();
   private pausas: ReturnType<OfficeStore['pauses']> = [];
   private readonly aberto: number;
   daily?: DailyLive;
@@ -87,6 +99,14 @@ export class OfficeLife {
     // O dia continua de onde parou: humores e "última atividade" vêm do diário.
     for (const e of deps.office.journalSince(this.aberto - 24 * 60 * MIN)) this.remember(e);
     this.pausas = deps.office.pauses();
+    // Workflow que ficou numa pergunta com o app fechado: volta para a planta no mesmo passo.
+    for (const p of this.pausas) {
+      const f = p.passo ? this.openFlow(p.chatId, p.passo) : undefined;
+      if (!f) continue;
+      f.estado = 'esperando';
+      f.inicio = p.desde;
+      if (f.passos[f.atual]) f.passos[f.atual]!.estado = 'espera';
+    }
   }
 
   private remember(e: OfficeEvent): void {
@@ -115,8 +135,11 @@ export class OfficeLife {
 
   who(chatId: string, autor: string): AgentKey {
     const chat = this.deps.chat(chatId);
+    const cfg = this.deps.config();
     const pastas = [chat && 'pasta' in chat.alvo ? chat.alvo.pasta : undefined, chat?.repoAgente, chat?.projetoId ? this.deps.projectFolder(chat.projetoId) : undefined];
-    const a = resolveAgent(this.deps.config(), autor, pastas);
+    // Num workflow o agente é o da pasta do workflow, que pode não ser a do projeto.
+    const fluxo = chat?.alvo.tipo === 'workflow' ? findFlow(cfg, chat.alvo.nome, pastas.find(Boolean)) : undefined;
+    const a = fluxo?.agentes.find((x) => x.nome === autor) ?? resolveAgent(cfg, autor, pastas);
     return a ? agentKey(a.nome, a.origem) : guestKey(autor);
   }
 
@@ -125,7 +148,85 @@ export class OfficeLife {
     return tres.length === 3 && tres.every((x) => !x.ok && agora - x.em < 60 * MIN);
   }
 
+  // ------------------------------------------------------------------------------- workflows
+
+  /** Execução nova a partir do passo `desde`: os de antes valem como estavam. */
+  private openFlow(chatId: string, desde = 1): OfficeFlow | undefined {
+    const chat = this.deps.chat(chatId);
+    if (chat?.alvo.tipo !== 'workflow') return undefined;
+    const achado = findFlow(this.deps.config(), chat.alvo.nome, chat.alvo.pasta ?? (chat.projetoId ? this.deps.projectFolder(chat.projetoId) : undefined));
+    const antes = this.fluxos.get(chatId)?.passos ?? this.deps.office.tasks().find((t) => t.chatId === chatId && t.fluxo)?.fluxo?.passos;
+    const passos = (achado?.passos ?? []).map((p, i): FlowStep => (i + 1 < desde ? { ...p, estado: antes?.[i]?.estado === 'pulado' ? 'pulado' : 'feito' } : p));
+    const agenda = this.deps.scheduleName?.(chatId);
+    const f: OfficeFlow = {
+      chatId, nome: chat.alvo.nome, passos, atual: desde - 1, estado: 'rodando', inicio: this.now(),
+      ...(chat.projetoId ? { projetoId: chat.projetoId } : {}), ...(agenda ? { agenda } : {}),
+    };
+    this.fluxos.set(chatId, f);
+    return f;
+  }
+
+  /** Acompanha uma execução pelos eventos da conversa dela. */
+  private follow(ev: RunEvent): void {
+    let f = this.fluxos.get(ev.chatId);
+    if (ev.tipo === 'inicio' || ev.tipo === 'vez') {
+      if (!ev.workflow || !ev.passo) return;
+      f ??= this.openFlow(ev.chatId, ev.passo);
+      if (!f) return;
+      const agente = this.who(ev.chatId, ev.autor);
+      // Uma pausa roda a definição que guardou: o arquivo pode ter mudado de tamanho desde então.
+      if (ev.totalPassos && f.passos.length !== ev.totalPassos) f.passos = Array.from({ length: ev.totalPassos }, (_, i) => f!.passos[i] ?? { agente, estado: 'falta' });
+      f.passos[ev.passo - 1] = { ...f.passos[ev.passo - 1]!, agente, estado: ev.tipo === 'vez' ? 'fila' : 'fazendo' };
+      f.atual = ev.passo - 1;
+      f.estado = 'rodando';
+      delete f.fim;
+      this.deps.flow?.(f);
+      return;
+    }
+    if (ev.tipo === 'mensagem') {
+      const m = ev.mensagem;
+      // Pedido novo recomeça do primeiro passo. Com o turno rodando, é uma mensagem mandada no meio dele.
+      if (m.papel === 'user') { if (isRequest(m) && f?.estado !== 'rodando') this.openFlow(ev.chatId); return; }
+      if (m.evento === 'refazer') { this.openFlow(ev.chatId, m.passo); return; }
+      // Execução já encerrada: o que vem depois é de um agente chamado com `@`.
+      if (!f || f.fim) return;
+      if (m.evento === 'encerrado') return this.closeFlow(f, 'parou');
+      const p = m.passo ? f.passos[m.passo - 1] : undefined;
+      if (m.evento === 'pulado' && p) p.estado = 'pulado';
+      else if (m.papel === 'error') { if (p) p.estado = 'erro'; return this.closeFlow(f, 'erro'); }
+      else if (m.papel === 'assistant' && p) {
+        if (m.interrompido) { p.estado = 'falta'; return this.closeFlow(f, 'parou'); }
+        if (m.pergunta) { p.estado = 'espera'; f.estado = 'esperando'; } else {
+          p.estado = 'feito';
+          this.deps.flow?.(f, { passo: m.passo!, texto: m.texto });
+          return;
+        }
+      } else return;
+      this.deps.flow?.(f);
+      return;
+    }
+    if (ev.tipo === 'fim' && f?.estado === 'rodando') this.closeFlow(f, f.passos.every(stepDone) ? 'pronto' : 'parou');
+  }
+  private closeFlow(f: OfficeFlow, estado: 'pronto' | 'erro' | 'parou'): void {
+    if (estado === 'parou') for (const p of f.passos) if (!stepDone(p)) p.estado = 'falta';
+    f.estado = estado;
+    f.fim = this.now();
+    this.deps.flow?.(f);
+    const ultimo = f.passos.findLast((p) => p.estado === 'feito')?.agente;
+    if (estado === 'pronto' && ultimo) this.log({ tipo: 'workflow', agente: ultimo, titulo: f.nome, n: f.fim - f.inicio });
+    else this.deps.changed();
+  }
+  /** As execuções à vista, a mais antiga primeiro. */
+  flows(): OfficeFlow[] {
+    const tarefas = this.deps.office.tasks();
+    return [...this.fluxos.values()].filter((f) => f.passos.length).sort((a, b) => a.inicio - b.inicio).map((f) => {
+      const t = tarefas.find((x) => x.chatId === f.chatId);
+      return t ? { ...f, tarefa: { id: t.id, titulo: t.titulo } } : f;
+    });
+  }
+
   onEvent(ev: RunEvent): void {
+    this.follow(ev);
     const agora = this.now();
     if (ev.tipo === 'inicio') {
       const chat = this.deps.chat(ev.chatId);
@@ -204,10 +305,16 @@ export class OfficeLife {
     const antes = new Set(this.pausas.map((p) => p.chatId));
     const entraram = novas.filter((p) => !antes.has(p.chatId));
     this.pausas = novas;
+    // Pergunta que sumiu sem resposta (conversa apagada): a execução sai da planta.
+    for (const f of this.fluxos.values()) if (f.estado === 'esperando' && !novas.some((p) => p.chatId === f.chatId) && !this.deps.isRunning(f.chatId)) this.fluxos.delete(f.chatId);
     for (const p of entraram) this.log({ tipo: 'espera', agente: this.who(p.chatId, p.autor) });
     this.deps.changed();
   }
 
+  /** Conversas com um turno rodando num projeto. O modo Planejar só lê. */
+  working(): { chatId: string; projetoId: string }[] {
+    return [...this.runs.values()].flatMap((r) => (r.projetoId && this.deps.chat(r.chatId)?.alvo.tipo !== 'planejar' ? [{ chatId: r.chatId, projetoId: r.projetoId }] : []));
+  }
   busy(k: AgentKey): boolean {
     for (const r of this.runs.values()) if (r.agente === k) return true;
     return false;
@@ -234,6 +341,10 @@ export class OfficeLife {
       if (r.agenda) a.agenda = r.agenda;
       if (r.workflow) a.workflow = r.workflow;
       if (r.espera) a.espera = { tipo: r.espera.tipo, chatId: r.chatId, desde: Math.min(a.espera?.desde ?? r.espera.desde, r.espera.desde), n: (a.espera?.n ?? 0) + 1 };
+    }
+    for (const a of this.deps.config().agents) {
+      const k = agentKey(a.nome, a.origem), fila = this.deps.waiting?.(k);
+      if (fila) get(k).fila = fila;
     }
     for (const p of this.pausas) {
       if (this.deps.isRunning(p.chatId)) continue;
@@ -282,6 +393,7 @@ export class OfficeLife {
     const hoje = dayKey(agora);
     const min = minuteOfDay(agora);
 
+    for (const f of this.fluxos.values()) if (f.fim && agora - f.fim > FLUXO_FICA[f.estado as keyof typeof FLUXO_FICA]) { this.fluxos.delete(f.chatId); this.deps.changed(); }
     if (this.daily && agora >= this.daily.fim) { this.daily = undefined; this.deps.changed(); }
     if (s.vida && s.daily.ativo && s.daily.dias.includes(d.getDay()) && !this.daily && this.deps.getSetting('escritorio:daily') !== hoje) {
       const m = min - parseHour(s.daily.hora);
@@ -309,27 +421,57 @@ export class OfficeLife {
     }
   }
 
-  startDaily(): DailyLive {
-    if (this.daily) return this.daily;
+  /** Desde quando vale o relato de cada um, até quatro dias atrás. Numa daily de sala, a última dele, de sala ou geral; na geral, só a última geral: quem está nela não ouviu as das salas. */
+  private sinceDaily(sala: boolean): (k: AgentKey) => number {
+    const geral = this.deps.getSetting<number>('escritorio:dailyEm') ?? 0;
+    const de = (sala && this.deps.getSetting<Record<AgentKey, number>>('escritorio:dailyDe')) || {};
+    const min = this.now() - 4 * 24 * 60 * MIN;
+    return (k) => Math.max(min, geral, de[k] ?? 0);
+  }
+  /** O que cada um diria agora. Quem não fez nada fica de fora. */
+  dailyPreview(): Record<AgentKey, string> {
+    const hoje = new Date(this.now()).setHours(0, 0, 0, 0);
+    const desde = this.sinceDaily(true);
+    const eventos = this.deps.office.journalSince(Math.min(hoje, this.now() - 4 * 24 * 60 * MIN));
+    const out: Record<AgentKey, string> = {};
+    for (const k of this.present()) {
+      const em = Math.min(hoje, desde(k));
+      const texto = dailyLine(eventos.filter((e) => e.agente === k && e.em > em), k, '');
+      if (texto) out[k] = texto;
+    }
+    return out;
+  }
+
+  /** Sem `agentes`, é a daily geral. A de uma sala não conta como a do dia. */
+  startDaily(input: DailyInput = {}): DailyLive {
+    const so = Array.isArray(input.agentes) ? new Set(input.agentes) : undefined;
+    if (this.daily && !so && !input.mesa) return this.daily;
     const agora = this.now();
     const hoje = dayKey(agora);
-    const desde = Math.max(this.deps.getSetting<number>('escritorio:dailyEm') ?? 0, agora - 4 * 24 * 60 * MIN);
-    const eventos = this.deps.office.journalSince(desde);
+    const desde = this.sinceDaily(!!so);
+    const eventos = this.deps.office.journalSince(agora - 4 * 24 * 60 * MIN).filter((e) => e.agente && e.em > desde(e.agente));
     const ativos = new Set(eventos.map((e) => e.agente));
-    const presentes = this.present();
-    const quem = [...presentes.filter((k) => ativos.has(k)), ...presentes.filter((k) => !ativos.has(k))].slice(0, 12);
-    if (!quem.length) throw new Error('Não há agentes no escritório para a daily.');
+    const presentes = this.present().filter((k) => !so || so.has(k));
+    const quem = [...presentes.filter((k) => ativos.has(k)), ...presentes.filter((k) => !ativos.has(k))].slice(0, MAX_DAILY);
+    if (!quem.length) throw new Error(so ? 'Não há agentes desta sala no escritório para a daily.' : 'Não há agentes no escritório para a daily.');
     const falas = quem.map((k) => ({ agente: k, texto: dailyLine(eventos, k), ...(this.busy(k) ? { remoto: true } : {}) }));
     const id = this.deps.office.newId();
+    const titulo = String(input.titulo ?? '').trim().slice(0, 40);
     const sala: OfficeRoom = {
-      id, tipo: 'daily', titulo: `Daily · ${new Date(agora).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`,
+      id, tipo: 'daily', titulo: `Daily${titulo ? ` · ${titulo}` : ''} · ${new Date(agora).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`,
       participantes: quem, rodadas: 1, estado: 'encerrada', chats: {}, criadoEm: agora, atualizadoEm: agora,
     };
     this.deps.office.saveRoom(sala);
     for (const f of falas) this.deps.office.addLine(id, f.agente, f.texto, agora);
-    this.deps.setSetting('escritorio:daily', hoje);
-    this.deps.setSetting('escritorio:dailyEm', agora);
-    this.daily = { id, inicio: agora, fim: agora + DAILY_MS, falas };
+    if (so) this.deps.setSetting('escritorio:dailyDe', { ...this.deps.getSetting<Record<AgentKey, number>>('escritorio:dailyDe'), ...Object.fromEntries(quem.map((k) => [k, agora])) });
+    else {
+      this.deps.setSetting('escritorio:daily', hoje);
+      this.deps.setSetting('escritorio:dailyEm', agora);
+    }
+    this.daily = {
+      id, inicio: agora, fim: agora + Math.min(DAILY_MS[1], Math.max(DAILY_MS[0], quem.length * FALA_MS)), falas,
+      ...(titulo ? { titulo } : {}), ...(typeof input.mesa === 'string' && input.mesa ? { mesa: input.mesa.slice(0, 40) } : {}),
+    };
     this.log({ tipo: 'daily', titulo: sala.titulo, n: quem.length });
     return this.daily;
   }
