@@ -26,7 +26,7 @@ export const OfficeNavCtx = createContext<OfficeNav>({ go: () => {}, openChat: (
 export const useOfficeNav = () => useContext(OfficeNavCtx);
 
 /** Popup em cima da planta. `espaco`: a sala; `mesa`: a mesa clicada (daily). */
-export interface Pop { tipo: 'quadro' | 'equipes' | 'daily' | 'agenda'; espaco?: string; mesa?: string }
+export interface Pop { tipo: 'quadro' | 'equipes' | 'daily' | 'agenda' | 'workflows'; espaco?: string; mesa?: string; /** Conversa do workflow que vem primeiro. */ fluxo?: string }
 /** Abre um popup sem sair da planta. Fora dela não existe. */
 export const OfficePopCtx = createContext<((p: Pop) => void) | null>(null);
 

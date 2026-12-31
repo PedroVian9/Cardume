@@ -8,6 +8,7 @@ import type { AgentKey, DailyLive, OfficeSettings, Tournament } from '../../../.
 import type { OfficeAgent } from '@/lib/office';
 import { depthOf, project, rawDepth, zIndex, type View } from '@/lib/office-iso';
 import { tapa, type Cena, type Salto } from './cena';
+import { Carros } from './trilho';
 
 export type Doing = 'mesa' | 'fila' | 'daily' | 'reuniao' | 'jogo' | 'torcida' | 'visita' | FurnitureId | 'papo' | 'bicho';
 export const DOING_LABEL: Partial<Record<Doing, string>> = {
@@ -41,6 +42,8 @@ export interface Scene {
   torneio?: Tournament;
   /** Quem está numa sala em andamento, na ordem. */
   reunidos: AgentKey[];
+  /** Os próximos passos dos workflows: ficam na mesa para receber o trabalho. */
+  proximos: AgentKey[];
   pausado?: boolean;
 }
 
@@ -72,6 +75,8 @@ export class Crew {
   private frente: { x: number; y: number }[] = [];
   private quieto = false;
   pet?: { x: number; y: number };
+  /** Os carrinhos dos workflows andam no mesmo passo. */
+  carros = new Carros(this);
   /** O cenário na tela e quantos pixels por unidade: é de onde sai o que cobre cada um. */
   cena?: Cena;
   k = 1;
@@ -97,10 +102,11 @@ export class Crew {
       for (const a of this.actors.values()) { a.dest = undefined; a.lazer = undefined; }
     }
     for (const a of this.actors.values()) this.paint(a, true);
+    this.carros.pinta();
   }
   setQuiet(q: boolean): void { this.quieto = q; }
 
-  repinta(): void { for (const a of this.actors.values()) this.paint(a, true); }
+  repinta(): void { for (const a of this.actors.values()) this.paint(a, true); this.carros.pinta(true); }
   /** Repinta quem está nestas partes da tela do mundo. */
   repintaEm(partes: Rect[]): void {
     for (const a of this.actors.values()) {
@@ -108,6 +114,7 @@ export class Crew {
       const [x, y] = project(this.view, a.x, a.y, a.z), m = 10;
       if (partes.some((p) => x + CAIXA.x - m < p.x + p.w && x + CAIXA.x + CAIXA.w + m > p.x && y + CAIXA.y - m < p.y + p.h && y + CAIXA.y + CAIXA.h + m > p.y)) this.paint(a, true);
     }
+    this.carros.pinta(true);
   }
 
   attach(id: string, parte: 'body' | 'tag' | 'tapa', el: HTMLElement | null): void {
@@ -189,7 +196,7 @@ export class Crew {
         if (v) ocupados.add(`s:${v.i.id}:${v.n}`);
         continue;
       }
-      if (a.live.estado !== 'livre' || a.live.humor === 'dormindo' || !vivo || ajustes.calmo || c.pausado) {
+      if (a.live.estado !== 'livre' || a.live.humor === 'dormindo' || c.proximos.includes(a.chave) || !vivo || ajustes.calmo || c.pausado) {
         const d = this.desk(a.chave);
         if (d) poe(a.chave, d);
       }
@@ -257,7 +264,8 @@ export class Crew {
 
   /** Anda um quadro. Devolve se alguém se mexeu. */
   step(dt: number): boolean {
-    let mexeu = false;
+    let mexeu = this.carros.moving();
+    this.carros.step(dt);
     for (const a of this.actors.values()) {
       if (a.chegou || !a.dest) continue;
       mexeu = true;
@@ -274,7 +282,7 @@ export class Crew {
     return mexeu;
   }
 
-  moving(): boolean { for (const a of this.actors.values()) if (!a.chegou && a.dest) return true; return false; }
+  moving(): boolean { for (const a of this.actors.values()) if (!a.chegou && a.dest) return true; return this.carros.moving(); }
 
   paint(a: Actor, tudo: boolean): void {
     if (Number.isNaN(a.x) || !this.view) return;

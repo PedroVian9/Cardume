@@ -369,10 +369,6 @@ export const MESSAGE_BREAK = '\n\n\u2063\n\n';
 export const splitMessages = (texto: string): string[] => texto.split(MESSAGE_BREAK).filter((t) => t.trim());
 
 /**
- * Mensagem que conta como pedido (do workflow): do usuário, sem ser resposta a uma pergunta
- * nem chamada de um agente com `@`.
- */
-/**
  * Separa o texto da mensagem em volta do `@nome` do agente chamado (a mesma regra do runner:
  * só vale no começo da mensagem, sem diferenciar maiúsculas). Sem a chamada, `undefined`.
  */
@@ -384,6 +380,10 @@ export function splitMention(texto: string, nome: string): { antes: string; depo
   return { antes: texto.slice(0, inicio), depois: texto.slice(inicio + 1 + nome.length) };
 }
 
-export function isRequest(m: Pick<Message, 'papel' | 'respostaPara' | 'chamado'>): boolean {
-  return m.papel === 'user' && !m.respostaPara && !m.chamado;
+/**
+ * Mensagem que conta como pedido (do workflow): do usuário, sem ser resposta a uma pergunta,
+ * chamada de um agente com `@` nem texto mandado no meio de um turno.
+ */
+export function isRequest(m: Pick<Message, 'papel' | 'respostaPara' | 'chamado' | 'noMeio'>): boolean {
+  return m.papel === 'user' && !m.respostaPara && !m.chamado && !m.noMeio;
 }

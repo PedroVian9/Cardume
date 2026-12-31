@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -288,7 +288,8 @@ test('ponte: limpa as pastas de turnos antigos e reconhece a skill chamada no co
 
 test('claude: pergunta e leitura fora das pastas passam pelo Cardume (nenhuma regra volta ao CLI)', { timeout: 10_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cardume-host-'));
-  const fora = mkdtempSync(join(tmpdir(), 'cardume-fora-'));
+  // O caminho de verdade: a pasta temporária pode ser um link (macOS) ou um nome curto (Windows), e o cartão mostraria o destino.
+  const fora = realpathSync.native(mkdtempSync(join(tmpdir(), 'cardume-fora-')));
   process.env.HOST_CLI_FORA = fora;
   const bin = fileURLToPath(new URL('./fixtures/host-cli.mjs', import.meta.url));
   const vistos: string[] = [];
@@ -321,7 +322,8 @@ test('claude: pergunta e leitura fora das pastas passam pelo Cardume (nenhuma re
 
 test('claude: pasta da lista da máquina é lida sem cartão, inclusive quando ninguém aprova', { timeout: 10_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cardume-host-'));
-  const fora = mkdtempSync(join(tmpdir(), 'cardume-fora-'));
+  // O caminho de verdade: a pasta temporária pode ser um link (macOS) ou um nome curto (Windows), e o cartão mostraria o destino.
+  const fora = realpathSync.native(mkdtempSync(join(tmpdir(), 'cardume-fora-')));
   process.env.HOST_CLI_FORA = fora;
   const bin = fileURLToPath(new URL('./fixtures/host-cli.mjs', import.meta.url));
   const cartoes: string[] = [];
@@ -467,13 +469,13 @@ test('runner: a lista de leitura liberada da máquina vai para o turno', async (
   assert.equal(semLista.registro.turnos[0]!.readDirs, undefined);
 });
 
-test('runner: no Codex a skill chamada com /nome continua nas instruções, sem ponte', async () => {
+test('runner: no Codex a skill chamada com /nome vai no pedido, sem ponte', async () => {
   const { runner, chat, registro } = runnerWith({
     nivel: 'editar', motor: 'codex', skills: [skill('configurar', '/equipe/skills/configurar', 'Configura')],
     eventos: async function* () { yield { type: 'done', text: 'Fim' }; },
   });
   await runner.send(chat.id, '/configurar kibana');
   assert.deepEqual(registro.pontes, []);
-  assert.match(registro.turnos[0]!.instructions ?? '', /Skills pedidas neste turno[\s\S]*Faça configurar\./);
+  assert.match(registro.turnos[0]!.prompt, /Skills pedidas neste turno[\s\S]*Faça configurar\./);
   assert.equal(registro.turnos[0]!.pluginDirs, undefined);
 });

@@ -62,6 +62,22 @@ export function taskPrompt(t: OfficeTask, ctx: { projeto: string; colegas: Colle
   );
 }
 
+/**
+ * Pedido de uma tarefa feita por um workflow. Sem o bloco `escritorio`: cada passo já tem a sua instrução e as respostas que
+ * devolve, e um protocolo a mais atrapalharia os dois.
+ */
+export function flowPrompt(t: OfficeTask, ctx: { projeto: string; proposito?: string; equipe?: string; /** Volta da revisão. */ devolvida?: { nota: string; quem: string } }): string {
+  return junta(
+    `# ${t.titulo}`,
+    parte('Projeto', ctx.projeto),
+    parte('Detalhes', t.detalhe),
+    criterios(t),
+    ctx.equipe && ctx.proposito ? parte(`Equipe: ${ctx.equipe}`, ctx.proposito) : '',
+    ctx.devolvida ? parte('O que foi entregue antes', t.resumo) : '',
+    ctx.devolvida ? parte(`Devolvida por ${ctx.devolvida.quem}`, `${ctx.devolvida.nota.trim() || 'Sem comentário. Revise o que foi pedido.'}\n\nO trabalho anterior já está na pasta do projeto: ajuste a partir dele.`) : '',
+  );
+}
+
 export function resultsPrompt(resultados: { titulo: string; quem: string; ok: boolean; texto: string }[], podePedir: boolean): string {
   return junta(
     '# Respostas dos colegas',

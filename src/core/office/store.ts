@@ -159,10 +159,11 @@ export class OfficeStore {
   }
 
   /** Conversas paradas numa pergunta do agente: quem perguntou e desde quando. */
-  pauses(): { chatId: string; projetoId?: string; autor: string; alvo: string; desde: number }[] {
-    return (this.db.prepare(`SELECT p.chat_id, c.projeto_id, c.alvo, c.atualizado_em, json_extract(p.dados, '$.autor') AS autor
+  pauses(): { chatId: string; projetoId?: string; autor: string; alvo: string; desde: number; /** Passo do workflow em que parou. */ passo?: number }[] {
+    return (this.db.prepare(`SELECT p.chat_id, c.projeto_id, c.alvo, c.atualizado_em, json_extract(p.dados, '$.autor') AS autor, json_extract(p.dados, '$.workflow.passo') AS passo
       FROM pausas p JOIN chats c ON c.id = p.chat_id`).all() as Row[]).map((r) => ({
       chatId: String(r.chat_id), autor: String(r.autor ?? ''), alvo: String(r.alvo), desde: Number(r.atualizado_em), ...(opt(r.projeto_id) ? { projetoId: opt(r.projeto_id) } : {}),
+      ...(r.passo != null ? { passo: Number(r.passo) } : {}),
     }));
   }
 

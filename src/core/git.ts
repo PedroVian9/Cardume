@@ -60,6 +60,19 @@ export async function initRepo(dir: string, url?: string): Promise<void> {
   await git(dir, ['commit', '-m', 'Estrutura inicial do Cardume']).catch(() => undefined);
 }
 
+/**
+ * `git add` + commit só desses caminhos. O commit leva apenas os que têm algo preparado:
+ * uma pasta vazia (como `skills/` sem skill) existe no disco, mas o Git não a conhece e recusaria o commit inteiro.
+ */
+export async function commitPaths(dir: string, paths: string[], mensagem: string): Promise<void> {
+  await git(dir, ['add', '-A', '--', ...paths]);
+  const comMudanca: string[] = [];
+  for (const p of paths) {
+    if ((await git(dir, ['diff', '--cached', '--name-only', '--', p])).trim()) comMudanca.push(p);
+  }
+  if (comMudanca.length) await git(dir, ['commit', '-m', mensagem, '--', ...comMudanca]);
+}
+
 export async function isRepo(dir: string): Promise<boolean> {
   if (!existsSync(dir)) return false;
   try {

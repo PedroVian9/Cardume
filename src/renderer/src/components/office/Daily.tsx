@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, Ban, ChevronRight, CircleDashed, Coffee, History, Loader, Play } from 'lucide-react';
-import type { AgentKey, OfficeLine } from '../../../../shared/office';
+import { isWorkOf, type AgentKey, type OfficeLine } from '../../../../shared/office';
 import type { OfficeItem } from '../../../../shared/office-layout';
 import { centralTable, type RoomScope } from '../../../../shared/office-scope';
 import { speaking, statusText, upcoming, useAgora, useOffice, useOfficeEvent, whenLabel, type OfficeAgent } from '@/lib/office';
@@ -55,7 +55,7 @@ function Relato({ a, fez, fala, agora }: { a: OfficeAgent; fez?: string; fala?: 
   const nav = useOfficeNav();
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => { if (fala) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [fala]);
-  const minhas = (st?.tarefas ?? []).filter((t) => t.responsavel === a.chave && t.coluna !== 'feito' && !t.etapas?.length);
+  const minhas = (st?.tarefas ?? []).filter((t) => isWorkOf(t, a.chave) && t.coluna !== 'feito' && !t.etapas?.length);
   const travadas = minhas.filter((t) => t.bloqueio);
   const fazendo = minhas.find((t) => t.coluna === 'fazendo' && !t.bloqueio);
   const depois = minhas.filter((t) => t.coluna === 'fazer' && !t.bloqueio && (!t.etapa || t.naFila)).slice(0, 2);

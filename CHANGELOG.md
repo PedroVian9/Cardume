@@ -19,6 +19,10 @@
 - Escritório virtual: **tarefas com vários agentes**. Cada um tem a sua parte, um de cada vez ou ao mesmo tempo, e um deles junta tudo no fim. A parte que travar pode ser refeita sozinha.
 - Escritório virtual: **Daily** por sala, com a gente dela, e a geral, na **mesa central** que você escolhe em **Editar**. Mostra o que cada um fez, faz e vai fazer, o que está travado e as anteriores.
 - Escritório virtual: os agendamentos aparecem no quadro, na daily, na ficha do agente e em cima dele quando falta menos de uma hora.
+- Escritório virtual: **Maestro**, uma conversa com o Claude ou o Codex que arruma o escritório por você. Peça "crie um revisor na sala do projeto X e uma tarefa usando o workflow Y" e acompanhe cada ação na planta, com **Ver na planta** e, na maioria, **Desfazer**. Apagar sempre pede a sua confirmação. A lista de agentes fica no ícone de pessoas do painel.
+- Escritório virtual: **tarefas feitas por um workflow**. Em **Quem faz**, escolha **Agentes** ou **Workflow**. O cartão acompanha passo a passo e, se parar, **Continuar do passo N** segue de onde ficou.
+- Escritório virtual: o workflow aparece na planta, com um trilho entre as mesas dos passos e um carrinho que leva o trabalho. Vale também para os das conversas e da agenda. O botão **Workflows** mostra as execuções.
+- Escritório virtual: **fila por projeto e por agente**. Duas tarefas do quadro no mesmo projeto não rodam juntas, e um agente faz uma de cada vez. O cartão diz o que está na frente. As duas regras se desligam em **Ajustes**.
 - **Um histórico só por agente**: as conversas com ele são as mesmas na aba Agentes, no escritório e em Projetos.
 - **Time de suporte**: um assistente monta, na pasta escolhida, os agentes, as skills e os workflows que analisam chamados e levam a correção até o PR. O que é da sua equipe fica num perfil.
 - **Hub do time** (opcional), nas abas Agentes e Skills: publique, avalie, comente e instale agentes e skills num servidor do próprio time (`npm run hub`). Cada pessoa tem o seu token, e o pacote é conferido antes de instalar.
@@ -35,6 +39,11 @@
 - Voltar, avançar e recarregar no topo das telas (Alt+Seta, botões laterais do mouse e F5), e a lista da esquerda recolhe com Ctrl+B.
 - Conversas longas abrem e respondem mais rápido, e o app abre lendo menos código.
 - Uma cópia só do Cardume aberta por vez: abrir de novo traz a janela que já está aberta.
+- Corrige a mensagem da fila que era enviada como resposta quando o agente fazia uma pergunta. Agora ela espera você responder.
+- Corrige o **Refazer** de um workflow que tomava uma mensagem mandada com **Enviar agora** como o pedido original. Conversas em que isso já aconteceu continuam como estavam.
+- Corrige a skill chamada com `/nome` que o Codex ignorava a partir da segunda mensagem da conversa. Por **Enviar agora** ou na resposta a uma pergunta, ainda não vale.
+- Corrige o **Enviar** que falhava quando uma das pastas enviadas tinha ficado vazia (como `skills/` sem nenhuma skill).
+- Corrige a janela que ficava preta quando uma tela dava erro. Agora aparece um aviso no lugar.
 - Corrige a conta do Codex que aparecia como não logada mesmo depois do login, com uma versão antiga do programa.
 
 ## 0.14.2

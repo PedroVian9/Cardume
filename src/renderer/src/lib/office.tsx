@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import type { Agent, Chat, Config, Project } from '../../../shared/api';
 import {
   ACTIVITY_LABEL, agentKey, applyDelta, isGuest, keyName, MOOD_LABEL,
-  type AgentKey, type DailyLive, type OfficeAgenda, type OfficeAgentLive, type OfficeEvent, type OfficeLook, type OfficeSnapshot, type OfficeTeam, type ScoreRow,
+  type AgentKey, type DailyLive, type OfficeAgenda, type OfficeAgentLive, type OfficeEvent, type OfficeLook, type OfficeSnapshot, type TaskWait, type OfficeTeam, type ScoreRow,
 } from '../../../shared/office';
 import { agentTitle } from '@/components/ui/face';
 import { agentHistory } from './agent-chats';
@@ -133,6 +133,15 @@ export function statusText(a: OfficeAgent): string {
   if (l.estado === 'falhou') return 'O último pedido deu erro';
   if (l.humor) return MOOD_LABEL[l.humor];
   return 'Livre';
+}
+/** Por que uma tarefa está na fila. `curto` cabe no cartão. */
+export function waitText(w: TaskWait | undefined, o: { st: OfficeSnapshot | null; nome: (k: AgentKey) => string }): { curto: string; inteiro: string } {
+  const outra = w?.tarefa && o.st?.tarefas.find((t) => t.id === w.tarefa)?.titulo;
+  const pos = w?.lugar ? `${w.lugar}º na fila` : 'Na fila';
+  if (w?.motivo === 'projeto') return { curto: `${pos} do projeto`, inteiro: `${pos} do projeto: ${outra ? `“${outra}”` : 'outra tarefa'} está mexendo na mesma pasta.` };
+  if (w?.motivo === 'agente') return { curto: `${pos} de ${o.nome(w.agente!)}`, inteiro: `${pos} de ${o.nome(w.agente!)}, que está em ${outra ? `“${outra}”` : 'outra tarefa'}.` };
+  if (w?.motivo === 'turnos') return { curto: 'Limite por hora', inteiro: 'Espera o limite de turnos por hora. Ele muda em Ajustes.' };
+  return { curto: 'Na fila', inteiro: w ? 'Espera uma vaga: o limite de tarefas ao mesmo tempo foi atingido. Ele muda em Ajustes.' : 'Na fila para começar.' };
 }
 export const STATUS_COLOR = { livre: '#6a6a6a', trabalhando: '#a585ff', esperando: '#ff9412', falhou: '#fd2f3b' } as const;
 

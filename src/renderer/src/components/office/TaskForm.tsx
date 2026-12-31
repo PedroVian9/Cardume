@@ -1,24 +1,30 @@
 import { useContext, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Crown, Play, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Crown, Play, Users, Workflow, X } from 'lucide-react';
 import { MAX_ETAPAS, PRIORITY_LABEL, type AgentKey, type OfficeTask, type OfficeTaskInput, type TaskStepInput } from '../../../../shared/office';
 import { useOffice } from '@/lib/office';
 import { cn, errMsg } from '@/lib/utils';
 import { Button } from '../ui/button';
 import { Field, Input, Textarea } from '../ui/input';
 import { Janela, LayerCtx, Pick, PickAgent, Segment, Who } from './bits';
+import { flowId, flowsOf, FlowSteps, PickFlow } from './Flow';
 
 const linhas = (s: string) => s.split('\n').map((l) => l.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean);
 
-/** Criar ou editar uma tarefa, com um ou vários agentes. */
+/** Criar ou editar uma tarefa, feita por um agente, por vários ou por um workflow. */
 export function TaskForm({ inicial, tarefa, onClose, salas }: {
   inicial: OfficeTaskInput; /** Editando esta. */ tarefa?: OfficeTask; onClose: () => void;
   /** Agentes da sala em que o quadro foi aberto: aparecem primeiro. */ salas?: AgentKey[];
 }) {
-  const { projects, st, todos, porChave, nome } = useOffice();
+  const { projects, st, todos, porChave, nome, config } = useOffice();
   const noPopup = !!useContext(LayerCtx);
   const [t, setT] = useState(inicial);
   const [quem, setQuem] = useState<TaskStepInput[]>(() => (inicial.etapas?.length ? inicial.etapas : inicial.responsavel ? [{ agente: inicial.responsavel }] : []));
   const [fecha, setFecha] = useState<AgentKey | undefined>(inicial.etapas?.length ? inicial.responsavel : undefined);
+  /** Quem faz: agentes escolhidos aqui ou a sequência de um workflow. Trocar de um para o outro não perde a escolha. */
+  const [modo, setModo] = useState<'agentes' | 'workflow'>(inicial.fluxo ? 'workflow' : 'agentes');
+  const [fluxo, setFluxo] = useState(inicial.fluxo);
+  const porFluxo = modo === 'workflow';
+  const info = useMemo(() => (porFluxo && fluxo ? flowsOf(config).find((f) => f.id === flowId(fluxo)) : undefined), [porFluxo, fluxo, config]);
   const [pronto, setPronto] = useState((inicial.criterios ?? []).join('\n'));
   const [outros, setOutros] = useState(false);
   const [erro, setErro] = useState<{ em?: 'titulo' | 'quem' | 'pausa'; texto: string }>();
@@ -47,9 +53,11 @@ export function TaskForm({ inicial, tarefa, onClose, salas }: {
 
   const salva = async (comecar: boolean) => {
     if (!t.titulo.trim()) { setErro({ em: 'titulo', texto: 'Escreva um título para a tarefa.' }); tituloRef.current?.focus(); return; }
-    if (comecar && !quem.length && !t.equipe) { setErro({ em: 'quem', texto: 'Para começar, escolha pelo menos um agente ou uma equipe.' }); return; }
+    if (porFluxo && !fluxo) { setErro({ em: 'quem', texto: 'Escolha o workflow que vai fazer esta tarefa.' }); return; }
+    if (comecar && info?.problemas.length) { setErro({ em: 'quem', texto: `O workflow ${info.wf.nome} precisa de ajuste antes de começar.` }); return; }
+    if (comecar && !porFluxo && !quem.length && !t.equipe) { setErro({ em: 'quem', texto: 'Para começar, escolha pelo menos um agente ou uma equipe.' }); return; }
     if (comecar && st?.ajustes.pausado) { setErro({ em: 'pausa', texto: 'O escritório está em pausa: nenhuma tarefa nova começa.' }); return; }
-    const participam = {
+    const participam = porFluxo ? { fluxo: { nome: fluxo!.nome, pasta: fluxo!.pasta } } : {
       responsavel: varios ? quemFecha : quem[0]?.agente,
       etapas: varios ? quem.map((q) => ({ id: q.id, agente: q.agente, oque: q.oque?.trim() || undefined })) : [], ritmo: t.ritmo ?? 'ordem' as const,
     };
@@ -58,7 +66,7 @@ export function TaskForm({ inicial, tarefa, onClose, salas }: {
     setSalvando(comecar ? 'comecar' : 'criar');
     try {
       if (tarefa) {
-        await window.cardume.officeUpdateTask(tarefa.id, { ...base, ...(presa ? {} : participam) });
+        await window.cardume.officeUpdateTask(tarefa.id, { ...base, ...(presa ? {} : { ...(porFluxo ? {} : { fluxo: null }), ...participam }) });
         if (comecar) await window.cardume.officeStartTask(tarefa.id);
       } else await window.cardume.officeAddTask({ ...base, ...participam, projetoId: t.projetoId }, comecar);
       onClose();
@@ -66,7 +74,7 @@ export function TaskForm({ inicial, tarefa, onClose, salas }: {
   };
 
   return (
-    <Janela title={tarefa ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose} className="w-[min(720px,calc(100vw-32px))]">
+    <Janela title={`${tarefa ? 'Editar tarefa' : 'Nova tarefa'}${porFluxo && fluxo ? ` · ${fluxo.nome}` : ''}`} onClose={onClose} className="w-[min(720px,calc(100vw-32px))]">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void salva(false); }}>
         <Field label="Título"><Input ref={tituloRef} autoFocus aria-invalid={erro?.em === 'titulo'} value={t.titulo} maxLength={120} onChange={(e) => muda({ titulo: e.target.value })} placeholder="Corrigir o cálculo do frete" /></Field>
         <Field label="Detalhes"><Textarea rows={4} value={t.detalhe ?? ''} onChange={(e) => muda({ detalhe: e.target.value })} placeholder="Contexto, onde mexer, o que não pode mudar" /></Field>
@@ -79,8 +87,10 @@ export function TaskForm({ inicial, tarefa, onClose, salas }: {
         </div>
 
         <section aria-label="Quem faz" className="flex flex-col gap-2">
-          <h3 className="flex items-baseline gap-2 px-0.5 text-sm text-text-secondary">Quem faz<span className="text-xs text-text-muted">{presa ? 'Pare a tarefa para mudar' : quem.length ? varios ? `${quem.length} agentes` : '' : equipe ? `Sem escolher, alguém livre de ${equipe.nome} pega` : 'Um agente ou vários'}</span></h3>
-          {!presa && (
+          {!presa && <Segment className="mb-1 self-start" value={modo} onChange={(m) => { setErro(undefined); setModo(m); }} options={[{ id: 'agentes', nome: <><Users />Agentes</>, title: 'Você escolhe quem participa' }, { id: 'workflow', nome: <><Workflow />Workflow</>, title: 'Uma sequência pronta: cada agente recebe o que o anterior fez' }]} />}
+          <h3 className="flex items-baseline gap-2 px-0.5 text-sm text-text-secondary">Quem faz<span className="text-xs text-text-muted">{porFluxo ? presa ? 'Pare a tarefa para mudar' : info ? `${info.wf.nome} · até ${info.passos.length} ${info.passos.length === 1 ? 'turno' : 'turnos'}` : 'Escolha um workflow' : presa ? 'Pare a tarefa para mudar' : quem.length ? varios ? `${quem.length} agentes` : '' : equipe ? `Sem escolher, alguém livre de ${equipe.nome} pega` : 'Um agente ou vários'}</span></h3>
+          {porFluxo && (presa ? <div className="rounded-md bg-surface p-3"><FlowSteps passos={tarefa!.fluxo?.passos ?? []} /></div> : <PickFlow value={fluxo} ruim={erro?.em === 'quem'} onChange={(r) => { setErro(undefined); setFluxo(tarefa?.fluxo && flowId(tarefa.fluxo) === flowId(r) ? tarefa.fluxo : r); }} />)}
+          {!presa && !porFluxo && (
             <div className={cn('flex max-h-[150px] flex-wrap gap-1.5 overflow-y-auto rounded-md border bg-black/10 p-2', erro?.em === 'quem' ? 'border-danger' : 'border-border-strong')}>
               {lista.map((a) => {
                 const on = escolhido(a.chave);
@@ -95,7 +105,7 @@ export function TaskForm({ inicial, tarefa, onClose, salas }: {
               {!agentes.length && <p className="px-1 text-sm text-text-muted">Nenhum agente nas suas pastas ainda.</p>}
             </div>
           )}
-          {varios && (
+          {varios && !porFluxo && (
             <>
               <ol className="flex flex-col gap-1.5">
                 {quem.map((q, i) => (

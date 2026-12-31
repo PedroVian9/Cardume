@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
-  Activity, AlarmClock, Building2, Megaphone, ChevronDown, ChevronUp, Coffee, Columns3, Cpu, HelpCircle, History, Maximize, MessagesSquare, Minus, Newspaper, Pause, PencilRuler, Play, Plus, Presentation, RotateCcw, RotateCw, Settings, Square, Trophy, Users, Volume2, VolumeX, X,
+  Activity, AlarmClock, Building2, Megaphone, ChevronDown, ChevronUp, Coffee, Columns3, Cpu, HelpCircle, History, Maximize, MessagesSquare, Minus, Newspaper, Pause, PencilRuler, Play, Plus, Presentation, RotateCcw, RotateCw, Settings, Square, Trophy, Users, Volume2, VolumeX, Workflow, X, TriangleAlert,
 } from 'lucide-react';
-import { dayDecor, daylight, extractWork, type AgentKey, type OfficeMetrics } from '../../../../shared/office';
+import { dayDecor, daylight, extractWork, flowColor, nextUp, type AgentKey, type OfficeFlow, type OfficeMetrics } from '../../../../shared/office';
+import { flowRoute } from '../../../../shared/office-flow';
 import { buildLayout, isTable, roomsOf, spacesOf, type OfficeItem } from '../../../../shared/office-layout';
 import { seatedIn } from '../../../../shared/office-plans';
 import { centralTable, roomOfItem } from '../../../../shared/office-scope';
 import { ensureDesks } from '../../../../shared/office-spaces';
-import { speaking, upcoming, useAgora, useOffice, whenLabel } from '@/lib/office';
+import { speaking, upcoming, useAgora, useOffice, waitText, whenLabel } from '@/lib/office';
 import { setSound, speak, stopSpeaking } from '@/lib/office-sound';
 import { cn } from '@/lib/utils';
 import { TabShape, ViewHeader } from '../ViewHeader';
@@ -24,8 +25,12 @@ import { Paper } from './Paper';
 import { OfficePopup } from './Popup';
 import { today, useReplay } from './replay';
 import { Rooms } from './Rooms';
+import { FlowStrip, type FlowInfo } from './Flow';
 import { NewIcon, Stage, type StageHandle } from './Stage';
 import { Teams } from './Teams';
+import type { Trilho } from './trilho';
+import { maestro, ocupada, tellLook, useMaestro } from '@/lib/maestro';
+import { MaestroMark } from '../ui/maestro-mark';
 
 const TELAS: { id: OfficeScreen; nome: string; icone: ReactNode }[] = [
   { id: 'planta', nome: 'Escritório', icone: <Building2 /> }, { id: 'quadro', nome: 'Quadro', icone: <Columns3 /> }, { id: 'daily', nome: 'Daily', icone: <Coffee /> }, { id: 'equipes', nome: 'Equipes', icone: <Users /> },
@@ -36,12 +41,24 @@ export function OfficeView({ tela, agente, sala, espaco, nav }: { tela: OfficeSc
   const { st } = useOffice();
   const revisao = st?.tarefas.filter((t) => t.aguardaOk || (t.coluna === 'revisao' && !t.revisando)).length ?? 0;
   const [replayDia, setReplayDia] = useState<string>();
+  // O Maestro mexe na planta: com ele em cena, ela vem para a frente (menos com um dia antigo passando).
+  useEffect(() => window.cardume.onMaestroAction((a) => maestro.mostra(a)), []);
+  useEffect(() => () => maestro.limpa(), []);
+  const cena = useMaestro((s) => s.cena);
+  const vaiRef = useRef(() => {});
+  vaiRef.current = () => {
+    if (!cena || ocupada()) return;
+    const t = cena.foco?.tela;
+    if (t === 'conversas' || t === 'jornal' || t === 'ajustes') { if (tela !== t) nav.go(t); } else if (tela !== 'planta') nav.go('planta');
+  };
+  useEffect(() => { vaiRef.current(); }, [cena?.id]);
+  useEffect(() => { if (tela !== 'planta') tellLook({ tela, sala: espaco, agente }); }, [tela, espaco, agente]);
   return (
     <OfficeNavCtx.Provider value={nav}>
       <ViewHeader>
         {TELAS.map((t) => {
           const on = t.id === tela;
-          const cont = <><span className="[&_svg]:size-3.5">{t.icone}</span><span className={cn('truncate', !on && 'max-[1180px]:hidden')}>{t.nome}</span>{t.id === 'quadro' && revisao > 0 && <span title="Esperam por você" className="rounded-full bg-warning px-1.5 text-[10px] font-bold leading-4 text-[#231300]">{revisao}</span>}{t.id === 'conversas' && st?.salas.some((s) => s.estado === 'rodando') && <span className="pulse size-1.5 rounded-full bg-accent-text" />}</>;
+          const cont = <><span className="[&_svg]:size-3.5">{t.icone}</span><span className={cn('truncate', !on && 'max-[1360px]:hidden')}>{t.nome}</span>{t.id === 'quadro' && revisao > 0 && <span title="Esperam por você" className="rounded-full bg-warning px-1.5 text-[10px] font-bold leading-4 text-[#231300]">{revisao}</span>}{t.id === 'conversas' && st?.salas.some((s) => s.estado === 'rodando') && <span className="pulse size-1.5 rounded-full bg-accent-text" />}</>;
           return on ? <TabShape key={t.id}><span aria-current="page" className="flex h-7 items-center gap-1.5 px-2.5 text-xs">{cont}</span></TabShape>
             : <button key={t.id} title={t.nome} aria-label={t.nome} onClick={() => nav.go(t.id)} className="mt-1 flex h-8 items-center gap-1.5 self-end rounded-t-md px-2.5 pb-1 text-xs text-text-muted hover:text-text">{cont}</button>;
         })}
@@ -67,7 +84,7 @@ const useZoom = () => useSyncExternalStore(camera.assina, () => camera.get().zoo
 const useAng = () => useSyncExternalStore(camera.assina, () => camera.get().ang);
 
 function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDia?: string; setReplayDia: (d?: string) => void }) {
-  const { st: snap, agentes: vivos, porChave, config, nome } = useOffice();
+  const { st: snap, agentes: vivos, porChave, config, nome, projects } = useOffice();
   const st = snap!;
   const nav = useOfficeNav();
   const stage = useRef<StageHandle>(null);
@@ -82,10 +99,10 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   const agentes = replay?.agentes ?? vivos;
 
   // Uma mesa para cada agente: a planta é montada na primeira vez e cresce com o time.
-  const presentes = useMemo(() => vivos.filter((a) => !a.visitante).map((a) => a.chave), [vivos]);
+  const presentes = useMemo(() => [...new Set([...vivos.filter((a) => !a.visitante).map((a) => a.chave), ...(st.novos ?? [])])], [vivos, st.novos]);
   const presentesKey = presentes.join('\n');
   const layout = useMemo(() => ensureDesks(st.layout ?? buildLayout(presentes.length), presentes), [st.layout, presentesKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (config && layout !== st.layout) void window.cardume.officeSaveLayout(layout); }, [layout, st.layout, config]);
+  useEffect(() => { if (config && layout !== st.layout) void window.cardume.officeFitLayout(layout, st.layout); }, [layout, st.layout, config]);
 
   const escolhido = agente ? agentes.find((a) => a.chave === agente) : undefined;
   // Conversa pedida na planta (Aprovar?, Respondeu): a ficha do agente abre direto nela.
@@ -153,6 +170,26 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
     return [...new Map(l.map((x) => [`${x.de}>${x.para}`, x])).values()].slice(0, 24);
   }, [replay, st.tarefas, sala]);
 
+  // Workflows: o trilho de cada execução entre as mesas dos passos, e o de um que a pessoa está olhando no popup.
+  const [previa, setPrevia] = useState<FlowInfo>();
+  const revendo = !!replay;
+  const trilhos = useMemo((): Trilho[] => {
+    if (revendo || !s.trilhos) return [];
+    const espera = (f: OfficeFlow): Partial<Trilho> => {
+      const w = f.tarefa && f.passos[f.atual]?.estado === 'fila' ? st.filas[f.tarefa.id] : undefined;
+      return w?.lugar ? { fila: w.lugar, porque: waitText(w, { st, nome }).inteiro } : {};
+    };
+    const vivos = st.fluxos.slice(-MAX_TRILHOS).map((f, i): Trilho => ({ id: f.chatId, nome: f.nome, titulo: f.tarefa?.titulo ?? f.nome, cor: flowColor(f.nome), atual: f.atual, total: f.passos.length, estado: f.estado, rota: flowRoute(layout, f.passos, i), ...espera(f) }));
+    const mesa = (t: Trilho) => t.rota.paradas.find((p) => p.passos.includes(t.atual))?.agente;
+    for (const t of vivos) if (t.fila) t.atras = vivos.filter((o) => o !== t && mesa(o) === mesa(t) && (o.fila ?? 1) < t.fila!).length;
+    return previa ? [...vivos, { id: 'previa', nome: previa.wf.nome, titulo: previa.wf.nome, cor: previa.cor, atual: 0, total: previa.passos.length, estado: 'parou', rota: flowRoute(layout, previa.passos, vivos.length), previa: true }] : vivos;
+  }, [revendo, s.trilhos, st.fluxos, st.filas, previa, layout]);
+  const proximos = useMemo(() => {
+    const r: Record<AgentKey, string> = {};
+    if (!revendo) for (const f of st.fluxos) { const k = nextUp(f); if (k) r[k] ??= flowColor(f.nome); }
+    return r;
+  }, [revendo, st.fluxos]);
+
   const relogio = replay ? replay.t : agora;
   const minuto = Math.floor(relogio / 60_000);
   const dia = useMemo(() => dayDecor(minuto * 60_000, s), [minuto, s]);
@@ -183,6 +220,35 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   // Atalhos: os da edição só com o editor aberto. Não valem com texto em foco ou um diálogo aberto.
   const [pop, setPop] = useState<Pop>();
   const fechaPop = useCallback(() => setPop(undefined), []);
+  const abreFluxo = useCallback((fluxo: string) => setPop({ tipo: 'workflows', fluxo }), []);
+  useEffect(() => { if (pop?.tipo !== 'workflows') setPrevia(undefined); }, [pop?.tipo]);
+  // O Maestro em cena: abre o popup ou leva a câmera até onde ele mexeu. Com o editor aberto, a planta é da pessoa.
+  const cena = useMaestro((x) => x.cena);
+  const popDele = useRef<Pop>(undefined);
+  const mostraCena = useRef(() => {});
+  mostraCena.current = () => {
+    const f = cena?.foco;
+    if (!f || ed.ativo || replay || ocupada()) return;
+    // O popup que a pessoa abriu fica, a menos que ela tenha pedido para ver outra coisa.
+    const dela = pop && pop !== popDele.current && cena?.ferramenta !== 'mostrar';
+    if (f.tela === 'quadro' || f.tela === 'equipes' || f.tela === 'daily' || f.tela === 'agenda' || f.tela === 'workflows') { if (dela || pop?.tipo === f.tela) return; const p: Pop = { tipo: f.tela }; popDele.current = p; setPop(p); return; }
+    // O que ele abriu sai da frente.
+    if (pop && !dela) setPop(undefined);
+    if (f.agente) stage.current?.focus(f.agente); else if (f.sala) stage.current?.focusSpace(f.sala); else if (f.tela === 'planta') stage.current?.fit();
+  };
+  useEffect(() => {
+    if (!cena) return;
+    // A planta nova chega um instante depois da ação; quem acabou de entrar ainda não tem lugar na primeira tentativa.
+    const t = [260, 800].map((ms, i) => setTimeout(() => { if (!i || cena.foco?.agente) mostraCena.current(); }, ms));
+    return () => t.forEach(clearTimeout);
+  }, [cena?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const olha = () => tellLook({ tela: pop?.tipo ?? 'planta', sala: pop?.espaco ?? stage.current?.look(), agente, editando: ed.ativo });
+    olha();
+    const t = setInterval(() => { if (!document.hidden) olha(); }, 1500);
+    return () => clearInterval(t);
+  }, [pop, agente, ed.ativo]);
+  useEffect(() => () => tellLook({}), []);
   const teclas = useRef<(e: KeyboardEvent) => void>(() => {});
   teclas.current = (e) => {
     if ((e.target as Element).closest?.('input,textarea,[contenteditable],[role=menu],[role=dialog]') || e.altKey) return;
@@ -242,8 +308,8 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
   return (
     <OfficePopCtx.Provider value={setPop}>
     <div className="relative flex min-h-0 flex-1">
-      <Stage ref={stage} layout={layout} agentes={agentes} ajustes={s} horas={horas} daily={daily} torneio={replay ? undefined : st.torneio} reunidos={reunidos} links={links} falas={falas} dia={dia} luz={luz} bolo={st.bolo} jornal={st.jornalDeHoje}
-        flat={flat} selecionado={escolhido?.chave} onSelect={seleciona} onOpenChat={abre} onFurniture={movel} onPaper={verJornal} editor={edStage} replay={!!replay} margem={margem} placar={ed.ativo || (!painel && (!salas || nSalas < 2)) ? 0 : 236} onZoom={poeZoom} onAngle={poeAng} />
+      <Stage ref={stage} layout={layout} agentes={agentes} ajustes={s} horas={horas} daily={daily} torneio={replay ? undefined : st.torneio} reunidos={reunidos} links={links} trilhos={trilhos} proximos={proximos} onFlow={abreFluxo} falas={falas} dia={dia} luz={luz} bolo={st.bolo} jornal={st.jornalDeHoje}
+        flat={flat} selecionado={escolhido?.chave} onSelect={seleciona} onOpenChat={abre} onFurniture={movel} onPaper={verJornal} editor={edStage} maestro={ed.ativo || replay ? undefined : cena} replay={!!replay} margem={margem} placar={ed.ativo || (!painel && (!salas || nSalas < 2)) ? 0 : 236} onZoom={poeZoom} onAngle={poeAng} />
 
       {/* Placar do andar */}
       {!ed.ativo && (
@@ -284,12 +350,16 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
       )}
 
       {/* O que está acontecendo no andar */}
-      {!ed.ativo && !replay && (daily || st.torneio || sala || s.pausado) && (
-        <div data-ui className="pointer-events-none absolute left-[245px] top-3 z-10 flex flex-col items-center gap-2" style={{ right: margem + 12 }}>
+      {!ed.ativo && !replay && (cena?.texto || daily || st.torneio || sala || s.pausado || st.fluxos.length > 0 || st.juntos.length > 0) && (
+        <div data-ui className="pointer-events-none @container absolute left-[245px] top-3 z-10 flex flex-col items-center gap-2" style={{ right: margem + 12 }}>
+          {cena?.texto && <div role="status" className="of-vidro pop pointer-events-auto flex h-11 max-w-full items-center gap-2.5 rounded-full pl-2 pr-4 text-sm"><MaestroMark size={28} rege /><strong className="font-semibold">Maestro</strong><span className="truncate text-text-secondary">{cena.texto}</span></div>}
           {s.pausado && <Faixa icone={<Pause />} titulo="Trabalho novo pausado"><Button size="sm" variant="light" onClick={() => ajusta({ pausado: false })}>Retomar</Button></Faixa>}
           {daily && <Faixa icone={<Coffee />} titulo={daily.titulo ? `Daily · ${daily.titulo}` : 'Daily'}>{vez && <span className="flex min-w-0 items-center gap-2 text-sm text-text-secondary"><Who a={porChave.get(vez.agente)} size={24} /><span className="truncate"><strong className="font-semibold text-text">{nome(vez.agente)}</strong>{vez.remoto && ' (da mesa)'}: {vez.texto}</span></span>}</Faixa>}
           {sala && <Faixa icone={<MessagesSquare />} titulo={sala.titulo}><span className="truncate text-sm text-text-muted">{sala.falando ? `${nome(sala.falando)} está falando` : 'Em andamento'}</span><Button size="sm" variant="light" onClick={() => nav.go('conversas', { sala: sala.id })}>Entrar</Button></Faixa>}
+          {st.juntos.map((j) => <Faixa key={j.projetoId} icone={<TriangleAlert className="text-warning!" />} titulo={`${projects.find((p) => p.id === j.projetoId)?.nome ?? 'Projeto'}: ${j.n} trabalhos ao mesmo tempo`}><span className="truncate text-sm text-text-muted" title="Conversas e agendamentos não entram na fila do projeto.">Podem mexer nos mesmos arquivos</span></Faixa>)}
           {st.torneio && <Cup />}
+          {st.fluxos.slice(-FAIXAS_FLUXO).map((f) => <FlowStrip key={f.chatId} f={f} onOpen={() => abreFluxo(f.chatId)} onConversa={() => abreConversa(f.chatId)} />)}
+          {st.fluxos.length > FAIXAS_FLUXO && <button onClick={() => setPop({ tipo: 'workflows' })} className="of-vidro pointer-events-auto rounded-full px-3 py-1.5 text-xs text-text-muted hover:text-text">Mais {st.fluxos.length - FAIXAS_FLUXO} em andamento</button>}
         </div>
       )}
 
@@ -314,6 +384,7 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
               <Dock nome={s.som.ligado ? 'Desligar o som' : 'Ligar o som'} on={s.som.ligado} onClick={() => ajusta({ som: { ...s.som, ligado: !s.som.ligado } })}>{s.som.ligado ? <Volume2 /> : <VolumeX />}</Dock>
               <Dock nome={s.calmo ? 'Sair do modo calmo' : 'Modo calmo: todos nas mesas'} on={s.calmo} onClick={() => ajusta({ calmo: !s.calmo })}><Coffee /></Dock>
               <Dock extra nome="Quadro" on={pop?.tipo === 'quadro'} onClick={() => setPop((p) => (p?.tipo === 'quadro' ? undefined : { tipo: 'quadro' }))}><Columns3 /></Dock>
+              <Dock extra nome="Workflows" on={pop?.tipo === 'workflows'} onClick={() => setPop((p) => (p?.tipo === 'workflows' ? undefined : { tipo: 'workflows' }))}><Workflow /></Dock>
               <Dock extra nome="Daily de todas as equipes" on={pop?.tipo === 'daily'} onClick={() => setPop((p) => (p?.tipo === 'daily' ? undefined : { tipo: 'daily', mesa: centralTable(layout)?.id }))}><Megaphone /></Dock>
               <Dock extra nome="Agenda" on={pop?.tipo === 'agenda'} onClick={() => setPop((p) => (p?.tipo === 'agenda' ? undefined : { tipo: 'agenda' }))}><AlarmClock /></Dock>
               {!s.calmo && <Dock extra nome="Começar um torneio" onClick={() => void window.cardume.officeTournament().catch(() => {})}><Trophy /></Dock>}
@@ -328,7 +399,7 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
       )}
       {replayDia && <ReplayBar r={replay} onClose={() => setReplayDia(undefined)} />}
 
-      {pop && !ed.ativo && !replay && <OfficePopup key={`${pop.tipo}|${pop.espaco}|${pop.mesa}`} pop={pop} layout={layout} margem={margem} onClose={fechaPop} onPop={setPop} />}
+      {pop && !ed.ativo && !replay && <OfficePopup key={`${pop.tipo}|${pop.espaco}|${pop.mesa}`} pop={pop} layout={layout} margem={margem} onClose={fechaPop} onPop={setPop} onPrevia={setPrevia} onConversa={abreConversa} />}
       {ed.ativo ? <EditorPanel ed={ed} onDone={conclui} onCancel={descarta} /> : escolhido && <AgentCard key={escolhido.chave} a={escolhido} largura={ficha} larga={larga} onLarga={alarga} abrir={abrir?.agente === escolhido.chave ? abrir : undefined} onClose={() => seleciona(undefined)} />}
       {!vivos.length && !ed.ativo && (
         <div data-ui className="of-vidro absolute left-1/2 top-1/2 z-10 w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-xl p-5 text-center"><h2 className="text-lg font-semibold">O escritório está vazio</h2><p className="mt-1 text-sm text-text-muted">Cada agente das suas pastas ganha uma mesa aqui.</p><Button variant="light" className="mt-4 rounded-full" onClick={() => nav.openTab('agentes')}><Plus />Criar um agente</Button></div>
@@ -338,6 +409,8 @@ function Plan({ agente, replayDia, setReplayDia }: { agente?: AgentKey; replayDi
     </OfficePopCtx.Provider>
   );
 }
+/** Trilhos no chão e faixas no alto: mais que isso, a planta vira um mapa de metrô. O resto fica no popup. */
+const MAX_TRILHOS = 4, FAIXAS_FLUXO = 2;
 /** Largura da ficha do agente. */
 const FICHA = { normal: 420, larga: 680 };
 function Dock({ nome, on, extra, onClick, children }: { nome: string; on?: boolean; /** Some na janela estreita: dá para chegar por outro caminho. */ extra?: boolean; onClick: () => void; children: ReactNode }) {

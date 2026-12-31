@@ -17,6 +17,8 @@ import { useComposerMenu, useNativeSkills } from './SkillMenu';
 import { HeaderTab, TabShape, ViewHeader } from './ViewHeader';
 import { ProjectChatPanel } from './ProjectChatPanel';
 import { BROWSER_VERB, browserToolName, useBrowser } from '@/lib/browser';
+import { MAESTRO_NOME, MAESTRO_VERB, maestroToolLabel, maestroToolName } from '../../../shared/office-maestro';
+import { MaestroMark } from './ui/maestro-mark';
 import { AttachmentDraftList, AttachmentPicker, useDraftAttachments } from './ComposerAttachments';
 
 const BrowserPane = lazy(() => import('./browser/BrowserPane').then((m) => ({ default: m.BrowserPane })));
@@ -29,7 +31,7 @@ const LOTE_MS = 70;
 /** Mensagens mostradas ao abrir a conversa, e quantas entram a cada subida. */
 const JANELA = 40;
 
-export function ChatView({ project, chat, config, running, onChatChange, onConfigChange, onNewChat, onNewPhase, headerActions, fixo, painel }: {
+export function ChatView({ project, chat, config, running, onChatChange, onConfigChange, onNewChat, onNewPhase, headerActions, fixo, painel, acima }: {
   project?: Project;
   chat: Chat;
   config: Config | null;
@@ -44,6 +46,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   fixo?: boolean;
   /** Dentro de um painel estreito: sem a barra do topo, o navegador e o painel da conversa. */
   painel?: boolean;
+  /** Logo acima do campo de mensagem. */
+  acima?: ReactNode;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [live, setLive] = useState<Live | null>(null);
@@ -110,7 +114,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
       if (ev.tipo === 'fila') {
         setQueue(ev.fila);
         setSteerable(ev.agora);
-      } else if (ev.tipo === 'inicio') {
+      } else if (ev.tipo === 'inicio' || ev.tipo === 'vez') {
         liveChanged = true;
         larga();
         const { tipo: _tipo, chatId: _chatId, ...turn } = ev;
@@ -175,7 +179,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   // O chat pode rodar o agente em outro motor; aí o modelo e o esforço do agente não valem.
   const motor: EngineName | undefined = 'motor' in alvo ? alvo.motor : current.motor ?? agent?.motor;
   const agentDefaults = agent && motor === agent.motor ? { modelo: agent.modelo, esforco: agent.esforco } : undefined;
-  const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
+  const alvoNome = alvo.tipo === 'planejar' ? 'Planejar' : alvo.tipo === 'maestro' ? MAESTRO_NOME : alvo.tipo === 'direto' ? ENGINE_LABEL[alvo.motor] : alvo.tipo === 'agente' ? agentTitle(alvo.nome) : alvo.nome;
   const missing = !!config && ((alvo.tipo === 'agente' && !agent) || (alvo.tipo === 'workflow' && !workflow));
   // Workflow concluído: a próxima mensagem exige escolher quem responde (outro alvo no botão +, ou `@agente`).
   const concluido = alvo.tipo === 'workflow' && !!workflow && !running && !pause
@@ -305,7 +309,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
   };
 
   const avatarFor = (t: ChatTarget, size: number, live?: boolean) =>
-    t.tipo === 'workflow' && workflow?.passos[0]
+    t.tipo === 'maestro' ? <MaestroMark size={size} /> : t.tipo === 'workflow' && workflow?.passos[0]
       ? <Avatar name={workflow.passos[0].agente} size={size} live={live} follow={live} />
       : <Avatar name={'motor' in t ? t.motor : t.nome} size={size} kind={t.tipo === 'workflow' ? 'workflow' : 'motor' in t ? 'engine' : 'agent'} live={live} follow={live} />;
 
@@ -330,7 +334,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
               fallback={agentDefaults}
               disabled={running || !!pause}
               onChange={(v) => void update({ modelo: v.modelo, esforco: v.esforco })}
-              onMotorChange={'motor' in alvo
+              // No Maestro o motor é escolhido ao começar: trocar no meio perderia a sessão, e com ela o que já foi combinado.
+              onMotorChange={alvo.tipo === 'maestro' ? undefined : 'motor' in alvo
                 ? (m, v) => void update({ alvo: { tipo: alvo.tipo, motor: m }, modelo: v.modelo, esforco: v.esforco, conta: '' })
                 : agent ? (m, v) => void update({ motor: m === agent.motor ? undefined : m, modelo: v.modelo, esforco: v.esforco, conta: '' }) : undefined}
             />
@@ -433,6 +438,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
 
       <div className="shrink-0 px-1.5 pb-1.5">
         <div>
+          {acima}
           {error && <Notice tone="danger">{error}</Notice>}
           {approval && (approval.tipo === 'pergunta'
             ? <LiveQuestionCard key={approval.id} pedido={approval} busy={answeringApproval} onAnswer={(respostas) => void answerQuestion(approval.id, respostas)} />
@@ -448,8 +454,8 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                 <li key={q.id} className="flex items-center gap-2 rounded-lg bg-surface px-3 py-1.5 text-sm text-text-secondary">
                   <span className="shrink-0 text-xs text-text-muted">Na fila</span>
                   <span className="min-w-0 flex-1 truncate" title={q.texto}>{queued(q.texto)}</span>
-                  <button onClick={() => void steerNow(q.id)} disabled={running && !steerable}
-                    title={!running ? 'Enviar' : steerable ? 'O agente lê no meio do que está fazendo' : 'Este turno não aceita mensagem no meio: sai quando ele terminar'}
+                  <button onClick={() => void steerNow(q.id)} disabled={running ? !steerable : !!pause}
+                    title={!running ? (pause ? 'Sai depois que você responder à pergunta' : 'Enviar') : steerable ? 'O agente lê no meio do que está fazendo' : 'Este turno não aceita mensagem no meio: sai quando ele terminar'}
                     className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-text-muted hover:bg-white/[0.06] hover:text-text disabled:opacity-40 disabled:hover:bg-transparent">
                     <CornerDownLeft className="size-3" />{running ? 'Enviar agora' : 'Enviar'}
                   </button>
@@ -487,7 +493,7 @@ export function ChatView({ project, chat, config, running, onChatChange, onConfi
                   void send();
                 }
               }}
-              placeholder={travado ? 'Workflow concluído: escolha quem responde' : pause ? 'Responda à pergunta' : alvo.tipo === 'planejar' ? 'Descreva a tarefa' : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
+              placeholder={travado ? 'Workflow concluído: escolha quem responde' : pause ? 'Responda à pergunta' : alvo.tipo === 'planejar' ? 'Descreva a tarefa' : alvo.tipo === 'maestro' ? 'Peça outra coisa' : alvo.tipo === 'workflow' ? `Pedido para o workflow ${alvoNome}` : `Mensagem para ${alvoNome}`}
               className="max-h-[240px] min-h-7 flex-1 resize-none bg-transparent py-1 text-md leading-5 text-text outline-none placeholder:text-text-muted"
             />
             {running && (!!draft.trim() || !!attachments.files.length) && (
@@ -631,6 +637,7 @@ export function ChatIntro({ avatar, nome, alvo, desc, skills, passos }: {
         {alvo.tipo === 'workflow' && (desc || 'Os passos rodam em fila. Cada um recebe o seu pedido e o que os anteriores responderam.')}
         {alvo.tipo === 'direto' && 'Sem instruções de agente: só o CLI, na pasta do projeto. Ele pode te perguntar com opções e mostrar a lista de tarefas.'}
         {alvo.tipo === 'planejar' && 'Descreva a tarefa para escolher ou criar um workflow.'}
+        {alvo.tipo === 'maestro' && 'Peça e ele arruma o escritório: agentes, salas, tarefas, equipes, workflows e agenda.'}
       </p>
       {!!skills?.length && <div className="mt-3 flex flex-wrap justify-center gap-1">{skills.map((s) => <Tag key={s}>{s}</Tag>)}</div>}
       {!!passos?.length && (
@@ -807,7 +814,7 @@ function ApprovalCard({ pedido, busy, onAnswer }: { pedido: PendingApproval; bus
         </p>
       )}
       {pedido.tipo === 'ferramenta' && (
-        <p className="mb-1 text-xs text-text-muted">O Claude Code pede confirmação para usar esta ferramenta{pedido.detalhe ? ` (${pedido.detalhe})` : ''}. Aprovar libera só esta vez.</p>
+        <p className="mb-1 text-xs text-text-muted">{pedido.pasta ? `O Claude Code pede confirmação para usar esta ferramenta${pedido.detalhe ? ` (${pedido.detalhe})` : ''}. Aprovar libera só esta vez.` : 'O Maestro pede a sua confirmação. Aprovar vale só para isto.'}</p>
       )}
       {pedido.tipo === 'navegador' && (
         <p className="mb-1 text-xs text-text-muted">O agente quer agir nesta página com o seu login. O nome do botão ou do campo vem do site: confira na aba do navegador. Aprovar libera só esta vez.</p>
@@ -1157,8 +1164,8 @@ const TOOL_VERB: Record<string, string> = {
 
 /** Nome da ferramenta na lista de ações: as do navegador sem o prefixo do servidor. */
 function toolLabel(name: string): string {
-  const nav = browserToolName(name);
-  return nav ? `Navegador · ${nav}` : name;
+  const nav = browserToolName(name), esc = maestroToolName(name);
+  return nav ? `Navegador · ${nav}` : esc ? `Escritório · ${maestroToolLabel(esc)}` : name;
 }
 
 const LARGURA_NAVEGADOR = 'cardume:navegador-largura';
@@ -1258,8 +1265,8 @@ function DockedBrowser({ chatId, width, onWidth, onClose, aviso }: { chatId: str
 function activityOf(live: Live): { text: string; detail?: string; resetKey: string } {
   const last = live.ferramentas.at(-1);
   const tarefa = live.tarefas?.find((t) => t.estado === 'andamento');
-  const nav = last && browserToolName(last.name);
-  const text = live.status ?? (last ? (nav ? BROWSER_VERB[nav] ?? `Navegador · ${nav}` : TOOL_VERB[last.name] ?? last.name) : 'Pensando…');
+  const nav = last && browserToolName(last.name), esc = last && maestroToolName(last.name);
+  const text = live.status ?? (last ? (nav ? BROWSER_VERB[nav] ?? `Navegador · ${nav}` : esc ? MAESTRO_VERB[esc]! : TOOL_VERB[last.name] ?? last.name) : 'Pensando…');
   return { text, detail: last && !live.status ? last.detail : undefined, resetKey: `${live.ferramentas.length}:${live.status ?? ''}:${tarefa?.texto ?? ''}` };
 }
 

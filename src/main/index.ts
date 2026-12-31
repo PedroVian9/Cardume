@@ -10,7 +10,7 @@ import { FOLDERS_KEY, migrateConfigRepo, REPO_KEY } from '../core/config-repo.ts
 import { CARDUME_DIR, folderName, folderRoot, locate, normalizeFolder, readLibraries, samePath, scopedConfig, type AgentFolder } from '../core/library.ts';
 import { Store } from '../core/db.ts';
 import { migrateHome, migrateUserData, rebase } from '../core/migrate.ts';
-import { cloneRepo, git, initRepo, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
+import { cloneRepo, commitPaths, git, initRepo, isRepo, loadUpdates, remoteUrl, repoStatus } from '../core/git.ts';
 import { Runner } from '../core/runner.ts';
 import { prepareSkillBridge } from '../core/skill-bridge.ts';
 import type { ProposalTarget } from '../core/planner.ts';
@@ -29,6 +29,8 @@ import { caseSummaries } from '../core/cases.ts';
 import { hubIdentity, profileHandlers } from './profile.ts';
 import { hubModule } from './hub.ts';
 import { officeModule } from './office.ts';
+import { maestroInstructions } from '../core/office/maestro.ts';
+import { MAESTRO_NOME, MAESTRO_REPO } from '../shared/office-maestro.ts';
 import type { Scheduler } from '../core/schedule.ts';
 import {
   accountStatus, addAccount, appHome, LEGACY_HOME, listModels, loadAccounts, createUsageGate, readUsage, removeAccount, renameAccount, resolveAccountDir, runTurn, setDefaultAccount, startLogin,
@@ -167,10 +169,18 @@ function proposalTarget(chatId: string): ProposalTarget {
 // Anexos do chat: cópias dos arquivos, para o agente ler sem mexer no projeto.
 const attachmentsRoot = () => join(appHome(), 'anexos');
 
+/** O Maestro trabalha numa pasta vazia só dele: o que ele muda sai pelas ferramentas do escritório. */
+function maestroDir(): string {
+  const p = join(app.getPath('userData'), 'maestro');
+  mkdirSync(p, { recursive: true });
+  return p;
+}
+
 /** Pasta onde o agente do chat trabalha (a do projeto, ou a própria do chat de agente). */
 function chatCwd(chatId: string): string | undefined {
   const chat = store.getChat(chatId);
   if (!chat) return undefined;
+  if (chat.repoAgente === MAESTRO_REPO) return maestroDir();
   if (chat.repoAgente) {
     const antiga = join(app.getPath('userData'), 'agent-chats', chat.id);
     return existsSync(antiga) ? antiga : chat.repoAgente;
@@ -212,7 +222,7 @@ function trackForNotification(ev: RunEvent): void {
   if (!pergunta && !aprovar && win && !win.isDestroyed() && win.isFocused()) return;
   const chat = store.getChat(ev.chatId);
   if (!chat) return;
-  const quem = chat.alvo.tipo === 'workflow' ? `Workflow ${chat.alvo.nome}` : chat.alvo.tipo === 'agente' ? chat.alvo.nome : chat.alvo.motor;
+  const quem = chat.alvo.tipo === 'workflow' ? `Workflow ${chat.alvo.nome}` : chat.alvo.tipo === 'agente' ? chat.alvo.nome : chat.alvo.tipo === 'maestro' ? MAESTRO_NOME : chat.alvo.motor;
   const n = new Notification({
     title: aprovar ? `${quem} aguarda aprovação` : pergunta ? `${quem} precisa de você` : falhou ? `${quem}: terminou com erro` : `${quem} terminou`,
     body: pergunta ?? chat.titulo,
@@ -224,7 +234,7 @@ function trackForNotification(ev: RunEvent): void {
     win.show();
     win.focus();
     const current = store.getChat(chat.id);
-    if (current && (!current.repoAgente || folders().some((f) => samePath(f.pasta, current.repoAgente)))) {
+    if (current && (!current.repoAgente || current.repoAgente === MAESTRO_REPO || folders().some((f) => samePath(f.pasta, current.repoAgente)))) {
       win.webContents.send('open-chat', { chatId: current.id, projetoId: current.projetoId, alvo: current.alvo });
     }
   });
@@ -462,9 +472,7 @@ const handlers: Record<string, Handler> = {
     // Só os arquivos de agentes, skills e workflows (numa pasta de projeto, o .cardume dela).
     const paths = configPaths(root).map((x) => relative(dir, join(root, x)).split(/[\\/]/).join('/'));
     if (!paths.length) throw new Error('Nada de agentes, skills ou workflows nesta pasta.');
-    await git(dir, ['add', '-A', '--', ...paths]);
-    const staged = (await git(dir, ['diff', '--cached', '--name-only'])).trim();
-    if (staged) await git(dir, ['commit', '-m', mensagem.trim() || 'Atualiza agentes e workflows', '--', ...paths]);
+    await commitPaths(dir, paths, mensagem.trim() || 'Atualiza agentes e workflows');
     // Repositório criado aqui ainda não tem branch no remoto: o primeiro envio cria e liga.
     if ((await repoStatus(dir, false)).hasUpstream) await git(dir, ['push'], 300_000);
     else if (await remoteUrl(dir)) await git(dir, ['push', '-u', 'origin', 'HEAD'], 300_000);
@@ -545,7 +553,7 @@ const handlers: Record<string, Handler> = {
     rmSync(join(attachmentsRoot(), String(id).replace(/[^\w-]/g, '_')), { recursive: true, force: true });
   },
   messages: (chatId: string) => store.listMessages(chatId),
-  searchMessages: (termo: string) => store.searchMessagesSoon(String(termo ?? ''), 40, folderPaths()),
+  searchMessages: (termo: string) => store.searchMessagesSoon(String(termo ?? ''), 40, [...folderPaths(), MAESTRO_REPO]),
   fileDiff: async (projetoId: string, caminho: string) => {
     const p = store.getProject(projetoId);
     if (!p) throw new Error('Projeto não encontrado.');
@@ -865,6 +873,7 @@ app.whenReady().then(() => {
   runner = new Runner({
     store,
     agentChatDir: (chat) => {
+      if (chat.repoAgente === MAESTRO_REPO) return maestroDir();
       // Conversa de antes das pastas de agentes: continua na pasta própria onde a sessão começou.
       const antiga = join(app.getPath('userData'), 'agent-chats', chat.id);
       if (existsSync(antiga)) return antiga;
@@ -887,7 +896,9 @@ app.whenReady().then(() => {
       if (!browserMod) throw new Error('o navegador ainda não abriu.');
       return browserMod.access(req);
     },
+    turnGate: (g) => officeMod?.gate(g),
     toolsAccess: (req) => toolsMod?.access(req),
+    maestro: { instructions: maestroInstructions, summary: () => officeMod?.maestro.summary() ?? '' },
     canApprove: () => !!win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed(),
     skillBridge: prepareSkillBridge,
     changes: {
@@ -900,8 +911,16 @@ app.whenReady().then(() => {
   const agenda = scheduleModule({ store, runner, config: () => allConfig(), notify: () => { sendToUi('schedules-changed', null); officeMod?.agendaChanged(); } });
   scheduler = agenda.scheduler;
   browserMod = browserModule({ store, window: () => win, send: sendToUi });
-  toolsMod = agentToolsModule({ version: app.getVersion() });
-  officeMod = officeModule({ store, runner, config: recentConfig, scheduleName: agenda.nameOfChat, schedules: agenda.handlers.schedules, folder: chatCwd, send: sendToUi });
+  toolsMod = agentToolsModule({ version: app.getVersion(), maestro: () => officeMod?.maestro });
+  officeMod = officeModule({ store, runner, config: recentConfig, scheduleName: agenda.nameOfChat, schedules: agenda.handlers.schedules, folder: chatCwd, send: sendToUi,
+    maestro: {
+      config: () => allConfig(), saveAgent: (p, a, antigo) => handlers.saveAgent!(p, a, antigo) as string, saveWorkflow: (p, w) => handlers.saveWorkflow!(p, w) as string,
+      deleteFile: (f) => { handlers.deleteConfigFile!(f); },
+      schedules: () => agenda.handlers.schedules().lista, saveSchedule: (s) => agenda.handlers.saveSchedule(s), deleteSchedule: (id) => agenda.handlers.deleteSchedule(id),
+      // Relê as pastas já: o escritório usa a última leitura por alguns segundos.
+      configChanged: () => { allConfig(); officeMod?.flush(); sendToUi('config-changed', null); },
+    },
+  });
   const perfil = profileHandlers({ store });
   // Hub de agentes: servidor à parte (npm run hub), cadastrado na tela; o app só chama e instala nas pastas.
   const hubMod = hubModule({ store, secrets, config: () => allConfig(), login: () => hubIdentity(store), nome: () => perfil.profile().nome, writableFolder, version: app.getVersion(), dev: !app.isPackaged });

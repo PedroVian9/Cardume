@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { AlarmClock, CalendarClock, ChevronDown, ChevronUp, Coffee, Columns3, Maximize2, Pause, Play, Plus, Star, Users, X } from 'lucide-react';
+import { AlarmClock, CalendarClock, ChevronDown, ChevronUp, Coffee, Columns3, Maximize2, Pause, Play, Plus, Star, Users, Workflow, X } from 'lucide-react';
 import type { OfficeTaskInput } from '../../../../shared/office';
 import { isTable, type OfficeLayout } from '../../../../shared/office-layout';
 import { agendaInScope, centralTable, roomScope, setCentral, type RoomScope } from '../../../../shared/office-scope';
@@ -9,17 +9,18 @@ import { Button } from '../ui/button';
 import { Kanban, novaTarefa } from './Board';
 import { Chip, LayerCtx, Segment, useOfficeNav, Who, type Pop } from './bits';
 import { DailyBoard, useDailyCall } from './Daily';
+import { FlowBoard, type FlowInfo } from './Flow';
 import { TeamCards } from './Teams';
 
 /** Onde a pessoa deixou o popup, a partir do meio. Vale enquanto o app está aberto. */
 let lugar = { x: 0, y: 0 };
 /** O maior tamanho de cada um. A altura segue o conteúdo até esse limite: com pouco a mostrar, cobre pouco da planta. */
-const TAM: Record<Pop['tipo'], { w: number; h: number }> = { quadro: { w: 1080, h: 640 }, daily: { w: 820, h: 600 }, equipes: { w: 760, h: 520 }, agenda: { w: 560, h: 480 } };
-const ICONE = { quadro: <Columns3 />, daily: <Coffee />, equipes: <Users />, agenda: <CalendarClock /> };
-const NOME = { quadro: 'Quadro', daily: 'Daily', equipes: 'Equipes', agenda: 'Agenda' };
+const TAM: Record<Pop['tipo'], { w: number; h: number }> = { quadro: { w: 1080, h: 640 }, daily: { w: 820, h: 600 }, equipes: { w: 760, h: 520 }, agenda: { w: 560, h: 480 }, workflows: { w: 720, h: 600 } };
+const ICONE = { quadro: <Columns3 />, daily: <Coffee />, equipes: <Users />, agenda: <CalendarClock />, workflows: <Workflow /> };
+const NOME = { quadro: 'Quadro', daily: 'Daily', equipes: 'Equipes', agenda: 'Agenda', workflows: 'Workflows' };
 
 /** Popup aberto a partir de um móvel: fica no meio, sem escurecer a planta, que continua viva em volta. */
-export function OfficePopup({ pop, layout, margem, onClose, onPop }: { pop: Pop; layout: OfficeLayout; /** Coberto à direita (ficha do agente). */ margem: number; onClose: () => void; onPop: (p: Pop) => void }) {
+export function OfficePopup({ pop, layout, margem, onClose, onPop, onPrevia, onConversa }: { pop: Pop; layout: OfficeLayout; /** Coberto à direita (ficha do agente). */ margem: number; onClose: () => void; onPop: (p: Pop) => void; /** Mostra na planta o trilho de um workflow que ainda não roda. */ onPrevia: (f?: FlowInfo) => void; onConversa: (chatId: string) => void }) {
   const { st, projects } = useOffice();
   const nav = useOfficeNav();
   const [todos, setTodos] = useState(false);
@@ -71,7 +72,7 @@ export function OfficePopup({ pop, layout, margem, onClose, onPop }: { pop: Pop;
   if (!st) return null;
   const { w, h } = TAM[pop.tipo];
   const espaco = escopo?.sala.id;
-  const expande = () => (pop.tipo === 'agenda' ? nav.openTab('agenda') : nav.go(pop.tipo, { espaco }));
+  const expande = () => (pop.tipo === 'agenda' || pop.tipo === 'workflows' ? nav.openTab(pop.tipo) : nav.go(pop.tipo, { espaco }));
   const fixa = () => { if (mesa) void window.cardume.officeSaveLayout(setCentral(layout, mesa.id)).then(() => onPop({ tipo: 'daily', mesa: mesa.id })); };
   return (
     <div ref={area} className={cn('pointer-events-none absolute inset-y-0 left-0 z-[15] flex justify-center overflow-hidden', recolhido ? 'items-end pb-[66px]' : 'items-center')} style={{ right: margem }}>
@@ -107,6 +108,7 @@ export function OfficePopup({ pop, layout, margem, onClose, onPop }: { pop: Pop;
               {pop.tipo === 'equipes' && <TeamCards escopo={escopo} onQuadro={() => onPop({ tipo: 'quadro', espaco: pop.espaco })} />}
               {pop.tipo === 'daily' && <DailyBoard escopo={escopo} />}
               {pop.tipo === 'agenda' && <AgendaList escopo={escopo} />}
+              {pop.tipo === 'workflows' && <FlowBoard foco={pop.fluxo} onPrevia={onPrevia} onConversa={onConversa} novaTarefa={projects.length ? () => novaTarefa(projects) : undefined} />}
             </div>
           </div>
         </LayerCtx.Provider>

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, EyeOff, ExternalLink, File as FileIcon, Folder, Hand, Maximize2, MessageSquare, Minimize2, Pencil, Play, Plus, Square, Trophy, Volume2, X } from 'lucide-react';
 import type { Chat } from '../../../../shared/api';
-import { ACTIVITY_LABEL, levelOf, type OfficeFile, type OfficeFileEntry, type OfficeLook } from '../../../../shared/office';
+import { ACTIVITY_LABEL, isWorkOf, levelOf, type OfficeFile, type OfficeFileEntry, type OfficeLook } from '../../../../shared/office';
 import { roomOfAgent } from '../../../../shared/office-plans';
 import { ago, STATUS_COLOR, statusText, useOffice, whenLabel, type OfficeAgent } from '@/lib/office';
 import { speak, voices } from '@/lib/office-sound';
@@ -82,7 +82,7 @@ function Now({ a, onChat }: { a: OfficeAgent; onChat: (chatId: string) => void }
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const projeto = projects.find((p) => p.id === l.projetoId);
   const popup = useContext(OfficePopCtx);
-  const tarefas = st?.tarefas.filter((t) => t.responsavel === a.chave && t.coluna !== 'feito') ?? [];
+  const tarefas = st?.tarefas.filter((t) => isWorkOf(t, a.chave) && t.coluna !== 'feito') ?? [];
   const agenda = (st?.agenda ?? []).filter((x) => x.agentes.includes(a.chave) && x.ativo && x.proximaEm).sort((x, y) => x.proximaEm! - y.proximaEm!);
   return (
     <div className="flex flex-col gap-4">
@@ -98,10 +98,11 @@ function Now({ a, onChat }: { a: OfficeAgent; onChat: (chatId: string) => void }
           {l.estado === 'trabalhando' && <Row label="Fazendo" value={l.atividade ? ACTIVITY_LABEL[l.atividade] : 'Trabalhando'} />}
           {l.estado === 'trabalhando' && l.desde && <Row label="Há" value={<span className="tabular-nums">{ago(Date.now() - l.desde)}</span>} />}
           {!!l.total && <Row label="Lista de tarefas" value={`${l.feitas ?? 0} de ${l.total}`} />}
-          {l.workflow && <Row label="Workflow" value={`${l.workflow.nome}${l.workflow.passo ? ` · passo ${l.workflow.passo}/${l.workflow.total}` : ''}`} />}
+          {l.workflow && <Row label="Workflow" value={`${l.workflow.nome}${l.workflow.passo ? ` · passo ${l.workflow.passo}/${l.workflow.total}` : ''}`} onClick={popup && l.chatId ? () => popup({ tipo: 'workflows', fluxo: l.chatId }) : undefined} />}
           {l.agenda && <Row label="Agendamento" value={l.agenda} />}
           {projeto && <Row label="Projeto" value={projeto.nome} />}
           {l.rodando > 1 && <Row label="Conversas rodando" value={l.rodando} />}
+          {!!l.fila && <Row label="Na fila dele" value={l.fila === 1 ? '1 tarefa' : `${l.fila} tarefas`} />}
           {l.chatId && <Row icon={<MessageSquare />} label="Abrir a conversa" onClick={() => onChat(l.chatId!)} />}
         </Group>
       )}

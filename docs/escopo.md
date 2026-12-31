@@ -14,6 +14,7 @@ Dentro:
 - Aba de Agenda: um agente ou workflow roda sozinho num projeto em horários escolhidos (só com o app aberto).
 - Aba de Navegador: navegador embutido com os logins feitos nele (Zendesk, Jira...), usado pelos agentes com `navegador:` e aberto também ao lado de qualquer conversa.
 - Aba Escritório virtual: a planta com cada agente numa mesa, em tempo real, e o que se faz a partir dela (quadro de tarefas, daily, equipes, reuniões e jornal do dia).
+  Na esquerda, o **Maestro**: uma conversa com o Claude ou o Codex que arruma o escritório a pedido da pessoa.
 - Time de suporte: assistente que monta, numa pasta de agentes, o time que analisa chamados (Zendesk, código, SQL) e leva a correção até o PR,
   com uma base igual para todas as equipes e um perfil com o que é de cada uma.
 - Conta do GitHub: login do `gh`/`git` da máquina ou token pessoal, para clonar e escolher repositórios.

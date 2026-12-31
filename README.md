@@ -36,8 +36,8 @@ repositório da equipe. Se a pasta está no Git, um clique em **Carregar** (`git
 - 🤖 **Agentes**: instruções, skills, motor e modelo, gravados como `.cardume/agents/<nome>.md` na pasta escolhida.
   Chame qualquer um no meio da conversa com `@nome`.
 - 🔀 **Workflows**: sequências de agentes (`.cardume/workflows/<nome>.yaml`), com respostas estruturadas e passos condicionais.
-- 🏢 **Escritório virtual**: uma planta com cada agente numa mesa, em tempo real, com quadro de tarefas (um ou vários agentes), daily, equipes, reuniões
-  entre agentes e o jornal do dia.
+- 🏢 **Escritório virtual**: uma planta com cada agente numa mesa, em tempo real, com quadro de tarefas (um agente, vários ou um workflow), daily, equipes, reuniões
+  entre agentes e o jornal do dia. O **Maestro** arruma tudo por você: é só pedir numa conversa.
 - 👥 **Várias contas**: quantas contas de Claude Code e Codex quiser, cada uma com sua pasta de login.
   O Cardume chama o login oficial e nunca lê os tokens.
 - 🛡️ **Aprovação de comandos**: `git push`, abrir PR e outros prefixos que você escolher param e esperam sua aprovação no chat.

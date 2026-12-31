@@ -163,8 +163,8 @@ export class ScheduleStore {
     const id = randomUUID();
     this.db.prepare('INSERT INTO agendamento_execucoes (id, agendamento_id, chat_id, inicio, fim, status, origem, detalhe) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, r.agendamentoId, r.chatId ?? null, r.inicio, r.fim ?? null, r.status, r.origem, r.detalhe ?? null);
-    // Guarda as 50 últimas de cada agendamento.
-    this.db.prepare(`DELETE FROM agendamento_execucoes WHERE agendamento_id = ? AND id NOT IN
+    // Guarda as 50 últimas de cada agendamento (a que ainda roda nunca sai).
+    this.db.prepare(`DELETE FROM agendamento_execucoes WHERE agendamento_id = ? AND status != 'rodando' AND id NOT IN
       (SELECT id FROM agendamento_execucoes WHERE agendamento_id = ? ORDER BY inicio DESC LIMIT 50)`).run(r.agendamentoId, r.agendamentoId);
     return { ...r, id };
   }
@@ -175,6 +175,11 @@ export class ScheduleStore {
 
   runs(agendamentoId: string, limite = 20): ScheduleRun[] {
     return (this.db.prepare('SELECT * FROM agendamento_execucoes WHERE agendamento_id = ? ORDER BY inicio DESC LIMIT ?').all(agendamentoId, limite) as Row[]).map(toRun);
+  }
+
+  /** Execuções do agendamento que ainda não terminaram. */
+  openRuns(agendamentoId: string): ScheduleRun[] {
+    return (this.db.prepare("SELECT * FROM agendamento_execucoes WHERE agendamento_id = ? AND status = 'rodando'").all(agendamentoId) as Row[]).map(toRun);
   }
 
   lastRuns(): Record<string, ScheduleRun> {
@@ -260,8 +265,8 @@ export class Scheduler {
   /** Dispara agora (botão "Rodar agora" ou relógio). */
   fire(s: Schedule, origem: ScheduleRun['origem']): ScheduleRun {
     const agora = this.now();
-    const anterior = this.deps.store.runs(s.id, 1)[0];
-    if (anterior?.status === 'rodando' && anterior.chatId && this.deps.isRunning(anterior.chatId)) {
+    // Não basta olhar a última: depois de um horário pulado, ela é a "pulada" e não a que ainda roda.
+    if (this.deps.store.openRuns(s.id).some((r) => r.chatId && this.deps.isRunning(r.chatId))) {
       return this.deps.store.addRun({ agendamentoId: s.id, inicio: agora, fim: agora, status: 'pulada', origem, detalhe: 'A execução anterior ainda estava rodando.' });
     }
     const quando = new Date(agora).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });

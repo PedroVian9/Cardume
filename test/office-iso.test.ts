@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ANG_STEP, depthOf, normAngle, project, stageBounds, TH, TW, unproject, viewAt, ZH } from '../src/renderer/src/lib/office-iso.ts';
+import { ANG_STEP, buildSprite, depthOf, normAngle, project, stageBounds, TH, TW, unproject, viewAt, ZH } from '../src/renderer/src/lib/office-iso.ts';
 import { model } from '../src/renderer/src/components/office/furniture.ts';
 import { FURNITURE, type FurnitureId } from '../src/shared/office-layout.ts';
 
@@ -56,5 +56,15 @@ test('nenhum móvel tem caixas que se atravessam: sem ordem de pintura, uma sai 
       const junto = Math.min(Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y), Math.min(a.z + a.h, b.z + b.h) - Math.max(a.z, b.z));
       assert.ok(junto < 0.07, `${tipo}: duas caixas entram ${junto.toFixed(2)} uma na outra`);
     }));
+  }
+});
+
+test('um monitor em cima da divisa de dois quadrados não é coberto pelo tampo do vizinho', () => {
+  const tampo = { t: 'b', x: 0.06, y: 1.06, z: 0.35, w: 1.88, d: 0.82, h: 0.07, c: '#00ff00' } as const, monitor = { t: 'b', x: 0.4, y: 1.4, z: 0.52, w: 0.92, d: 0.06, h: 0.46, c: '#ff0000' } as const;
+  const vermelho = (f: string) => parseInt(f.slice(1, 3), 16) > parseInt(f.slice(3, 5), 16);
+  for (const rot of [0, 1, 2, 3] as const) for (const [flat, fi] of [[true, 0], [false, 0], [false, 45], [false, 75]] as const) {
+    const fatias = buildSprite([tampo, monitor], 2, 2, rot, flat, fi);
+    assert.equal(fatias.length, 2);
+    for (const f of fatias) assert.ok(vermelho(f.shapes.at(-1)!.f), `rot ${rot}, ${flat ? 'de cima' : `${fi}°`}: a parte do monitor neste quadrado vem depois do tampo`);
   }
 });

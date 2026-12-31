@@ -189,6 +189,13 @@ button:disabled, [aria-disabled='true'], [data-disabled] { cursor: default; }
 @keyframes of-arco { 0%, 100% { translate: 0 0; rotate: -8deg; } 50% { translate: 0 -64px; rotate: 10deg; } }
 .of-confete { animation: of-confete 1.7s cubic-bezier(0.15, 0.75, 0.4, 1) both; }
 @keyframes of-confete { 0% { opacity: 0; transform: scale(0.4); } 10% { opacity: 1; } 65% { opacity: 1; transform: translate(var(--cx), var(--cy)) rotate(var(--cr)); } 100% { opacity: 0; transform: translate(var(--cx), calc(var(--cy) + 58px)) rotate(calc(var(--cr) * 1.6)); } }
+.mz-rege { transform-origin: 14.6px 34.4px; animation: mz-rege 1.1s ease-in-out infinite; }
+@keyframes mz-rege { 0%, 100% { transform: rotate(-9deg); } 50% { transform: rotate(13deg); } }
+.mz-luz { animation: mz-luz 1.5s ease-out both; }
+@keyframes mz-luz { 0% { fill-opacity: 0; stroke-opacity: 0; } 25% { fill-opacity: 0.42; stroke-opacity: 1; } 100% { fill-opacity: 0.14; stroke-opacity: 0.75; } }
+.mz-carta { animation: mz-carta 1.8s ease-out both; }
+@keyframes mz-carta { 0%, 100% { box-shadow: 0 0 0 0 rgb(165 133 255 / 0); } 20%, 70% { box-shadow: 0 0 0 2px #a585ff, 0 0 26px rgb(124 77 255 / 0.45); } }
+@media (prefers-reduced-motion: reduce) { [class*='mz-'] { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } .mz-carta { box-shadow: 0 0 0 2px #a585ff; } }
 .of-pata-a, .of-pata-b { transform-box: fill-box; transform-origin: 50% 0; }
 [data-anda] .of-pata-a, [data-anda][data-pe] .of-pata-b { transform: rotate(-20deg); }
 [data-anda] .of-pata-b, [data-anda][data-pe] .of-pata-a { transform: rotate(20deg); }

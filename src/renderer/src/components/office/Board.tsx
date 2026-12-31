@@ -1,21 +1,24 @@
-import { useMemo, useState } from 'react';
-import { AlarmClock, Ban, Check, ChevronDown, ChevronUp, Clock3, CornerDownRight, Crown, Hourglass, MessageSquare, Minus, Pause, Pencil, Play, Plus, RotateCcw, Square, Trash2, Zap } from 'lucide-react';
-import { PRIORITY_LABEL, stepsOf, TASK_COLUMNS, type AgentKey, type OfficeAgenda, type OfficeTask, type OfficeTaskInput, type TaskColumn, type TaskLogKind, type TaskPriority } from '../../../../shared/office';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlarmClock, Ban, Check, ChevronDown, ChevronUp, Clock3, CornerDownRight, Crown, Hourglass, MessageSquare, Minus, Pause, Pencil, Play, Plus, RotateCcw, Square, Trash2, Workflow, Zap } from 'lucide-react';
+import { flowColor, PRIORITY_LABEL, stepDone, stepsOf, TASK_COLUMNS, type AgentKey, type OfficeAgenda, type OfficeTask, type OfficeTaskInput, type TaskColumn, type TaskLogKind, type TaskPriority } from '../../../../shared/office';
 import { agendaInScope, taskInScope, type RoomScope } from '../../../../shared/office-scope';
-import { upcoming, useAgora, useOffice, whenLabel } from '@/lib/office';
+import { useMaestro } from '@/lib/maestro';
+import { upcoming, useAgora, useOffice, waitText, whenLabel } from '@/lib/office';
 import { cn, errMsg, timeLabel } from '@/lib/utils';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/input';
 import { Switch } from '../ui/settings';
 import { Chip, Janela, Page, Pick, PickSala, useOfficeNav, useScope, Who } from './bits';
+import { FlowSteps, FlowTrail, retoma } from './Flow';
+import { FLOW_COR } from './trilho';
 import { TaskForm } from './TaskForm';
 
 const LOG: Record<TaskLogKind, string> = { criada: 'Criada', iniciada: 'Começou', pedido: 'Pediu ajuda', entregue: 'Entregue', devolvida: 'Devolvida', aprovada: 'Aprovada', travada: 'Travou', passada: 'Passada adiante', concluida: 'Concluída', reaberta: 'Reaberta', recusada: 'Pedido recusado' };
 const COL_COR: Record<TaskColumn, string> = { fazer: '#979797', fazendo: '#a585ff', revisao: '#ff9412', feito: '#31cf76' };
 const PRI: Record<TaskPriority, { cor: string; icone: React.ReactNode }> = { alta: { cor: '#ff6069', icone: <ChevronUp /> }, media: { cor: '#ffd23f', icone: <Minus /> }, baixa: { cor: '#8fd3ff', icone: <ChevronDown /> } };
 
-/** Dá para começar: alguém escolhido, partes definidas ou uma equipe de onde tirar alguém. */
-const podeComecar = (t: OfficeTask) => !!(t.responsavel || t.equipe || t.etapas?.length);
+/** Dá para começar: alguém escolhido, partes definidas, um workflow ou uma equipe de onde tirar alguém. */
+const podeComecar = (t: OfficeTask) => !!(t.responsavel || t.equipe || t.etapas?.length || t.fluxo);
 /** Tarefa nova já com o que se sabe: o projeto e a equipe da sala, ou o projeto escolhido no quadro. */
 export const novaTarefa = (projects: { id: string }[], projeto?: string, escopo?: RoomScope): OfficeTaskInput => ({
   projetoId: [escopo?.sala.projeto, projeto].find((p) => p && projects.some((x) => x.id === p)) ?? projects[0]!.id, titulo: '',
@@ -129,18 +132,27 @@ function Card({ t, todas, mostraProjeto, onOpen, onEdit, faz, arrastando, onDrag
   const equipe = st?.equipes.find((e) => e.id === t.equipe);
   const quem = t.revisando ?? t.responsavel;
   const partes = stepsOf(t, todas);
+  const passos = t.fluxo?.passos ?? [], passo = passos.findIndex((p) => !stepDone(p));
+  const daVez = t.coluna === 'fazendo' && passo >= 0 ? passos[passo]! : undefined, pergunta = daVez?.estado === 'espera';
   const travada = partes.find((p) => p.tarefa?.bloqueio);
+  const fila = st?.filas[t.id], espera = waitText(fila, { st, nome });
   const vez = partes.filter((p) => p.tarefa && !p.feita && t.coluna === 'fazendo');
   const para = (e: React.MouseEvent, f: () => void) => { e.stopPropagation(); f(); };
+  // O Maestro acabou de mexer nesta: ela brilha e vem para a vista.
+  const doMaestro = useMaestro((s) => s.cena?.foco?.tarefa === t.id);
+  const caixa = useRef<HTMLElement>(null);
+  useEffect(() => { if (doMaestro) caixa.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [doMaestro]);
   return (
-    <article draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onDragStart(); }} onDragEnd={onDragEnd} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); }} tabIndex={0} role="button" aria-label={t.titulo}
-      className={cn('fade-up flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 text-left outline-none transition-[background,opacity] hover:bg-surface-raised focus-visible:border-accent', arrastando && 'opacity-40')}>
+    <article ref={caixa} draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onDragStart(); }} onDragEnd={onDragEnd} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); }} tabIndex={0} role="button" aria-label={t.titulo}
+      className={cn('fade-up flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 text-left outline-none transition-[background,opacity] hover:bg-surface-raised focus-visible:border-accent', arrastando && 'opacity-40', doMaestro && 'mz-carta')}>
       <div className="flex items-start gap-1.5">
         <span title={`Prioridade ${PRIORITY_LABEL[t.prioridade].toLowerCase()}`} className="mt-0.5 shrink-0 [&_svg]:size-4" style={{ color: PRI[t.prioridade].cor }}>{PRI[t.prioridade].icone}</span>
         <h3 className="line-clamp-3 min-w-0 flex-1 text-sm font-medium leading-[18px]">{t.titulo}</h3>
       </div>
       {t.pedidoPor && <p className="flex items-center gap-1 text-xs text-text-muted"><CornerDownRight className="size-3" />Pedido de {nome(t.pedidoPor)}</p>}
       {(t.bloqueio || travada) && <p className="rounded-md bg-danger/10 px-2 py-1 text-xs text-danger-text"><span className="line-clamp-2 break-words">{t.bloqueio ?? `${nome(travada!.etapa.agente)} travou: ${travada!.tarefa!.bloqueio}`}</span></p>}
+      {t.fluxo && t.coluna !== 'feito' && <FlowTrail passos={passos} size={20} max={6} />}
+      {pergunta && t.chatId && <div className="flex items-center gap-1.5 rounded-md bg-warning/10 p-1.5 pl-2 text-xs text-warning"><span className="min-w-0 flex-1 truncate">{nome(daVez!.agente)} perguntou</span><Button size="sm" variant="light" className="h-6 px-2" onClick={(e) => para(e, () => nav.openChat(t.chatId!))}>Responder</Button></div>}
       {!!partes.length && t.coluna !== 'feito' && (
         <div className="flex items-center gap-1" title={partes.map((p) => `${nome(p.etapa.agente)}: ${p.feita ? 'pronta' : p.tarefa?.bloqueio ? 'travada' : p.tarefa?.coluna === 'fazendo' ? 'fazendo' : 'a fazer'}`).join('\n')}>
           {partes.map((p) => <span key={p.etapa.id} className={cn('h-1 flex-1 rounded-full', p.feita ? 'bg-success' : p.tarefa?.bloqueio ? 'bg-danger' : p.tarefa?.coluna === 'fazendo' ? 'pulse bg-accent-text' : 'bg-white/10')} />)}
@@ -149,10 +161,10 @@ function Card({ t, todas, mostraProjeto, onOpen, onEdit, faz, arrastando, onDrag
       )}
       {t.aguardaOk && <div className="flex flex-wrap items-center justify-end gap-1.5 rounded-md bg-warning/10 p-1.5 pl-2 text-xs text-warning"><span className="w-full">Precisa do seu OK</span><Button size="sm" className="h-6 px-2" onClick={(e) => para(e, () => faz(window.cardume.officeAnswerTask(t.id, false)))}>Recusar</Button><Button size="sm" variant="light" className="h-6 px-2" onClick={(e) => para(e, () => faz(window.cardume.officeAnswerTask(t.id, true)))}>Começar</Button></div>}
       <div className="flex flex-wrap items-center gap-1.5">
-        {partes.length && !t.revisando ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary"><Faces xs={[...new Set((vez.length ? vez : partes).map((p) => p.etapa.agente))]} vivo={!!vez.length} /><span className="truncate">{vez.length === 1 ? nome(vez[0]!.etapa.agente) : vez.length ? `${vez.length} trabalhando` : t.coluna === 'fazendo' && quem ? `${nome(quem)} fecha` : `${partes.length} agentes`}</span></span> : quem ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary"><Who a={porChave.get(quem)} size={22} vivo={t.coluna === 'fazendo' || !!t.revisando} /><span className="truncate">{nome(quem)}</span></span> : <span className="text-xs text-text-dim">Sem responsável</span>}
+        {t.fluxo && !t.revisando ? <span className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-text-secondary"><Workflow className="size-3.5 shrink-0" style={{ color: flowColor(t.fluxo.nome) }} /><span className="truncate">{t.fluxo.nome}{daVez && ` · ${passo + 1}/${passos.length}`}</span></span> : partes.length && !t.revisando ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary"><Faces xs={[...new Set((vez.length ? vez : partes).map((p) => p.etapa.agente))]} vivo={!!vez.length} /><span className="truncate">{vez.length === 1 ? nome(vez[0]!.etapa.agente) : vez.length ? `${vez.length} trabalhando` : t.coluna === 'fazendo' && quem ? `${nome(quem)} fecha` : `${partes.length} agentes`}</span></span> : quem ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary"><Who a={porChave.get(quem)} size={22} vivo={t.coluna === 'fazendo' || !!t.revisando} /><span className="truncate">{nome(quem)}</span></span> : <span className="text-xs text-text-dim">Sem responsável</span>}
         {equipe && <Chip cor={equipe.cor}>{equipe.nome}</Chip>}
         {mostraProjeto && <Chip>{projects.find((p) => p.id === t.projetoId)?.nome ?? '?'}</Chip>}
-        {t.naFila && <Chip><Clock3 />na fila</Chip>}
+        {(t.naFila || fila) && <Chip title={espera.inteiro} cor={fila ? FLOW_COR.fila : undefined}><Clock3 />{espera.curto}</Chip>}
         {!!t.espera?.length && !partes.length && <Chip><Hourglass />espera {t.espera.length}</Chip>}
         {t.voltas > 0 && <Chip title="Voltas de revisão"><RotateCcw />{t.voltas}</Chip>}
         <span className="ml-auto flex gap-1">
@@ -175,14 +187,18 @@ function TaskDetail({ t, todas, onEdit, onClose }: { t: OfficeTask; todas: Offic
   const partes = stepsOf(t, todas);
   const equipe = st?.equipes.find((e) => e.id === t.equipe);
   const suaVez = t.coluna === 'revisao' && !t.revisando;
+  const fila = st?.filas[t.id];
   return (
     <Janela onClose={onClose} title={t.titulo} description={[projects.find((p) => p.id === t.projetoId)?.nome ?? 'Projeto', t.naFila ? 'Na fila' : TASK_COLUMNS.find((c) => c.id === t.coluna)!.nome, equipe?.nome, `Prioridade ${PRIORITY_LABEL[t.prioridade].toLowerCase()}`].filter(Boolean).join(' · ')} className="w-[min(680px,calc(100vw-32px))]">
       <div className="flex flex-col gap-4">
         {t.bloqueio && <p className="flex gap-2 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text"><Ban className="mt-0.5 size-4 shrink-0" />{t.bloqueio}</p>}
+        {(fila || t.naFila) && <p className="flex gap-2 rounded-md px-3 py-2 text-sm" style={{ color: FLOW_COR.fila, background: `${FLOW_COR.fila}1a` }}><Clock3 className="mt-0.5 size-4 shrink-0" />{waitText(fila, { st, nome }).inteiro}</p>}
         {pai && <p className="text-xs text-text-muted">Pedida por {t.pedidoPor ? nome(t.pedidoPor) : 'um colega'} para a tarefa “{pai.titulo}”.</p>}
         {t.detalhe && <p className="selectable whitespace-pre-wrap text-sm text-text-secondary">{t.detalhe}</p>}
         {!!t.criterios?.length && <div><h3 className="mb-1 text-xs font-medium text-text-muted">Pronto quando</h3><ul className="flex flex-col gap-1 text-sm text-text-secondary">{t.criterios.map((c, i) => <li key={i} className="flex gap-2"><Check className={cn('mt-0.5 size-3.5 shrink-0', t.coluna === 'feito' ? 'text-success' : 'text-text-dim')} />{c}</li>)}</ul></div>}
-        {partes.length ? (
+        {t.fluxo ? (
+          <div><h3 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-text-muted"><Workflow className="size-3.5" style={{ color: flowColor(t.fluxo.nome) }} />Workflow {t.fluxo.nome}{t.revisor && <span>· {nome(t.revisor)} revisa</span>}</h3><div className="rounded-md bg-surface p-3"><FlowSteps passos={t.fluxo.passos} /></div></div>
+        ) : partes.length ? (
           <div><h3 className="mb-1.5 text-xs font-medium text-text-muted">Quem faz · {t.ritmo === 'juntos' ? 'ao mesmo tempo' : 'um de cada vez'}</h3>
             <ol className="flex flex-col gap-1.5">{partes.map((p) => <Part key={p.etapa.id} p={p} andando={t.coluna === 'fazendo'} faz={faz} />)}
               {t.responsavel && <li className="flex items-center gap-2.5 px-2.5 py-1 text-sm text-text-muted"><Crown className="size-4 text-[#ffd23f]" /><Who a={porChave.get(t.responsavel)} size={22} /><span className="min-w-0 flex-1 truncate">{nome(t.responsavel)} fecha a tarefa</span></li>}</ol></div>
@@ -203,9 +219,9 @@ function TaskDetail({ t, todas, onEdit, onClose }: { t: OfficeTask; todas: Offic
           <span className="flex-1" />
           {t.chatRevisao && <Button onClick={() => nav.openChat(t.chatRevisao!)}><MessageSquare />Revisão</Button>}
           {t.chatId && <Button onClick={() => nav.openChat(t.chatId!)}><MessageSquare />Conversa</Button>}
-          {t.bloqueio && t.coluna === 'fazendo' && <Button variant="primary" onClick={() => faz(window.cardume.officeStartTask(t.id))}><RotateCcw />Tentar de novo</Button>}
+          {t.bloqueio && t.coluna === 'fazendo' && <Button variant="primary" onClick={() => faz(window.cardume.officeStartTask(t.id))}><RotateCcw />{retoma(t.fluxo?.passos) ?? 'Tentar de novo'}</Button>}
           {t.coluna === 'fazendo' || t.naFila ? <Button onClick={() => faz(window.cardume.officeStopTask(t.id))}><Square />Parar</Button>
-            : t.coluna === 'fazer' && !t.aguardaOk && <Button variant="primary" onClick={() => (podeComecar(t) ? faz(window.cardume.officeStartTask(t.id)) : onEdit())}><Play />{podeComecar(t) ? 'Começar' : 'Escolher quem faz'}</Button>}
+            : t.coluna === 'fazer' && !t.aguardaOk && <Button variant="primary" onClick={() => (podeComecar(t) ? faz(window.cardume.officeStartTask(t.id)) : onEdit())}><Play />{podeComecar(t) ? retoma(t.fluxo?.passos) ?? 'Começar' : 'Escolher quem faz'}</Button>}
         </div>
       </div>
     </Janela>
@@ -214,9 +230,10 @@ function TaskDetail({ t, todas, onEdit, onClose }: { t: OfficeTask; todas: Offic
 
 /** A parte de um agente: em que pé está, o resultado, a conversa dela e tentar de novo se travou. */
 function Part({ p, andando, faz }: { p: ReturnType<typeof stepsOf>[number]; andando: boolean; faz: (x: Promise<unknown>) => void }) {
-  const { porChave, nome } = useOffice();
+  const { porChave, nome, st } = useOffice();
   const nav = useOfficeNav();
   const { etapa, tarefa: f, feita } = p;
+  const fila = f && st?.filas[f.id];
   const estado = feita ? 'Pronta' : f?.bloqueio ? 'Travou' : f?.espera?.length || f?.aguardaOk ? 'Espera um colega' : f?.coluna === 'fazendo' ? 'Fazendo' : f?.naFila ? 'Na fila' : 'A fazer';
   const cor = feita ? '#31cf76' : f?.bloqueio ? '#ff6069' : f?.coluna === 'fazendo' ? '#a585ff' : undefined;
   return (
@@ -226,6 +243,7 @@ function Part({ p, andando, faz }: { p: ReturnType<typeof stepsOf>[number]; anda
         <p className="flex items-center gap-2 text-sm font-medium"><span className="truncate">{nome(etapa.agente)}</span><Chip cor={cor}>{estado}</Chip></p>
         {etapa.oque && <p className="whitespace-pre-wrap text-sm text-text-secondary">{etapa.oque}</p>}
         {f?.bloqueio && <p className="mt-1 text-xs text-danger-text">{f.bloqueio}</p>}
+        {fila && !feita && <p className="mt-1 text-xs" style={{ color: FLOW_COR.fila }}>{waitText(fila, { st, nome }).inteiro}</p>}
         {feita && f?.resumo && <p className="selectable mt-1 line-clamp-4 whitespace-pre-wrap text-xs text-text-muted">{f.resumo}</p>}
       </div>
       {f?.chatId && <Button size="icon-sm" variant="ghost" title="Abrir a conversa" onClick={() => nav.openChat(f.chatId!)}><MessageSquare /></Button>}

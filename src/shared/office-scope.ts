@@ -29,7 +29,7 @@ export function roomScope(l: OfficeLayout, salaId: string | undefined, equipes: 
 
 export const taskInScope = (t: OfficeTask, e: RoomScope): boolean =>
   (!!t.equipe && e.equipes.some((x) => x.id === t.equipe)) || (!!e.sala.projeto && t.projetoId === e.sala.projeto)
-  || [t.responsavel, t.revisor, ...(t.etapas ?? []).map((x) => x.agente)].some((k) => !!k && e.agentes.includes(k));
+  || [t.responsavel, t.revisor, ...(t.etapas ?? []).map((x) => x.agente), ...(t.fluxo?.passos ?? []).map((x) => x.agente)].some((k) => !!k && e.agentes.includes(k));
 
 export const agendaInScope = (a: OfficeAgenda, e: RoomScope): boolean => (!!e.sala.projeto && a.projetoId === e.sala.projeto) || a.agentes.some((k) => e.agentes.includes(k));
 

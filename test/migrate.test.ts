@@ -38,11 +38,25 @@ test('migra chats de projeto e preserva mensagens e sessões existentes', () => 
   assert.equal(store.getChat('c')?.modelo, 'sonnet');
   assert.equal(store.getSession('c', 'agente:qa')?.sessionId, 'cli');
   const novo = store.createAgentChat('equipe', 'qa');
+  store.updateChat('c', { conta: 'conta-1', motor: 'codex' });
   store.close();
+
+  // Banco de antes do Maestro: a regra da tabela não aceita a conversa dele.
+  const v2 = new DatabaseSync(path);
+  const sql = (v2.prepare("SELECT sql FROM sqlite_master WHERE name = 'chats'").get() as { sql: string }).sql;
+  const velho = sql.replace("IN ('agente', 'maestro')", "IS 'agente'").replace(/CREATE TABLE "?chats"?/, 'CREATE TABLE velha');
+  assert.ok(!velho.includes('maestro'));
+  v2.exec(`PRAGMA foreign_keys = OFF; ${velho}; INSERT INTO velha SELECT * FROM chats; DROP TABLE chats; ALTER TABLE velha RENAME TO chats;`);
+  v2.close();
 
   const reaberto = new Store(path);
   assert.deepEqual(reaberto.db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(reaberto.listAgentChats('equipe')[0]?.id, novo.id);
+  assert.equal(reaberto.getChat('c')?.conta, 'conta-1');
+  assert.equal(reaberto.getChat('c')?.motor, 'codex', 'o motor escolhido na conversa continua');
+  const m = reaberto.createMaestroChat('codex');
+  assert.deepEqual(reaberto.listAgentChats('@maestro').map((c) => c.id), [m.id]);
+  assert.throws(() => reaberto.updateChat(m.id, { alvo: { tipo: 'direto', motor: 'claude' } }), /pertence/);
   reaberto.deleteProject('p');
   assert.deepEqual(reaberto.listMessages('c'), []);
   assert.equal(reaberto.getSession('c', 'agente:qa'), undefined);

@@ -56,8 +56,10 @@ export function codexMcpArgs(servers: McpServerSpec[] = []): string[] {
     return [
       '-c', `${base}.url=${JSON.stringify(s.url)}`,
       '-c', `${base}.bearer_token_env_var=${JSON.stringify(mcpTokenEnv(s.name))}`,
-      // Abrir uma página e esperar carregar passa dos 60 s padrão em sites lentos.
-      '-c', `${base}.tool_timeout_sec=120`,
+      // Uma página lenta ou um cartão de aprovação (2 minutos) passam dos 60 s padrão.
+      '-c', `${base}.tool_timeout_sec=150`,
+      // As ferramentas do Cardume pedem o próprio cartão quando precisam. Sem isto, o Codex cancela a chamada no sandbox de leitura.
+      ...(s.name === 'cardume_ferramentas' ? ['-c', `${base}.default_tools_approval_mode="approve"`] : []),
     ];
   });
 }
